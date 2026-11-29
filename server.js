@@ -423,6 +423,14 @@ app.get('/login', (req, res, next) => {
   sso.toLogin(req, res, nx.startsWith('/') && !nx.startsWith('//') ? nx : '/');
 }, page('login.html'));
 app.get('/admin/login', (req, res) => res.redirect('/login?next=/admin'));
+// visore dei Word allegati ai protocolli (docx-preview + jszip, dai pacchetti installati)
+const fsV = require('fs');
+app.get(['/vendor/docx-preview.min.js', '/vendor/jszip.min.js'], (req, res) => {
+  const [pkg, files] = { 'docx-preview.min.js': ['docx-preview', ['dist/docx-preview.min.js', 'dist/docx-preview.js']], 'jszip.min.js': ['jszip', ['dist/jszip.min.js', 'dist/jszip.js']] }[path.basename(req.path)];
+  const dirs = [path.join(__dirname, 'node_modules', pkg)]; try { dirs.push(path.dirname(require.resolve(pkg + '/package.json'))); } catch {}
+  for (const d of dirs) for (const f of files) { const p = path.join(d, f); if (fsV.existsSync(p)) { res.set({ 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=604800' }); return res.sendFile(p); } }
+  res.status(404).end();
+});
 // Protocolli senza internet: il «service worker» tiene sul dispositivo la pagina e l'ultima copia dei protocolli e dei flussi
 app.get('/sw-protocolli.js', (req, res) => { res.set({ 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' }); res.type('application/javascript').sendFile(path.join(__dirname, 'public', 'sw-protocolli.js')); });
 app.get('/', page('protocolli.html', 'view'));

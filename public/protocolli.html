@@ -144,6 +144,7 @@ mark{background:var(--n-fase);color:var(--n-fg);border-radius:3px;padding:0 2px}
 .sez h4{margin:0 0 6px;font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:var(--accent);font-family:var(--f-body);font-weight:800}
 .sez .t{font-size:16.5px;line-height:1.65;white-space:pre-line}
 .protected .doc-body{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.alleg{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 0}
 .shield .doc-body{filter:blur(10px)}
 .readonly{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);padding:9px 20px;border-top:1px solid var(--line)}
 .pdf-page{display:block;width:100%;margin:0 0 10px;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.12)}
@@ -429,10 +430,10 @@ function loadPdfJs(){
   });
   return pdfjsReady;
 }
-async function renderPdf(id, host){
+async function renderPdf(id, host, url){
   host.innerHTML = '<p class="muted">Apro il documento…</p>';
   try {
-    const [lib, buf] = await Promise.all([loadPdfJs(), fetch(`/api/p/prot/${id}/file`, {credentials: 'same-origin'}).then(r => { if (!r.ok) throw new Error('Documento non disponibile'); return r.arrayBuffer(); })]);
+    const [lib, buf] = await Promise.all([loadPdfJs(), fetch(url || `/api/p/prot/${id}/file`, {credentials: 'same-origin'}).then(r => { if (!r.ok) throw new Error('Documento non disponibile'); return r.arrayBuffer(); })]);
     const pdf = await lib.getDocument({data: buf, isEvalSupported: false}).promise;
     host.innerHTML = '';
     const width = Math.min(host.clientWidth || 700, 900), ratio = Math.min(devicePixelRatio || 1, 2);
@@ -446,6 +447,28 @@ async function renderPdf(id, host){
     }
   } catch (e) { host.innerHTML = `<p class="note">${esc(e.message)}</p>`; }
 }
+// allegati: si vedono solo qui dentro (niente download né stampa), con il nome di chi legge in filigrana
+async function apriAllegato(aid){
+  let a; try { a = await api('GET', '/api/p/allegati/' + aid); } catch (e) { return toast(e.message); }
+  const l = layer(`<div class="modal-h"><div class="eyebrow">Allegato</div><h2>${esc(a.nome)}</h2><button class="x-btn" data-x aria-label="Chiudi">${I.x}</button></div>
+    <div class="doc-wrap protected" style="background-image:${watermarkCss()}"><div class="doc-body"><div class="alh"><p class="muted">Apro il documento…</p></div></div></div>
+    <div class="readonly">${I.lock}Solo da consultare qui · riservato a ${esc(me.name || me.username)}</div>`, 'wide full');
+  const w = l.querySelector('.doc-wrap'), host = l.querySelector('.alh'), url = '/api/p/allegati/' + aid + '/file';
+  ['copy', 'cut', 'contextmenu', 'dragstart', 'selectstart'].forEach(ev => w.addEventListener(ev, e => e.preventDefault()));
+  try {
+    if (a.tipo === 'pdf') await renderPdf(null, host, url);
+    else if (a.tipo === 'img') { const r = await fetch(url, { credentials: 'same-origin' }); if (!r.ok) throw new Error('Allegato non disponibile'); host.innerHTML = `<img src="${URL.createObjectURL(await r.blob())}" alt="" draggable="false" style="max-width:100%;display:block;margin:0 auto;pointer-events:none">`; }
+    else if (a.tipo === 'word') {
+      await caricaScript('/vendor/jszip.min.js'); await caricaScript('/vendor/docx-preview.min.js');
+      const r = await fetch(url, { credentials: 'same-origin' }); if (!r.ok) throw new Error('Allegato non disponibile');
+      host.innerHTML = ''; await window.docx.renderAsync(await r.blob(), host, null, { inWrapper: true, breakPages: true, useBase64URL: true });
+    } else { let k = 0; host.innerHTML = (a.blocchi || []).map(b => { k = b.t === 'li' && b.n ? k + 1 : 0; return b.t === 'h' ? `<h3>${esc(b.x)}</h3>` : b.t === 'p' ? (b.x.trim() ? `<p>${esc(b.x)}</p>` : '')
+      : b.t === 'li' ? `<p>${b.n ? k + '. ' : '• '}${esc(b.x)}</p>`
+      : b.t === 't' ? `<div style="overflow-x:auto"><table class="tbl">${b.rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>`
+      : b.t === 'img' ? `<img src="/api/p/allegati/${esc(aid)}/img/${esc(b.id)}" alt="" draggable="false" style="max-width:100%;pointer-events:none">` : ''; }).join('') || '<p class="muted">Documento vuoto.</p>'; }
+  } catch (e) { host.innerHTML = `<p class="note">${esc(e.message)}</p>`; }
+}
+function caricaScript(src){ return new Promise((ok, ko) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => ko(new Error('Lettore non disponibile')); document.head.append(s); }); }
 function evidenzia(html, terms){
   if (!terms || !terms.length) return html;
   let out = html;
@@ -458,8 +481,10 @@ function apriProt(id, terms){
   const corpo = (p.sezioni || []).length ? p.sezioni.map(s => `<section class="sez"><h4>${esc(s.h)}</h4><div class="t">${esc(s.t)}</div></section>`).join('') : '';
   const l = layer(`<div class="modal-h"><div class="eyebrow">${esc(p.cartella)}</div><h2>${esc(p.titolo)}</h2><p>Aggiornato il ${fmtD(p.agg)}</p><button class="x-btn" data-x aria-label="Chiudi">${I.x}</button></div>
     <div class="doc-wrap ${prot ? 'protected' : ''}" style="background-image:${watermarkCss()}"><div class="doc-body">${evidenzia(corpo, terms)}${!corpo && p.hasFile ? '<div class="pdfh"></div>' : ''}${!corpo && !p.hasFile ? '<p class="muted">Protocollo senza testo.</p>' : ''}</div></div>
+    ${(p.allegati || []).length ? `<div class="alleg"><span class="eyebrow">Allegati</span>${p.allegati.map(a => `<button class="btn small" data-al="${esc(a.id)}">📎 ${esc(a.nome)}</button>`).join('')}</div>` : ''}
     <div class="readonly">${I.lock}${prot ? 'Solo lettura · riservato a ' + esc(me.name || me.username) : 'Vista amministratore: i collaboratori lo vedono in sola lettura, con la loro filigrana'}</div>`, 'wide full');
   const w = l.querySelector('.doc-wrap');
+  l.querySelectorAll('[data-al]').forEach(b => b.onclick = () => apriAllegato(b.dataset.al));
   if (!corpo && p.hasFile) renderPdf(p.id, l.querySelector('.pdfh'));
   if (prot) ['copy', 'cut', 'contextmenu', 'dragstart', 'selectstart'].forEach(ev => w.addEventListener(ev, e => e.preventDefault()));
   const first = l.querySelector('mark'); if (first) setTimeout(() => first.scrollIntoView({block: 'center'}), 60);
@@ -744,8 +769,27 @@ function editor(p, bozza){
         <div class="sezs"></div>
         <div class="row"><select class="inp" data-addsel style="width:auto">${mod.map(s => `<option>${esc(s.nome)}</option>`).join('')}<option value="">Altra sezione…</option></select><button class="btn small" data-addsez>+ Aggiungi sezione</button></div>
         <div><span class="eyebrow">Mansioni che lo vedono</span><div class="chips mans" style="margin-top:8px"></div></div>
+        <div><span class="eyebrow">Allegati</span><div class="alleg-ed" style="margin-top:8px"></div></div>
       </div></div></div>
     <div class="modal-f"><button class="btn" data-x>Annulla</button><button class="btn primary" data-salva>${bozza ? 'Approva e pubblica' : 'Salva'}</button></div>`, 'wide full');
+  // allegati: da Documenti di studio (collegati) o file caricati qui; si vedono solo nell'app, protetti
+  async function drawAlleg(){
+    const box = l.querySelector('.alleg-ed'); if (!box) return;
+    if (!p || !p.id || String(p.id).startsWith('tmp-')) { box.innerHTML = '<p class="muted" style="margin:0">Salva prima il protocollo, poi aggiungi gli allegati.</p>'; return; }
+    const A = (S.prot.find(x => x.id === p.id) || p).allegati || [];
+    box.innerHTML = `${A.map(a => `<div class="row" style="margin-bottom:6px"><span style="flex:1">📎 ${esc(a.nome)} <span class="muted" style="font-size:12px">${a.daDocumenti ? '· da Documenti' : '· file'}</span></span><button class="btn small" data-alv="${esc(a.id)}">Apri</button><button class="btn small danger" data-alx="${esc(a.id)}">Togli</button></div>`).join('')}
+      <div class="row"><select class="inp" data-aldoc style="flex:1;min-width:200px"><option value="">+ Allega da Documenti di studio…</option></select>
+      <label class="btn small" style="position:relative">+ Carica file<input type="file" accept=".pdf,.docx,.png,.jpg,.jpeg,.webp" data-alfile style="position:absolute;inset:0;opacity:0;cursor:pointer"></label></div>`;
+    box.querySelectorAll('[data-alv]').forEach(b => b.onclick = () => apriAllegato(b.dataset.alv));
+    box.querySelectorAll('[data-alx]').forEach(b => b.onclick = async () => { if (b.dataset.ok !== '1') { b.dataset.ok = '1'; b.textContent = 'Sicuro? Togli'; return; }
+      try { await api('DELETE', '/api/p/allegati/' + b.dataset.alx); await refresh(); drawAlleg(); toast('Allegato tolto dal protocollo.'); } catch (e) { toast(e.message); } });
+    try { const r = await api('GET', '/api/p/allegati/documenti'); const sel = box.querySelector('[data-aldoc]'); if (sel) sel.insertAdjacentHTML('beforeend', r.documenti.map(d => `<option value="${esc(d.id)}">${esc((d.categoria ? d.categoria + ' · ' : '') + d.titolo)}</option>`).join('')); } catch (e) {}
+    box.querySelector('[data-aldoc]').onchange = async e => { if (!e.target.value) return;
+      try { await api('POST', `/api/p/prot/${p.id}/allegati`, { docId: e.target.value }); await refresh(); drawAlleg(); toast('Documento allegato.'); } catch (x) { toast(x.message); } };
+    box.querySelector('[data-alfile]').onchange = async e => { const f = e.target.files[0]; if (!f) return; const fd = new FormData(); fd.append('file', f);
+      try { await api('POST', `/api/p/prot/${p.id}/allegati`, fd, true); await refresh(); drawAlleg(); toast('File allegato.'); } catch (x) { toast(x.message); } };
+  }
+  drawAlleg();
   function drawSez(){
     l.querySelector('.sezs').innerHTML = sez.map((s, i) => `<div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px;${mancanti.has(s.h) ? 'border-color:var(--warn)' : ''}">
       <div class="row"><input class="inp" style="flex:1;font-weight:700" data-h="${i}" value="${esc(s.h)}">${mancanti.has(s.h) ? '<span class="tag warn">Da completare</span>' : ''}
