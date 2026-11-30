@@ -80,7 +80,46 @@ function ritaglia(testo, togli = []) {
     .replace(togli.length ? new RegExp(`\\b(${togli.map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'gi') : /$^/, '[…]');
 }
 
+/* Lettura diretta della tabella ferie / permessi (senza AI): colonne ANNO PREC. · MATURATO · GODUTO · RESIDUO · PROIEZIONE,
+   righe FERIE · R.O.L. · EX FEST. con l'unità accanto (g = giorni, h = ore). Le celle vuote nel testo non ci sono,
+   quindi il RESIDUO si riconosce dal conto (anno prec. + maturato − goduto) o, se non torna, è il penultimo (prima della proiezione).
+   Nel testo del PDF lettere e cifre possono essere staccate ("FER IE", "10, 32"): si tollerano. */
+const lab = w => w.split('').map(c => c === '.' ? '\\.?' : c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
+const RIGHE = { ferie: ['FERIE'], rol: ['R.O.L.', 'ROL', 'P.A.R.'], exfest: ['EX FEST', 'EX-FEST', 'FEST. SOPPR', 'FESTIVITA SOPPRESSE', 'EX FESTIVITA'] };
+const NUM = /^-?\d{1,4}(?:,\d{1,3})?$/;
+function leggiTabella(testo) {
+  let t = String(testo || '').replace(/\s+/g, ' ');
+  t = t.replace(/(\d)\s*,\s*(\d)/g, '$1,$2');                       // "10, 32" → "10,32"
+  const hdr = new RegExp(lab('RESIDUO'), 'i').exec(t); if (!hdr) return null;
+  const proiez = new RegExp(lab('PROIEZIONE'), 'i').test(t.slice(hdr.index, hdr.index + 200));
+  const dopo = t.slice(hdr.index);
+  const out = {};
+  for (const [v, nomi] of Object.entries(RIGHE)) {
+    out[v] = { residuo: null, unita: null };
+    for (const n of nomi) {
+      const m = new RegExp(`(?:^|[^A-Z])${lab(n)}\\.?\\s*(gg\\.?|g|hh|h|ore|giorni)?\\s+((?:-?\\d[\\d,]*\\s+){0,6}-?\\d[\\d,]*)`, 'i').exec(dopo);
+      if (!m) continue;
+      const nums = m[2].trim().split(' ').filter(x => NUM.test(x)).map(x => Number(x.replace(',', '.')));
+      if (!nums.length) continue;
+      const ok = (a, b) => Math.abs(a - b) < 0.015;
+      let res = null;
+      for (let k = nums.length - 1; k >= 1 && res === null; k--) {
+        const p = nums.slice(0, k);
+        if ((p.length === 3 && ok(nums[k], p[0] + p[1] - p[2])) || (p.length === 2 && (ok(nums[k], p[0] + p[1]) || ok(nums[k], p[0] - p[1])))) res = nums[k];
+      }
+      if (res === null) res = nums.length >= 2 && proiez ? nums[nums.length - 2] : nums[nums.length - 1];
+      const u = (m[1] || '').toLowerCase();
+      out[v] = { residuo: Math.round(res * 100) / 100, unita: u.startsWith('g') ? 'giorni' : u.startsWith('h') || u === 'ore' ? 'ore' : null };
+      break;
+    }
+  }
+  if (out.ferie.residuo == null && out.rol.residuo == null && out.exfest.residuo == null) return null;
+  return { ...out, dubbi: [], letto: new Date().toISOString(), formato: 'tabella' };
+}
+
 async function leggi(testoCompleto, togli = []) {
+  const diretta = leggiTabella(testoCompleto);
+  if (diretta) return diretta;
   const key = process.env.ANTHROPIC_API_KEY;
   const t = ritaglia(testoCompleto, togli);
   const vuoti = { ferie: { residuo: null, unita: null }, rol: { residuo: null, unita: null }, exfest: { residuo: null, unita: null } };
@@ -128,4 +167,4 @@ async function leggiTutte(lista, salva) {
   await Promise.all([lavora(), lavora(), lavora()]);
 }
 
-module.exports = { leggi, leggiTutte, ritaglia };
+module.exports = { leggi, leggiTutte, ritaglia, leggiTabella };
