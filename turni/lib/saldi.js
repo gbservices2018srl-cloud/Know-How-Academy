@@ -157,27 +157,35 @@ function leggiPosizioni(pagine) {
     const cols = COLONNE.map(c => ({ c, p: trova(rr[hi], c) })).filter(x => x.p).map(x => ({ c: x.c, x0: x.p[0], m: (x.p[0] + x.p[1]) / 2 })).sort((a, b) => a.x0 - b.x0);
     // colonna di un numero: quella la cui intestazione comincia per ultima prima del numero (intestazioni allineate a sinistra nelle celle)
     const colDi = m => cols.filter(c => c.x0 - 8 <= m).pop()?.c;
-    const sinistra = cols[0].m - 15; // a sinistra della prima colonna ci sono i nomi delle righe (FERIE, R.O.L. …) e l'unità (g / h)
-    // tutte le celle sotto l'intestazione, con la loro riga verticale
-    const sotto = rr.slice(hi + 1, hi + 40).flatMap(r => pezzi(r).map(z => ({ ...z, t: z.s.replace(/\s/g, ''), y: r.y })));
-    // le righe della tabella: ogni nome a sinistra apre una fascia che arriva fino al nome successivo
-    // (nel cedolino il nome sta in alto nella cella e i numeri più in basso, alla riga dell'unità)
-    const nomi = sotto.filter(z => z.x0 < sinistra && (z.t.match(/[A-Za-z]/g) || []).length >= 2).sort((a, b) => b.y - a.y);
+    const sinistra = cols[0].x0 - 4; // a sinistra della prima colonna: nomi delle righe (FERIE, R.O.L. …) e unità (g / h)
+    const giu = rr.slice(hi + 1, hi + 40).map(r => {
+      const sx = r.it.filter(it => it.x < sinistra).map(it => it.s).join('').replace(/\s/g, '').toUpperCase();
+      // numeri: solo i pezzi con cifre (la virgola dei moduli paga spesso è stampata a parte, a volte come un'unica riga di virgole)
+      const cif = r.it.filter(it => it.x >= sinistra && /\d/.test(it.s)), num = [];
+      for (const it of cif) { const l = num[num.length - 1];
+        if (l && it.x - l.x1 < Math.max(3, it.h * 0.7)) { l.s += it.s; l.x1 = it.x + it.w; } else num.push({ s: it.s, x0: it.x, x1: it.x + it.w }); }
+      return { y: r.y, sx, num };
+    });
+    const valore = t => { const c = t.replace(/\s/g, '');
+      if (/^-?\d{1,4}[.,]\d{1,2}$/.test(c)) return Number(c.replace(',', '.'));
+      const d = c.replace(/[^\d]/g, ''); if (!d || d.length > 6) return null;
+      return (c.includes('-') ? -1 : 1) * Number(d) / 100; }; // cifre senza virgola: le ultime due sono i decimali
+    // righe della tabella: ogni nome a sinistra apre una fascia fino al nome successivo (il nome sta in alto, i numeri più in basso)
+    const nomi = giu.filter(g => (g.sx.match(/[A-Z]/g) || []).length >= 2);
     const out = {};
     for (const [v, nn] of Object.entries(RIGHE)) {
       out[v] = { residuo: null, unita: null };
-      const k = nomi.findIndex(z => nn.some(n => z.t.toUpperCase().replace(/\s/g, '').startsWith(n.replace(/\s/g, '').toUpperCase()))); if (k < 0) continue;
+      const k = nomi.findIndex(g => nn.some(n => g.sx.replace(/[^A-Z]/g, '').startsWith(n.replace(/[^A-Za-z]/g, '').toUpperCase()))); if (k < 0) continue;
       const alto = nomi[k].y + 4, basso = nomi[k + 1] ? nomi[k + 1].y + 1 : nomi[k].y - 30;
-      const fascia = sotto.filter(z => z.y <= alto && z.y > basso);
-      const num = fascia.filter(z => NUM.test(z.t) && /\d/.test(z.t)).filter(z => { const m = (z.x0 + z.x1) / 2; return colDi(m) === 'RESIDUO'; });
-      if (!num[0]) continue;
-      const u = fascia.filter(z => z.x0 < cols[0].m).map(z => z.t.toLowerCase()).find(t => /^(g|gg\.?|h|hh|ore|giorni)$/.test(t))
-        || (nomi[k].t.toLowerCase().match(/(gg|g|hh|h)$/) || [])[1] || '';
-      out[v] = { residuo: Math.round(Number(num[0].t.replace(',', '.')) * 100) / 100, unita: u.startsWith('g') ? 'giorni' : u ? 'ore' : null };
+      const fascia = giu.filter(g => g.y <= alto && g.y > basso);
+      const cel = fascia.flatMap(g => g.num).find(z => colDi((z.x0 + z.x1) / 2) === 'RESIDUO');
+      const n = cel ? valore(cel.s) : null; if (n == null) continue;
+      const u = (fascia.map(g => g.sx.replace(/[^A-Z]/g, '')).find(t => /^(G|GG|H|HH|ORE|GIORNI)$/.test(t)) || (nomi[k].sx.match(/(GG|G|HH|H)$/) || [])[1] || '').toLowerCase();
+      out[v] = { residuo: Math.round(n * 100) / 100, unita: u.startsWith('g') ? 'giorni' : u ? 'ore' : null };
     }
     if (out.ferie.residuo != null || out.rol.residuo != null || out.exfest.residuo != null) return { ...out, dubbi: [], letto: new Date().toISOString(), formato: 'posizioni' };
-    const res = cols.find(c => c.c === 'RESIDUO'), vicine = sotto.filter(z => res && Math.abs((z.x0 + z.x1) / 2 - res.m) < 60).slice(0, 6);
-    DIAG = `colonne ${cols.map(c => c.c).join('/')}; righe ${nomi.map(z => forma(z.t)).slice(0, 6).join(' ')}; sotto RESIDUO: ${vicine.map(z => forma(z.t)).join(' ') || 'niente'}`;
+    const res = cols.find(c => c.c === 'RESIDUO');
+    DIAG = `colonne ${cols.map(c => c.c).join('/')}; righe ${nomi.map(g => forma(g.sx)).slice(0, 6).join(' ')}; vicino a RESIDUO: ${giu.flatMap(g => g.num).filter(z => res && Math.abs(z.x0 - res.x0) < 80).slice(0, 8).map(z => forma(z.s) + '@' + Math.round(z.x0 - res.x0)).join(' ') || 'niente'}`;
   }
   return null;
 }
