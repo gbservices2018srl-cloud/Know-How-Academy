@@ -99,6 +99,7 @@ async function migrate() {
     alter table users add column if not exists profilo_il timestamptz;
     alter table users add column if not exists sedi_manuali jsonb; -- non più usata (le sedi dei medici sono in «sedi»): si lascia per non perdere dati
     alter table users add column if not exists sedi jsonb; -- sedi in cui lavora (id della scheda Sedi): fonte unica per tutte le app
+    alter table users add column if not exists manager_ref text; -- solo RUL: il manager (o middle manager) che verifica la sua performance
     alter table user_apps add column if not exists livello text;
     alter table user_apps add column if not exists ente text;
     alter table user_apps add column if not exists ente_nome text;
@@ -381,6 +382,7 @@ function publicUser(u, apps) {
     contratto: u.contratto_tipo ? { tipo: u.contratto_tipo, ore: u.contratto_ore != null ? Number(u.contratto_ore) : null, ok: !!u.contratto_ok } : null,
     mancanti: require('./profilo').mancanti(u),
     sedi: Array.isArray(u.sedi) ? u.sedi : [],
+    managerRef: u.manager_ref || '',
     ...(apps ? { apps } : {}),
   };
 }

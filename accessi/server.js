@@ -634,6 +634,12 @@ app.patch('/api/admin/users/:id', needAdmin, wrap(async (req, res) => {
     if (b.figura && !v) return bad(res, 400, 'Figura non valida.');
     set.figura = v;
   }
+  // manager di riferimento (solo per i RUL): una persona attiva con figura Manager o Middle manager
+  if (b.managerRef !== undefined) {
+    const id = String(b.managerRef || '').slice(0, 64);
+    if (id) { const m = await store.getUser(id); if (!m || m.status !== 'active' || !['Manager', 'MiddleManager'].includes(m.figura)) return bad(res, 400, 'Manager di riferimento non valido.'); }
+    set.manager_ref = id || null;
+  }
   if (b.alboProvincia !== undefined || b.alboNumero !== undefined) {
     const albo = leggiAlbo(b);
     if (albo.errore) return bad(res, 400, albo.errore);

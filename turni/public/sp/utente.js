@@ -269,7 +269,47 @@ function boxIncentivo(inc, titolo){
 }
 // euro
 const eurU = n => n == null ? '—' : '€ ' + Number(n).toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always' });
-let PTAB_U = 'percorso', GUAD = null;
+let PTAB_U = 'percorso', GUAD = null, STAFF_U = null;
+// sotto-obiettivi a elenco puntato con i due flag. modo: 'io' (segno Fatto), 'verifico' (segno Verificato), 'admin' (solo date e ore)
+const fmtFl = d => d ? new Date(d).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+function listaSotto(o, modo, verLbl){
+  if (!o.sotti?.length || o.test) return '';
+  const V = 'Verificato ' + (verLbl || 'RUL');
+  return `<ul class="sot">${o.sotti.map(s => `<li><span class="tx">${esc(s.t)}${modo === 'admin' ? `<span class="ts">${s.fatto ? 'Fatto il ' + fmtFl(s.fatto) : 'Non ancora fatto'}${s.ver ? ' · verificato il ' + fmtFl(s.ver) + (s.verNome ? ' da ' + esc(s.verNome) : '') : ''}</span>` : ''}</span>
+    ${modo === 'admin' ? '' : `<span class="fl"><button class="ck ${s.fatto ? 'on' : ''}" ${modo === 'io' && !s.ver ? `data-sfat="${o.id}|${s.k}"` : 'disabled'} title="${s.fatto ? 'Fatto il ' + fmtFl(s.fatto) : ''}">${s.fatto ? '✓ Fatto' : 'Fatto'}</button>
+      <button class="ck ver ${s.ver ? 'on' : ''}" ${modo === 'verifico' && s.fatto ? `data-sver="${o.id}|${s.k}"` : 'disabled'} title="${s.ver ? fmtFl(s.ver) + (s.verNome ? ' · ' + esc(s.verNome) : '') : ''}">${s.ver ? '✓ ' + V : V}</button></span>`}</li>`).join('')}</ul>`;
+}
+// performance dello staff (RUL: persone della sua sede · manager: i suoi RUL)
+async function vistaStaff(m, back){
+  m.innerHTML = '<div class="card"><p class="muted" style="margin:0">Carico…</p></div>';
+  const lblV = ME.verifico === 'manager' ? 'manager' : 'RUL';
+  try {
+    if (!STAFF_U) {
+      const r = await api('GET', '/api/sp/perf/staff');
+      m.innerHTML = `<button class="btn small" data-sback style="margin-bottom:10px">← Il mio livello</button><div class="card"><h3 style="margin:0 0 6px">👥 ${ME.verifico === 'manager' ? 'Performance dei miei RUL' : 'Performance dello staff'}</h3>
+        ${r.persone.length ? `<div class="lista">${r.persone.map(p => `<button class="li" data-sp="${p.id}" style="width:100%;text-align:left;background:none;border:0;cursor:pointer;font:inherit;color:inherit"><span class="grow"><span class="t">${esc(p.nome)}</span><span class="s">${esc(p.ruolo)}${p.sedi.length ? ' · ' + esc(p.sedi.join(', ')) : ''}</span></span>
+          ${p.daVerificare ? `<span class="tag warn">${p.daVerificare} da verificare</span>` : ''}<span class="small"><b>${p.pct}%</b></span></button>`).join('')}</div>` : '<p class="muted small" style="margin:0">Nessuna persona con un piano di crescita.</p>'}</div>`;
+    } else {
+      const r = await api('GET', '/api/sp/perf/staff/' + STAFF_U), H = r.intestazioni?.length === 7 ? r.intestazioni : [, , , 'OBIETTIVI', 'SOTTO OBIETTIVI'];
+      m.innerHTML = `<button class="btn small" data-sback style="margin-bottom:10px">← ${ME.verifico === 'manager' ? 'I miei RUL' : 'Staff'}</button><div class="card"><h2 style="margin:0">${esc(r.nome)}</h2><p class="muted small" style="margin:2px 0 8px">${esc(r.ruolo)} · ${r.pass} di ${r.tot} obiettivi approvati</p>
+        ${r.obiettivi.map(o => `<div class="pcr ${o.test ? 'test' : ''}"><span class="pcl">${esc(H[3])}</span><b class="pco">${esc(o.testo)}</b>${o.sotti.length && !o.test ? `<div class="pcb"><span class="pcl">${esc(H[4])}</span>${listaSotto(o, 'verifico', lblV)}</div>` : ''}</div>`).join('') || '<p class="muted small">Nessun obiettivo.</p>'}</div>`;
+    }
+  } catch (e) { m.innerHTML = `<button class="btn small" data-sback>← Indietro</button><div class="banner warn">${esc(e.message)}</div>`; }
+  m.onchange = null;
+  m.onclick = async e => {
+    if (e.target.closest('[data-sback]')) { if (STAFF_U) { STAFF_U = null; return vistaStaff(m, back); } return back(); }
+    const p = e.target.closest('[data-sp]'); if (p) { STAFF_U = p.dataset.sp; return vistaStaff(m, back); }
+    const v = e.target.closest('[data-sver]'); if (v) { const [obiettivo, k] = v.dataset.sver.split('|'); v.disabled = true;
+      try { await api('POST', `/api/sp/perf/staff/${STAFF_U}/verifica`, { obiettivo, k, on: !v.classList.contains('on') }); } catch (er) { toast(er.message); } return vistaStaff(m, back); }
+  };
+}
+// Fatto / non fatto (la persona); poi si ricarica la Performance
+async function segnaFatto(b){
+  const [obiettivo, k] = b.dataset.sfat.split('|'); b.disabled = true;
+  try { await api('POST', '/api/sp/perf/sotto', { obiettivo, k, on: !b.classList.contains('on') }); await caricaMe(); } catch (er) { toast(er.message); }
+  return vistaPerfU($('#main'));
+}
+const bottoneStaff = () => ME.verifico ? `<button class="btn primary" data-staff style="width:100%;margin-bottom:12px">👥 ${ME.verifico === 'manager' ? 'Performance dei miei RUL' : 'Performance dello staff'}</button>` : '';
 // piano caricato da Excel: percorso (situazione, piano carriera come nel file, termometro, test) e guadagni
 async function vistaPerfExcel(m, p){
   const tabs = [['percorso', 'Il mio percorso'], ['guadagni', 'I miei guadagni']];
@@ -287,7 +327,7 @@ async function vistaPerfExcel(m, p){
     const blocco = (lbl, t) => t ? `<div class="pcb"><span class="pcl">${esc(lbl)}</span><div class="pct">${esc(t)}</div></div>` : '';
     const riga = o => `<div class="pcr ${o.test ? 'test' : ''}"><div class="row" style="gap:8px;align-items:flex-start"><div class="grow"><span class="pcl">${esc(H[3])}</span><b class="pco">${esc(o.testo)}</b></div>
         ${o.test ? '<span class="tag info">Si fa a termometro pieno</span>' : `<span class="tag ${ST[o.stato][1]}">${ST[o.stato][0]}</span>`}</div>
-      ${blocco(H[4], o.sotto)}${blocco(H[5], o.soft)}${blocco(H[6], o.scuola)}
+      ${o.sotti?.length && !o.test ? `<div class="pcb"><span class="pcl">${esc(H[4])}</span>${listaSotto(o, 'io', p.verificatore)}</div>` : blocco(H[4], o.sotto)}${blocco(H[5], o.soft)}${blocco(H[6], o.scuola)}
       ${o.test ? '' : `${o.file && o.datoId ? `<a class="small" href="/api/sp/perf/prova/${o.datoId}" target="_blank" rel="noopener">📎 ${esc(o.file)}</a>` : ''}${o.dato && o.dato !== '(prova caricata)' ? `<p class="small" style="background:var(--sunken);padding:6px 10px;border-radius:8px;margin:6px 0 0">${esc(o.dato)}</p>` : ''}
         ${o.nota ? `<p class="xs muted" style="margin:6px 0 0">Nota dell'amministrazione: ${esc(o.nota)}</p>` : ''}
         ${['fare', 'no'].includes(o.stato) ? `<button class="btn small primary" data-apriprova="${o.id}" style="margin-top:10px">Carica la prova</button><div class="carica" data-prova="${o.id}" hidden style="margin-top:8px"><textarea rows="2" data-nota="${o.id}" placeholder="Scrivi cosa hai fatto (facoltativo se carichi un file)"></textarea>
@@ -306,7 +346,7 @@ async function vistaPerfExcel(m, p){
       return `<div class="card testbox ${T.disponibile || T.stato ? 'on' : ''}"><div class="row" style="gap:10px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><b>${esc(tit)}</b></div>
         <p class="small" style="margin:6px 0 10px">${esc(txt)}</p>${btn}</div>`;
     })();
-    m.innerHTML = chips + `${p.iprofile ? `<div class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><h3 style="margin:0">Il mio I-Profile</h3><span class="xs muted">${fmtD(p.iprofile.il)}</span></div><div style="margin-top:8px">${graficoIprofile(p.iprofile.valori)}</div></div>` : ''}
+    m.innerHTML = chips + bottoneStaff() + `${p.iprofile ? `<div class="card"><div class="row" style="justify-content:space-between;align-items:baseline"><h3 style="margin:0">Il mio I-Profile</h3><span class="xs muted">${fmtD(p.iprofile.il)}</span></div><div style="margin-top:8px">${graficoIprofile(p.iprofile.valori)}</div></div>` : ''}
       <div class="duo"><div class="card"><h3>La tua situazione</h3>
         <div class="kv"><span>Contratto</span><b>${esc(S.contratto || '—')}</b></div>
         <div class="kv"><span>Sede di lavoro</span><b>${esc((S.sedi || []).join(', ') || '—')}</b></div>
@@ -334,6 +374,8 @@ async function vistaPerfExcel(m, p){
   m.onchange = e => { const f = e.target.closest('[data-file]'); if (f && f.files[0]) invia(f.dataset.file, f.files[0]); };
   m.onclick = async e => {
     const c = e.target.closest('[data-ptu]'); if (c) { PTAB_U = c.dataset.ptu; return vistaPerfExcel(m, p); }
+    if (e.target.closest('[data-staff]')) { STAFF_U = null; return vistaStaff(m, () => vistaPerfU(m)); }
+    const sf = e.target.closest('[data-sfat]'); if (sf) return segnaFatto(sf);
     const ap = e.target.closest('[data-apriprova]'); if (ap) { ap.hidden = true; m.querySelector(`[data-prova="${ap.dataset.apriprova}"]`).hidden = false; return; }
     const b = e.target.closest('[data-invia]'); if (b) return invia(b.dataset.invia, null);
     const t = e.target.closest('[data-test]');
@@ -380,7 +422,7 @@ function vistaGuadagni(mesi){
 async function vistaPerfU(m){
   const p = ME.perf;
   if (p?.daExcel) return vistaPerfExcel(m, p);
-  if (!p) { m.innerHTML = `<div class="card"><h2>Performance</h2><p class="muted">Non sei ancora inserito in un piano di crescita. Quando l'amministrazione ti assegna un ruolo, qui trovi gli obiettivi per crescere e il tuo incentivo.</p></div>`; return; }
+  if (!p) { m.innerHTML = bottoneStaff() + `<div class="card"><h2>Performance</h2><p class="muted">Non sei ancora inserito in un piano di crescita. Quando l'amministrazione ti assegna un ruolo, qui trovi gli obiettivi per crescere e il tuo incentivo.</p></div>`; m.onclick = e => { if (e.target.closest('[data-staff]')) { STAFF_U = null; vistaStaff(m, () => vistaPerfU(m)); } }; return; }
   const tot = p.obiettivi.length, pct = tot ? Math.round(100 * p.pass / tot) : 0;
   const ST = { pass: ['Approvato ✓', 'ok'], verifica: ['In verifica', 'warn'], no: ['Non approvato', 'no'], fare: ['Da fare', 'info'] };
   const T = p.test || {}, prossimo = p.prossimo?.ruolo || '';
@@ -396,7 +438,7 @@ async function vistaPerfU(m){
     return `<div class="card testbox ${T.disponibile || T.stato ? 'on' : ''}"><div class="row" style="gap:10px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><b>${esc(tit)}</b></div>
       <p class="small" style="margin:6px 0 10px">${esc(txt)}</p>${btn}</div>`;
   })();
-  m.innerHTML = `<div class="card"><div class="row" style="gap:16px;align-items:center">${termometro(p.prossimo ? pct : 100, true)}
+  m.innerHTML = bottoneStaff() + `<div class="card"><div class="row" style="gap:16px;align-items:center">${termometro(p.prossimo ? pct : 100, true)}
       <div style="min-width:0"><span class="xs muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700">${esc(p.piano)}</span>
       <h2 style="margin:2px 0 4px">${esc(p.ruolo)}${p.prossimo ? ` <span class="muted" style="font-weight:600;font-size:.75em">→ ${esc(prossimo)}</span>` : ''}</h2>
       ${p.prossimo ? `<p class="small" style="margin:0"><b>${pct}%</b> del percorso · ${p.pass} di ${tot} pass${p.prossimo.bonus ? ' · bonus al passaggio: ' + esc(p.prossimo.bonus) : ''}</p>` : '<p class="small" style="margin:0">Sei all\'ultimo livello del tuo piano.</p>'}
@@ -405,6 +447,7 @@ async function vistaPerfU(m){
     ${p.prossimo ? `<div class="card"><h3>Obiettivi per diventare ${esc(prossimo)}</h3>${tot ? p.obiettivi.map(o => `<div class="li ob" style="flex-direction:column;align-items:stretch;gap:8px">
         <div class="row"><b class="grow">${esc(o.testo)}</b><span class="tag ${ST[o.stato][1]}">${ST[o.stato][0]}</span></div>
         ${o.misura ? `<span class="muted xs">Come si misura: ${esc(o.misura)}</span>` : ''}
+        ${listaSotto(o, 'io', p.verificatore)}
         ${o.file && o.datoId ? `<a class="small" href="/api/sp/perf/prova/${o.datoId}" target="_blank" rel="noopener">📎 ${esc(o.file)}</a>` : ''}
         ${o.dato && o.dato !== '(prova caricata)' ? `<span class="small" style="background:var(--sunken);padding:6px 10px;border-radius:8px">${esc(o.dato)}</span>` : ''}
         ${o.nota ? `<span class="xs muted">Nota dell'amministrazione: ${esc(o.nota)}</span>` : ''}
@@ -422,6 +465,8 @@ async function vistaPerfU(m){
   };
   m.onchange = e => { const f = e.target.closest('[data-file]'); if (f && f.files[0]) invia(f.dataset.file, f.files[0]); };
   m.onclick = async e => {
+    if (e.target.closest('[data-staff]')) { STAFF_U = null; return vistaStaff(m, () => vistaPerfU(m)); }
+    const sf = e.target.closest('[data-sfat]'); if (sf) return segnaFatto(sf);
     const b = e.target.closest('[data-invia]');
     if (b) return invia(b.dataset.invia, null);
     const t = e.target.closest('[data-test]');

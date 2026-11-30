@@ -22,6 +22,9 @@ const hmDi = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 6
 const giorniMese = m => { const out = []; for (let g = m + '-01'; g.startsWith(m); g = addG(g, 1)) out.push(g); return out; };
 const str = (v, max = 200) => String(v ?? '').trim().slice(0, max);
 const num = v => { const n = Number(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
+// sotto-obiettivi: uno per riga (si tolgono i pallini); la chiave è il testo, così il flag resta se cambia l'ordine
+const righeSotto = t => String(t || '').split(/\r?\n/).map(x => x.replace(/^[\s●•◦▪·*–-]+/, '').trim()).filter(Boolean);
+const chiaveSotto = t => crypto.createHash('sha1').update(t.toLowerCase().replace(/\s+/g, ' ')).digest('hex').slice(0, 16);
 const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
 const fmtG = g => { const d = new Date(g + 'T12:00:00Z'); return `${['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'][d.getUTCDay()]} ${d.getUTCDate()} ${MESI[d.getUTCMonth()]}`; };
 
@@ -150,6 +153,9 @@ module.exports = function sp(app, ctx) {
         target_perc numeric, manuali jsonb not null default '{}', aggiornato timestamptz not null default now(), da text not null default '', primary key (user_id, mese));
       -- I-Profile della persona: solo i numeri del grafico (la foto non si conserva). Lo carica l'amministratore.
       create table if not exists sp_iprofile (user_id text primary key, valori jsonb not null, il timestamptz not null default now(), da text not null default '');
+      -- sotto-obiettivi: «Fatto» lo segna la persona; «Verificato» il RUL della sede (o il manager di riferimento, per i RUL)
+      create table if not exists sp_sotto (user_id text not null, obiettivo_id text not null, chiave text not null, testo text not null default '',
+        fatto timestamptz, verificato timestamptz, verificato_da text, verificato_nome text, primary key (user_id, obiettivo_id, chiave));
       create table if not exists sp_guadagni (user_id text not null, mese text not null, dati jsonb not null, aggiornato timestamptz not null default now(), primary key (user_id, mese));
     `);
     // turni tipo per riempire il calendario in fretta (si cambiano in Turni di lavoro)
@@ -166,7 +172,7 @@ module.exports = function sp(app, ctx) {
   const nomeDi = r => `${r.first_name || ''} ${r.last_name || ''}`.trim();
   async function persone() {
     await migrate();
-    const { rows } = await store.q(`select u.id, u.first_name, u.last_name, u.figura, u.cf, u.email, u.owner, u.contratto_tipo, u.contratto_ore, u.contratto_ok, u.sedi as sedi_anag from users u
+    const { rows } = await store.q(`select u.id, u.first_name, u.last_name, u.figura, u.cf, u.email, u.owner, u.contratto_tipo, u.contratto_ore, u.contratto_ok, u.sedi as sedi_anag, u.manager_ref from users u
       where u.status = 'active' and (u.owner or exists (select 1 from user_apps a where a.user_id = u.id and a.app = any($1) and not a.sospesa))
       order by u.last_name, u.first_name`, [['turni', 'hr']]);
     const ids = rows.map(r => r.id);
@@ -186,7 +192,7 @@ module.exports = function sp(app, ctx) {
         // contratto: dall'anagrafica unica; se lì manca ancora, quello di prima di questa app
         ...(r.contratto_tipo ? { tipo: r.contratto_tipo, tipoOk: !!r.contratto_ok, ore: r.contratto_ore != null ? Number(r.contratto_ore) : null }
           : { tipo: x.tipo || (medico ? 'piva' : null), tipoOk: !!x.tipo_ok, ore: x.ore_sett != null ? Number(x.ore_sett) : null }),
-        admin: !!r.owner || am.has(r.id), medico, senzaNfc: !!x.senza_nfc, sedi: sedi || [], onb: !!x.onb || !!r.contratto_tipo });
+        admin: !!r.owner || am.has(r.id), medico, senzaNfc: !!x.senza_nfc, sedi: sedi || [], onb: !!x.onb || !!r.contratto_tipo, manager: r.manager_ref || '' });
     }
     return out;
   }
@@ -403,7 +409,7 @@ module.exports = function sp(app, ctx) {
       richieste: mie.map(r => ({ ...richShape(r, nomi), desc: descRich(r) })),
       sostituzioni: sost.map(r => ({ ...richShape(r, nomi), desc: descRich(r) })),
       movimenti: mov.map(m => ({ voce: m.voce, tipo: m.tipo, valore: Number(m.valore), data: m.data, causale: m.causale })),
-      colleghi, docs, perf: perfS,
+      colleghi, docs, perf: perfS, verifico: (await chiVerifico(p, tutti)).chi,
       miei: miei.map(r => ({ id: r.id, titolo: (r.tipo === 'lutto' ? 'Certificato di morte' : r.tipo === 'maternita' ? 'Certificato di maternità' : 'Certificato') + ' · ' + descRich(r), nome: r.doc_nome, caricato: r.doc_il, approvato: r.doc_approvato })), sedi: ss.map(x => ({ id: x.id, nome: x.nome })), tagSedi: tags.length,
     });
   }));
@@ -850,8 +856,12 @@ module.exports = function sp(app, ctx) {
     // piani da Excel: gli obiettivi sono quelli del livello attuale (per superarlo); piani di prima: quelli del livello successivo.
     // La riga «Superamento del test…» non è un obiettivo da provare: è il test che si fa a termometro pieno.
     const daExcel = !!piano.fonte;
+    const { rows: fl } = await q('select * from sp_sotto where user_id = $1', [uid]);
+    const flag = new Map(fl.map(f => [f.obiettivo_id + '|' + f.chiave, f]));
+    const sotti = o => righeSotto(o.sotto).map(t => { const k = chiaveSotto(t), f = flag.get(o.id + '|' + k);
+      return { k, t, fatto: f?.fatto || null, ver: f?.verificato || null, verNome: f?.verificato_nome || '' }; });
     const conStato = o => { const d = dati.find(x => x.obiettivo_id === o.id);
-      return { ...o, stato: o.test ? 'test' : d?.stato || 'fare', dato: d?.dato || '', nota: d?.nota || '', datoId: d?.id || null, file: d?.file_nome || '', il: d?.il || null }; };
+      return { ...o, sotti: sotti(o), stato: o.test ? 'test' : d?.stato || 'fare', dato: d?.dato || '', nota: d?.nota || '', datoId: d?.id || null, file: d?.file_nome || '', il: d?.il || null }; };
     const righe = daExcel ? (cur?.obiettivi || []).map(conStato) : [];
     const ob = daExcel ? righe.filter(o => !o.test) : (next?.obiettivi || []).map(conStato);
     const comp = l => l ? { fisso: l.fisso, variabile: l.variabile, area: l.area } : null;
@@ -876,7 +886,7 @@ module.exports = function sp(app, ctx) {
       fisso: rows[0].fisso_man != null ? Number(rows[0].fisso_man) : cur?.fissoNum ?? null, fissoTesto: rows[0].fisso_man != null ? '' : (cur?.fisso || '') + (cur?.fissoCond === 'senza_target_pers' ? ' · solo se non raggiungi il target personale' : ''), fissoMan: rows[0].fisso_man != null,
       variabile: rows[0].variabile_man != null ? rows[0].variabile_man : cur?.variabile || '', variabileMan: rows[0].variabile_man != null };
     const { rows: [ip] } = await q('select valori, il from sp_iprofile where user_id = $1', [uid]);
-    return { iprofile: ip ? { valori: ip.valori, il: ip.il } : null, consigli: require('./lib/consigliIprofile').consigli(ip?.valori), piano: piano.nome, pianoId: piano.id, daExcel, intestazioni: piano.intestazioni, righe, situazione, livello: rows[0].livello_n, ruolo: cur?.ruolo || '', attuale: comp(cur), regole: (await sch.imp('sp_regole')) || '',
+    return { verificatore: per?.figura === 'RUL' ? 'manager' : 'RUL', iprofile: ip ? { valori: ip.valori, il: ip.il } : null, consigli: require('./lib/consigliIprofile').consigli(ip?.valori), piano: piano.nome, pianoId: piano.id, daExcel, intestazioni: piano.intestazioni, righe, situazione, livello: rows[0].livello_n, ruolo: cur?.ruolo || '', attuale: comp(cur), regole: (await sch.imp('sp_regole')) || '',
 
       prossimo: next ? { ruolo: next.ruolo, bonus: next.bonus, ...comp(next), skill: next.skill } : null, obiettivi: ob,
       pass, inAttesa: !!pas[0], test,
@@ -890,6 +900,67 @@ module.exports = function sp(app, ctx) {
     return guadagniPersona(uid, persona || await personaDi(uid), l, a);
   }
   app.get('/api/sp/perf/guadagni', needSp, wrap(async (req, res) => res.json({ mesi: (await guadagniDi(req.user.sso_id)) || [] })));
+
+  /* ---------- sotto-obiettivi: Fatto (persona) e Verificato (RUL della sede / manager di riferimento) ---------- */
+  // il sotto-obiettivo esiste davvero nel piano della persona?
+  const sottoDi = (st, oid, k) => { const o = [...(st?.righe || []), ...(st?.obiettivi || [])].find(x => x.id === oid && !x.test); return o && o.sotti.find(x => x.k === k) ? o : null; };
+  app.post('/api/sp/perf/sotto', needSp, wrap(async (req, res) => {
+    const uid = req.user.sso_id, oid = str(req.body.obiettivo, 64), k = str(req.body.k, 32);
+    const st = await perfUtente(uid), o = sottoDi(st, oid, k); if (!o) return bad(res, 400, 'Sotto-obiettivo non trovato.');
+    const t = o.sotti.find(x => x.k === k).t;
+    if (req.body.on) await q(`insert into sp_sotto (user_id, obiettivo_id, chiave, testo, fatto) values ($1,$2,$3,$4,now())
+      on conflict (user_id, obiettivo_id, chiave) do update set fatto = coalesce(sp_sotto.fatto, now()), testo = excluded.testo`, [uid, oid, k, t.slice(0, 500)]);
+    else {
+      const { rowCount } = await q('update sp_sotto set fatto = null where user_id = $1 and obiettivo_id = $2 and chiave = $3 and verificato is null', [uid, oid, k]);
+      if (!rowCount) return bad(res, 400, 'Già verificato: non si può togliere.');
+    }
+    res.json({ ok: true });
+  }));
+  // chi verifico: il RUL vede le persone delle sue sedi; il manager (o middle manager) i RUL che hanno lui come riferimento
+  async function chiVerifico(me, tutti) {
+    if (!me || me.medico) return { chi: null, persone: [] };
+    const pp = tutti || await persone();
+    let lista = [], chi = null;
+    if (me.figura === 'RUL') { chi = 'RUL'; lista = pp.filter(x => x.id !== me.id && !x.medico && !x.owner && !['RUL', 'Manager', 'MiddleManager'].includes(x.figura) && x.sedi.some(s2 => me.sedi.includes(s2))); }
+    else if (['Manager', 'MiddleManager'].includes(me.figura)) { lista = pp.filter(x => x.figura === 'RUL' && x.manager === me.id); if (lista.length) chi = 'manager'; }
+    if (!lista.length) return { chi, persone: [] };
+    const { rows } = await q('select user_id from sp_perf where user_id = any($1)', [lista.map(x => x.id)]);
+    const conPiano = new Set(rows.map(r => r.user_id));
+    return { chi, persone: lista.filter(x => conPiano.has(x.id)) };
+  }
+  async function verificabile(req, uid) {
+    const me = await io(req), v = await chiVerifico(me);
+    return { me, ok: v.persone.some(x => x.id === uid), persona: v.persone.find(x => x.id === uid) || null, chi: v.chi };
+  }
+  app.get('/api/sp/perf/staff', needSp, wrap(async (req, res) => {
+    const me = await io(req), v = await chiVerifico(me), nomiSedi = new Map((await sch.sedi()).map(x => [x.id, x.nome]));
+    const out = [];
+    for (const x of v.persone) {
+      const st = await perfUtente(x.id, x); if (!st) continue;
+      const sot = st.obiettivi.flatMap(o => o.sotti || []);
+      out.push({ id: x.id, nome: x.nome, ruolo: st.ruolo, sedi: x.sedi.map(id => nomiSedi.get(id)).filter(Boolean),
+        pct: st.obiettivi.length ? Math.round(100 * st.pass / st.obiettivi.length) : 100, daVerificare: sot.filter(z => z.fatto && !z.ver).length });
+    }
+    res.json({ chi: v.chi, persone: out });
+  }));
+  // il piano di una persona per chi verifica: solo obiettivi e sotto-obiettivi (niente compensi, prove o note)
+  app.get('/api/sp/perf/staff/:uid', needSp, wrap(async (req, res) => {
+    const v = await verificabile(req, req.params.uid); if (!v.ok) return bad(res, 403, 'Non puoi vedere questo piano.');
+    const st = await perfUtente(v.persona.id, v.persona); if (!st) return bad(res, 404, 'Nessun piano.');
+    const ob = (st.daExcel ? st.righe : st.obiettivi).map(o => ({ id: o.id, testo: o.testo, test: !!o.test, stato: o.stato, sotti: o.sotti || [], soft: o.soft || '', scuola: o.scuola || '' }));
+    res.json({ nome: v.persona.nome, ruolo: st.ruolo, piano: st.piano, intestazioni: st.intestazioni, pass: st.pass, tot: st.obiettivi.length, prossimo: !!st.prossimo, chi: v.chi, obiettivi: ob });
+  }));
+  app.post('/api/sp/perf/staff/:uid/verifica', needSp, wrap(async (req, res) => {
+    const v = await verificabile(req, req.params.uid); if (!v.ok) return bad(res, 403, 'Non puoi verificare questo piano.');
+    const oid = str(req.body.obiettivo, 64), k = str(req.body.k, 32);
+    if (!sottoDi(await perfUtente(v.persona.id, v.persona), oid, k)) return bad(res, 400, 'Sotto-obiettivo non trovato.');
+    const { rowCount } = req.body.on
+      ? await q(`update sp_sotto set verificato = now(), verificato_da = $4, verificato_nome = $5 where user_id = $1 and obiettivo_id = $2 and chiave = $3 and fatto is not null and verificato is null`,
+        [v.persona.id, oid, k, v.me.id, `${v.me.nome} (${v.chi === 'manager' ? 'manager' : 'RUL'})`])
+      : await q('update sp_sotto set verificato = null, verificato_da = null, verificato_nome = null where user_id = $1 and obiettivo_id = $2 and chiave = $3 and verificato_da = $4', [v.persona.id, oid, k, v.me.id]);
+    if (!rowCount) return bad(res, 400, req.body.on ? 'La persona non l\'ha ancora segnato come fatto.' : 'Puoi togliere solo una verifica fatta da te.');
+    res.json({ ok: true });
+  }));
 
   // la persona carica la prova di un obiettivo (foto o file, con una nota): va all'amministratore da verificare
   app.post('/api/sp/perf/dato', needSp, upload.single('file'), wrap(async (req, res) => {

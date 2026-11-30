@@ -1053,7 +1053,8 @@ function personFields(u = {}) {
     <div class="two"><label class="field">Figura professionale<select id="d-fig"><option value="">Da scegliere</option>${(S.figure || []).filter(f => !f.ritirata || u.figura === f.id).map(f => `<option value="${esc(f.id)}" ${u.figura === f.id ? 'selected' : ''}>${esc(f.nome)}${f.ritirata ? ' (non più usata: cambiala)' : ''}</option>`).join('')}</select></label>
     <label class="field">Codice fiscale<input id="d-cf" value="${esc(u.cf || '')}" maxlength="16" style="text-transform:uppercase" autocomplete="off"></label></div>
     <div class="two"><label class="field">Provincia albo <small class="muted" style="font-weight:500">solo medici</small><input id="d-ap" value="${esc(u.alboProvincia || '')}" maxlength="2" style="text-transform:uppercase" autocomplete="off"></label>
-    <label class="field">Numero iscrizione albo<input id="d-an" value="${esc(u.alboNumero || '')}" maxlength="20" autocomplete="off"></label></div>`;
+    <label class="field">Numero iscrizione albo<input id="d-an" value="${esc(u.alboNumero || '')}" maxlength="20" autocomplete="off"></label></div>
+    ${u.id ? `<label class="field" id="d-mgw" ${u.figura === 'RUL' ? '' : 'hidden'}>Manager di riferimento <small class="muted" style="font-weight:500">solo RUL: verifica la sua performance</small><select id="d-mg"><option value="">— nessuno —</option>${(S.users || []).filter(x => x.status === 'active' && ['Manager', 'MiddleManager'].includes(x.figura)).map(x => `<option value="${x.id}" ${u.managerRef === x.id ? 'selected' : ''}>${esc(fullName(x))} (${esc(figNome(x.figura))})</option>`).join('')}</select></label>` : ''}`;
 }
 function linkResult(link, who, cosa = 'per scegliere la password') {
   open(`<h2>Link da inviare</h2><p class="muted" style="margin:0">Le email non sono attive: copia questo link e mandalo tu a ${esc(who)} (WhatsApp, email…). Serve ${cosa}.</p>
@@ -1099,6 +1100,7 @@ function openEdit(u) {
     <p class="muted" style="margin:0;font-size:13px">Se cambi il contratto qui, vale già come confermato. L'IBAN lascialo vuoto per non cambiarlo.</p>` : '';
   open(`<h2>Modifica dati</h2>${personFields(u)}${anag}${footer()}`, async () => {
     const body = {firstName: val('d-fn'), lastName: val('d-ln'), birthDate: val('d-bd'), cf: val('d-cf'), figura: val('d-fig'), alboProvincia: val('d-ap'), alboNumero: val('d-an')};
+    if (dlgf.querySelector('#d-mg')) body.managerRef = val('d-fig') === 'RUL' ? val('d-mg') : '';
     const box = dlgf.querySelector('#d-anag');
     if (box) {
       body.anagrafica = ProfiloCampi.leggi(box);
@@ -1108,6 +1110,7 @@ function openEdit(u) {
     Object.assign(u, r.user); render(); dlg.close(); avvisa(r, 'Dati salvati e aggiornati nelle app');
   });
   const box = dlgf.querySelector('#d-anag'); if (box) ProfiloCampi.attiva(box);
+  const fg = dlgf.querySelector('#d-fig'), mw = dlgf.querySelector('#d-mgw'); if (fg && mw) fg.onchange = () => { mw.hidden = fg.value !== 'RUL'; };
 }
 async function openNotifiche(u) {
   const quando = d => d ? new Date(d).toLocaleString('it-IT', {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'}) : 'mai';
