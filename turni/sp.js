@@ -1454,7 +1454,7 @@ module.exports = function sp(app, ctx) {
       const c = cifra(g.buf), id = db.newId();
       await q(`insert into sp_docs (id, user_id, tipo, periodo, titolo, file, iv, tag, impronta, pagine, stato, origine, da) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'bozza',$11,$12)`,
         [id, g.staffId, tipo, periodo, titoloDi(tipo, periodo), c.file, c.iv, c.tag, buste.impronta(g.buf), g.pagine.length, origine, req.user.email]);
-      if (tipo === 'busta') creati.push({ id, testo: g.testo, togli: (pp.find(p => p.id === g.staffId)?.nome || '').split(' ').filter(x => x.length > 2) });
+      if (tipo === 'busta') creati.push({ id, testo: g.testo, pdf: g.buf, togli: (pp.find(p => p.id === g.staffId)?.nome || '').split(' ').filter(x => x.length > 2) });
     }
     for (const s of div.sospese) {
       const c = cifra(s.buf);
@@ -1489,7 +1489,7 @@ module.exports = function sp(app, ctx) {
     await q('update sp_docs set saldi = null where id = $1', [id]);
     const testo = (await buste.testoPagine(decifra(d))).join('\n');
     const nome = (await persone()).find(p => p.id === d.user_id)?.nome || '';
-    await saldiCedolino.leggiTutte([{ id, testo, togli: nome.split(' ').filter(x => x.length > 2) }], (i, sa) => q('update sp_docs set saldi = $2 where id = $1', [i, JSON.stringify(sa)]));
+    await saldiCedolino.leggiTutte([{ id, testo, pdf: decifra(d), togli: nome.split(' ').filter(x => x.length > 2) }], (i, sa) => q('update sp_docs set saldi = $2 where id = $1', [i, JSON.stringify(sa)]));
     if (d.stato === 'pubblicato') await applicaSaldo(id, 'rilettura');
   }
   // busta già pubblicata: il saldo di ferie e permessi preso da quella busta si sostituisce

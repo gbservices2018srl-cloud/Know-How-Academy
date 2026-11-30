@@ -117,8 +117,61 @@ function leggiTabella(testo) {
   return { ...out, dubbi: [], letto: new Date().toISOString(), formato: 'tabella' };
 }
 
-async function leggi(testoCompleto, togli = []) {
-  const diretta = leggiTabella(testoCompleto);
+/* Lettura per posizione (dal PDF): si trova la colonna RESIDUO nell'intestazione e, per le righe FERIE / R.O.L. / EX FEST.,
+   si prende il numero che sta sotto quella colonna. Funziona anche se le celle vuote mancano o il testo è in disordine. */
+function righe(items) {
+  const rr = [];
+  for (const it of [...items].sort((a, b) => b.y - a.y || a.x - b.x)) {
+    const r = rr.find(r => Math.abs(r.y - it.y) <= Math.max(2, it.h * 0.45));
+    if (r) r.it.push(it); else rr.push({ y: it.y, it: [it] });
+  }
+  for (const r of rr) r.it.sort((a, b) => a.x - b.x);
+  return rr;
+}
+// dove sta una parola (anche spezzata in più pezzi) dentro una riga: [x iniziale, x finale] o null
+function trova(r, parola) {
+  let txt = '', map = [];
+  r.it.forEach((it, i) => { for (const c of it.s) if (!/\s/.test(c)) { txt += c.toUpperCase(); map.push(i); } });
+  const k = txt.indexOf(parola.replace(/\s/g, '').toUpperCase()); if (k < 0) return null;
+  const a = r.it[map[k]], b = r.it[map[k + parola.replace(/\s/g, '').length - 1]];
+  return [a.x, b.x + b.w];
+}
+// pezzi vicini della stessa riga uniti in un'unica cella ("10," + "32" → "10,32")
+function pezzi(r) {
+  const out = [];
+  for (const it of r.it) {
+    const l = out[out.length - 1];
+    if (l && it.x - l.x1 < Math.max(2.5, it.h * 0.35)) { l.s += it.s; l.x1 = it.x + it.w; } else out.push({ s: it.s, x0: it.x, x1: it.x + it.w });
+  }
+  return out;
+}
+const COLONNE = ['ANNO PREC', 'MATURATO', 'GODUTO', 'RESIDUO', 'PROIEZIONE'];
+function leggiPosizioni(pagine) {
+  for (const items of pagine || []) {
+    const rr = righe(items);
+    const hi = rr.findIndex(r => trova(r, 'RESIDUO')); if (hi < 0) continue;
+    const cols = COLONNE.map(c => ({ c, p: trova(rr[hi], c) })).filter(x => x.p).map(x => ({ c: x.c, m: (x.p[0] + x.p[1]) / 2 }));
+    const out = {};
+    for (const [v, nomi] of Object.entries(RIGHE)) {
+      out[v] = { residuo: null, unita: null };
+      for (const r of rr.slice(hi + 1, hi + 15)) {
+        const nome = nomi.find(n => { const p = trova(r, n); return p && p[0] < cols[0].m; }); if (!nome) continue;
+        const cc = pezzi(r).map(z => ({ ...z, t: z.s.replace(/\s/g, '') }));
+        const num = cc.filter(z => NUM.test(z.t) && /\d/.test(z.t)).filter(z => { const m = (z.x0 + z.x1) / 2; return cols.reduce((a, b) => Math.abs(b.m - m) < Math.abs(a.m - m) ? b : a).c === 'RESIDUO'; });
+        if (num[0]) {
+          const u = cc.map(z => z.t.toLowerCase()).find(t => /^(g|gg\.?|h|hh|ore|giorni)$/.test(t)) || '';
+          out[v] = { residuo: Math.round(Number(num[0].t.replace(',', '.')) * 100) / 100, unita: u.startsWith('g') ? 'giorni' : u ? 'ore' : null };
+        }
+        break;
+      }
+    }
+    if (out.ferie.residuo != null || out.rol.residuo != null || out.exfest.residuo != null) return { ...out, dubbi: [], letto: new Date().toISOString(), formato: 'posizioni' };
+  }
+  return null;
+}
+
+async function leggi(testoCompleto, togli = [], pagine = null) {
+  const diretta = leggiPosizioni(pagine) || leggiTabella(testoCompleto);
   if (diretta) return diretta;
   const key = process.env.ANTHROPIC_API_KEY;
   const t = ritaglia(testoCompleto, togli);
@@ -156,7 +209,7 @@ async function leggiTutte(lista, salva) {
   const coda = [...lista];
   const lavora = async () => {
     for (let x = coda.shift(); x; x = coda.shift()) {
-      try { const s = await leggi(x.testo, x.togli || []); if (s) await salva(x.id, s); }
+      try { const s = await leggi(x.testo, x.togli || [], x.pdf ? await require('./buste').celle(x.pdf).catch(() => null) : null); if (s) await salva(x.id, s); }
       catch (e) { // si segna, così l'amministrazione vede che va riletto o scritto a mano
         console.warn('Turni, residui dal cedolino:', e.message);
         await salva(x.id, { ferie: { residuo: null, unita: null }, rol: { residuo: null, unita: null }, exfest: { residuo: null, unita: null },
@@ -167,4 +220,4 @@ async function leggiTutte(lista, salva) {
   await Promise.all([lavora(), lavora(), lavora()]);
 }
 
-module.exports = { leggi, leggiTutte, ritaglia, leggiTabella };
+module.exports = { leggi, leggiTutte, ritaglia, leggiTabella, leggiPosizioni };

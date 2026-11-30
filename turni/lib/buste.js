@@ -42,6 +42,21 @@ async function testoPagine(buf) {
   return testi;
 }
 
+// Testo con le posizioni (per leggere le tabelle per colonna): per ogni pagina [{ s, x, y, w }]
+async function celle(buf) {
+  const pdfParse = require('pdf-parse/lib/pdf-parse.js');
+  const pagine = [];
+  await pdfParse(new Uint8Array(buf), {
+    max: 0,
+    pagerender: async pageData => {
+      const tc = await pageData.getTextContent({ normalizeWhitespace: false, disableCombineTextItems: false });
+      pagine.push(tc.items.filter(i => String(i.str).trim()).map(i => ({ s: String(i.str), x: i.transform[4], y: i.transform[5], w: i.width || 0, h: Math.abs(i.transform[3]) || 8 })));
+      return '';
+    },
+  });
+  return pagine;
+}
+
 // Un PDF con le pagine indicate (indici da 0)
 async function estrai(buf, pagine) {
   const { PDFDocument } = require('pdf-lib');
@@ -135,4 +150,4 @@ function dispositivo(ua) {
   return `${os} · ${br}`;
 }
 
-module.exports = { attive, cifra, decifra, impronta, dividi, estrai, unisci, dispositivo, ricevuta, testoPagine };
+module.exports = { attive, cifra, decifra, impronta, dividi, estrai, unisci, dispositivo, ricevuta, testoPagine, celle };
