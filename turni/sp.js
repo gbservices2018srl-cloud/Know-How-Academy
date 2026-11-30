@@ -97,6 +97,11 @@ module.exports = function sp(app, ctx) {
       alter table sp_docs add column if not exists firmato timestamptz;
       alter table sp_docs add column if not exists firma_disp text;
       alter table sp_docs add column if not exists firma_impronta text;
+      -- PDF con la firma stampata nel punto scelto (l'originale resta com'è, a parte)
+      alter table sp_docs add column if not exists firmato_file bytea;
+      alter table sp_docs add column if not exists firmato_iv bytea;
+      alter table sp_docs add column if not exists firmato_tag bytea;
+      alter table sp_docs add column if not exists firma_pos jsonb;
       create table if not exists sp_piani (id text primary key, nome text not null, ordine int not null default 0, archiviato boolean not null default false);
       create table if not exists sp_livelli (id text primary key, piano_id text not null, n int not null, ruolo text not null, bonus text not null default '', archiviato boolean not null default false);
       alter table sp_livelli add column if not exists fisso text not null default '';
@@ -944,6 +949,7 @@ module.exports = function sp(app, ctx) {
     for (const d of docs) {
       const nome = pulisci(`${d.periodo ? d.periodo + ' ' : ''}${d.titolo || d.tipo}`);
       aggiungi('Documenti', nome + '.pdf', decifra(d));
+      if (d.firmato_file) aggiungi('Documenti', nome + ' - firmato.pdf', decifra({ file: d.firmato_file, iv: d.firmato_iv, tag: d.firmato_tag }));
       if (d.firma) {
         aggiungi('Firme', nome + ' - firma.png', d.firma_iv ? decifra({ file: d.firma, iv: d.firma_iv, tag: d.firma_tag }) : d.firma);
         firme.push(`${nome}: firmato il ${new Date(d.firmato).toLocaleString('it-IT', { timeZone: 'Europe/Rome' })}${d.firma_impronta ? ` · impronta SHA-256 del documento ${d.firma_impronta}` : ''}`);
@@ -967,8 +973,9 @@ module.exports = function sp(app, ctx) {
     if (!d || (!admin && (d.user_id !== req.user.sso_id || d.stato !== 'pubblicato'))) return bad(res, 404, 'Documento non disponibile');
     if (!admin) await q('update sp_docs set visto = coalesce(visto, now()) where id = $1', [d.id]);
     const nome = (d.titolo || 'documento').replace(/[^\w\- àèéìòù]/gi, '').trim() || 'documento';
-    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `${req.query.scarica ? 'attachment' : 'inline'}; filename="${nome}.pdf"`, 'Cache-Control': 'no-store, private' });
-    res.send(decifra(d));
+    const firmata = d.firmato_file && !req.query.originale;
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `${req.query.scarica ? 'attachment' : 'inline'}; filename="${nome}${firmata ? ' - firmato' : ''}.pdf"`, 'Cache-Control': 'no-store, private' });
+    res.send(firmata ? decifra({ file: d.firmato_file, iv: d.firmato_iv, tag: d.firmato_tag }) : decifra(d));
   }));
   app.post('/api/sp/doc/:id/ricevuto', needSp, wrap(async (req, res) => {
     const { rowCount } = await q(`update sp_docs set ricevuto = coalesce(ricevuto, now()), ricevuto_disp = coalesce(ricevuto_disp, $3), visto = coalesce(visto, now())
@@ -986,14 +993,34 @@ module.exports = function sp(app, ctx) {
     const { rows: [d] } = await q(`select * from sp_docs where id = $1 and user_id = $2 and stato = 'pubblicato'`, [req.params.id, req.user.sso_id]);
     if (!d) return bad(res, 404, 'Documento non trovato');
     if (d.firmato) return bad(res, 400, 'Hai già firmato questo documento.');
-    const impronta = crypto.createHash('sha256').update(decifra(d)).digest('hex');
+    const orig = decifra(d);
+    const impronta = crypto.createHash('sha256').update(orig).digest('hex');
     const c = cifraOk() ? cifra(png) : { file: png, iv: null, tag: null };
     const disp = buste.dispositivo(req.get('user-agent'));
+    // punto scelto da chi firma: pagina (da 0) e centro della firma in frazioni della pagina (0–1, dall'alto a sinistra)
+    const pp = req.body.pos || {}, fr = v => { const n = Number(v); return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : null; };
+    const pos = Number.isInteger(pp.p) && pp.p >= 0 && fr(pp.x) !== null && fr(pp.y) !== null ? { p: pp.p, x: fr(pp.x), y: fr(pp.y) } : null;
+    let sf = { file: null, iv: null, tag: null };
+    if (pos && cifraOk()) sf = cifra(await stampaFirma(orig, png, pos, new Date()));
     await q(`update sp_docs set firma = $2, firma_iv = $3, firma_tag = $4, firmato = now(), firma_disp = $5, firma_impronta = $6,
+        firmato_file = $7, firmato_iv = $8, firmato_tag = $9, firma_pos = $10,
         ricevuto = coalesce(ricevuto, now()), ricevuto_disp = coalesce(ricevuto_disp, $5), visto = coalesce(visto, now()) where id = $1 and firmato is null`,
-      [d.id, c.file, c.iv, c.tag, disp, impronta]);
+      [d.id, c.file, c.iv, c.tag, disp, impronta, sf.file, sf.iv, sf.tag, pos ? JSON.stringify(pos) : null]);
     res.json({ ok: true });
   }));
+  // stampa la firma nel punto scelto, con data e ora sotto; il PDF originale non si tocca
+  async function stampaFirma(pdf, png, pos, quando) {
+    const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
+    const doc = await PDFDocument.load(pdf, { ignoreEncryption: true });
+    const pag = doc.getPage(Math.min(pos.p, doc.getPageCount() - 1));
+    const { width: W, height: H } = pag.getSize(), img = await doc.embedPng(png);
+    const w = W * 0.30, h = w * img.height / img.width, cx = pos.x * W, cy = H - pos.y * H;
+    pag.drawImage(img, { x: cx - w / 2, y: cy - h / 2, width: w, height: h });
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const txt = 'Firmato il ' + quando.toLocaleString('it-IT', { timeZone: 'Europe/Rome', dateStyle: 'short', timeStyle: 'short' }), fs = 7;
+    pag.drawText(txt, { x: cx - font.widthOfTextAtSize(txt, fs) / 2, y: cy - h / 2 - fs - 1, size: fs, font, color: rgb(0.35, 0.35, 0.4) });
+    return Buffer.from(await doc.save());
+  }
   app.get('/api/sp/doc/:id/firma', needSp, wrap(async (req, res) => {
     const { rows: [d] } = await q('select user_id, firma, firma_iv, firma_tag from sp_docs where id = $1', [req.params.id]);
     if (!d || !d.firma || (req.user.role !== 'admin' && d.user_id !== req.user.sso_id)) return bad(res, 404, 'Firma non disponibile');

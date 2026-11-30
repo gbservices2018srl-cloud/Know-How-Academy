@@ -460,12 +460,54 @@ async function vistaDocU(m){
     if (f) firmaDoc(ME.docs.find(d => d.id === f.dataset.firma));
   };
 }
-// firma con il dito sullo schermo
-function firmaDoc(doc){
+// lettore PDF (pdf.js) per scegliere il punto della firma
+let pdfjsPronto = null;
+function pdfjs(){
+  return pdfjsPronto || (pdfjsPronto = new Promise((ok, ko) => {
+    const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; ok(window.pdfjsLib); };
+    s.onerror = () => { pdfjsPronto = null; ko(new Error('Lettore PDF non disponibile')); };
+    document.head.appendChild(s);
+  }));
+}
+// 1 · la persona tocca il punto del documento dove firmare
+async function firmaDoc(doc){
+  const d = finestra(`<h2>Dove vuoi firmare?</h2><p class="small" style="margin:0 0 8px">Tocca il punto del documento.</p>
+    <div id="fPag" style="max-height:62vh;overflow:auto;background:#eef0f3;border-radius:10px;padding:8px"><p class="muted small" style="margin:8px">Apro il documento…</p></div>
+    <div class="acts"><span class="grow"></span><button class="btn" id="chiudi" type="button">Annulla</button><button class="btn primary" id="fQui" type="button" disabled>Firma qui</button></div>`, true);
+  d.querySelector('#chiudi').onclick = chiudi;
+  const box = d.querySelector('#fPag');
+  let pos = null;
+  try {
+    const lib = await pdfjs();
+    const buf = await (await fetch(`/api/sp/doc/${doc.id}/file`, { credentials: 'same-origin', cache: 'no-store' })).arrayBuffer();
+    const pdf = await lib.getDocument({ data: buf }).promise;
+    box.innerHTML = '';
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const pg = await pdf.getPage(i), vp = pg.getViewport({ scale: 1.6 });
+      const w = document.createElement('div'); w.style.cssText = 'position:relative;margin:0 auto 8px;background:#fff;box-shadow:0 1px 4px #0002;cursor:crosshair'; w.dataset.p = i - 1;
+      const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height; c.style.cssText = 'display:block;width:100%';
+      w.appendChild(c); box.appendChild(w);
+      await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    }
+  } catch (e) { if (!document.body.contains(box)) return; return padFirma(doc, null); } // senza lettore: firma come prima
+  box.onclick = e => {
+    const w = e.target.closest('[data-p]'); if (!w) return;
+    const r = w.getBoundingClientRect();
+    pos = { p: +w.dataset.p, x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+    box.querySelector('.fBox')?.remove();
+    const b = document.createElement('div'); b.className = 'fBox';
+    b.style.cssText = `position:absolute;left:${pos.x * 100}%;top:${pos.y * 100}%;width:30%;height:${w.clientWidth * 0.1}px;transform:translate(-50%,-50%);border:2px dashed var(--accent,#1f6feb);border-radius:6px;background:#1f6feb18;pointer-events:none`;
+    w.appendChild(b); d.querySelector('#fQui').disabled = false;
+  };
+  d.querySelector('#fQui').onclick = () => padFirma(doc, pos);
+}
+// 2 · firma con il dito sullo schermo
+function padFirma(doc, pos){
   const d = finestra(`<h2>Firma per ricevuta</h2><p class="small" style="margin:0 0 10px">Firmando confermi di aver ricevuto <b>${esc(doc.titolo)}</b>. Se non l'hai ancora letto, <button class="btn small" id="fApri" type="button">aprilo</button></p>
     <div style="position:relative;border:1.5px dashed var(--line);border-radius:14px;background:#fff;touch-action:none"><canvas id="fCan" style="display:block;width:100%;height:200px;touch-action:none"></canvas>
       <span id="fQui" class="muted small" style="position:absolute;left:14px;bottom:10px;pointer-events:none">Firma qui con il dito</span></div>
-    <p class="muted xs" style="margin:8px 0 0">Si salvano la firma, la data e l'ora, il dispositivo e l'impronta del documento. La vedete solo tu e l'amministrazione.</p>
+    <p class="muted xs" style="margin:8px 0 0">Si salvano la firma, la data e l'ora, il dispositivo e l'impronta del documento. Il documento firmato lo vedete solo tu e l'amministrazione.</p>
     <div class="acts"><button class="btn" id="fCanc" type="button">Cancella</button><span class="grow"></span><button class="btn" id="chiudi" type="button">Annulla</button><button class="btn primary" id="fOk" type="button" disabled>Firma</button></div>`);
   const c = d.querySelector('#fCan'), r = c.getBoundingClientRect(), k = window.devicePixelRatio || 1;
   c.width = r.width * k; c.height = r.height * k;
@@ -480,7 +522,7 @@ function firmaDoc(doc){
   d.querySelector('#chiudi').onclick = chiudi;
   d.querySelector('#fOk').onclick = async e => {
     e.target.disabled = true;
-    try { await api('POST', `/api/sp/doc/${doc.id}/firma`, { png: c.toDataURL('image/png') }); chiudi(); toast('Firmato.'); ricarica(); }
+    try { await api('POST', `/api/sp/doc/${doc.id}/firma`, { png: c.toDataURL('image/png'), pos }); chiudi(); toast('Firmato.'); ricarica(); }
     catch (er) { e.target.disabled = false; toast(er.message); }
   };
 }
