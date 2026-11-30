@@ -126,7 +126,7 @@ async function aRichieste(m){
       <div class="lista">${r.daCompletare.map(x => `<div class="li"><span class="grow"><span class="t">${esc(x.nome)} · ${esc(x.desc)}</span><span class="s">${x.tipo === 'lutto' ? 'certificato di morte' : x.tipo === 'maternita' ? 'certificato di maternità' : 'numero di protocollo'}${x.scadenza ? ' entro ' + (x.scadenza === oggiG() ? 'le 23:59 di oggi' : 'il ' + fmtG(x.scadenza)) : ' da caricare'}</span></span><span class="tag warn">In attesa</span><button class="btn small" data-rev="${x.id}">Revoca</button></div>`).join('')}</div></div>` : ''}
     <div class="card"><h2>Saldi dei dipendenti</h2><p class="muted small" style="margin-top:-4px">Il saldo arriva dalla busta paga pubblicata; qui puoi impostarlo o correggerlo a mano.</p>
       <div class="tw"><table class="t"><thead><tr><th>Persona</th><th>Ruolo</th><th>Ferie</th><th>Permessi</th><th></th></tr></thead><tbody>
-      ${r.saldi.map(s => `<tr><td><b>${esc(s.nome)}</b></td><td>${esc(s.figura)}</td><td>${s.base.ferie ? nume(s.ferie) + ' gg' : '<span class="muted">—</span>'}</td><td>${s.base.permessi ? nume(s.permessi) + ' h' : '<span class="muted">—</span>'}</td><td><button class="btn small" data-mov="${s.id}">Movimenti</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Nessun dipendente indicato in Persone e contratti.</td></tr>'}
+      ${r.saldi.map(s => `<tr><td><b>${esc(s.nome)}</b></td><td>${esc(s.figura)}</td><td>${s.base.ferie ? nume(s.ferie) + ' gg' : '<span class="muted">—</span>'}</td><td>${s.base.permessi ? nume(s.permessi) + ' h <span class="muted xs">(' + nume(Math.round(s.permessi / 8 * 100) / 100) + ' gg)</span>' : '<span class="muted">—</span>'}</td><td><button class="btn small" data-mov="${s.id}">Movimenti</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Nessun dipendente indicato in Persone e contratti.</td></tr>'}
       </tbody></table></div></div>
     <div class="card"><h2>Mancate timbrature</h2><p class="muted small" style="margin-top:-4px">Giorno di turno senza timbrature e senza assenza approvata (lo smart working non copre: si timbra da casa): prima si scalano le ferie, poi i permessi, altrimenti è assenza ingiustificata.</p>
       ${r.mancate.length ? `<div class="lista">${r.mancate.map(x => `<div class="li"><span class="grow"><span class="t">${esc(x.nome)} · ${fmtG(x.giorno)}</span><span class="s">${x.motivo ? esc(x.motivo) + ' · ' : ''}${x.esito === 'ferie' ? '1 giorno di ferie scalato' : x.esito === 'permessi' ? nume(x.valore) + ' ore di permesso scalate' : 'assenza ingiustificata'}</span></span>${x.annullata ? '<span class="tag">Annullata</span>' : `<button class="btn small" data-annm="${x.user}|${x.giorno}">Annulla</button>`}</div>`).join('')}</div>` : '<p class="muted small" style="margin:0">Nessuna negli ultimi 45 giorni.</p>'}</div>
@@ -148,7 +148,7 @@ async function aRichieste(m){
 }
 async function movimenti(s, dopo){
   const r = await api('GET', `/api/sp/admin/movimenti/${s.id}`);
-  const d = finestra(`<h2>${esc(s.nome)}</h2><p class="muted small">Ferie ${nume(s.ferie)} gg · permessi ${nume(s.permessi)} h</p>
+  const d = finestra(`<h2>${esc(s.nome)}</h2><p class="muted small">Ferie ${nume(s.ferie)} gg · ROL ${nume(s.permessi)} h (${nume(Math.round(s.permessi / 8 * 100) / 100)} gg)</p>
     <div class="lista" style="max-height:260px;overflow:auto">${r.movimenti.map(x => `<div class="li"><span class="grow"><span class="t" style="font-weight:600;${x.annullato ? 'text-decoration:line-through' : ''}">${esc(x.causale)}</span><span class="s">${fmtG(x.data)}${x.da ? ' · ' + esc(x.da) : ''}</span></span><b>${x.tipo === 'saldo' ? '= ' : x.valore > 0 ? '+' : ''}${nume(x.valore)} ${x.voce === 'ferie' ? 'gg' : 'h'}</b></div>`).join('') || '<p class="muted small">Nessun movimento.</p>'}</div>
     <h3 style="margin-top:14px">Nuovo movimento</h3>
     <div class="grid2"><label class="f">Voce<select id="mVoce"><option value="ferie">Ferie (giorni)</option><option value="permessi">Permessi (ore)</option></select></label>
@@ -816,7 +816,7 @@ async function aDoc(m){
     const pz = [s.rol, s.exfest].filter(v => v?.residuo != null), ph = pz.length ? pz.map(inH) : [];
     const perm = ph.length && ph.every(x => x != null) ? r2(ph.reduce((a, b) => a + b, 0)) : null;
     return [s.ferie?.residuo != null ? (f != null ? nume(f) + ' gg ferie' : nume(s.ferie.residuo) + ' h ferie (manca l\'orario per i giorni)') : '',
-      perm != null ? nume(perm) + ' h ROL' + (s.exfest?.residuo != null ? ' (con ex fest.)' : '') : pz.length ? 'ROL: manca l\'orario per la conversione' : ''].filter(Boolean).join(' · ') || '—';
+      perm != null ? nume(perm) + ' h ROL (' + nume(Math.round(perm / 8 * 100) / 100) + ' gg)' + (s.exfest?.residuo != null ? ' (con ex fest.)' : '') : pz.length ? 'ROL: manca l\'orario per la conversione' : ''].filter(Boolean).join(' · ') || '—';
   };
   const blocco = per => {
     const l = docs.filter(d => d.periodo === per), bozze = l.filter(d => d.stato === 'bozza'), sosp = l.filter(d => d.stato === 'sospesa'), pub = l.filter(d => d.stato === 'pubblicato');
