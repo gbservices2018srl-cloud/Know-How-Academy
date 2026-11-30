@@ -784,7 +784,7 @@ async function aDoc(m){
   const docs = r.docs.filter(d => DOCF.tipo === 'personali' ? ['contratto', 'altro'].includes(d.tipo) : d.tipo === DOCF.tipo);
   const periodi = [...new Set(docs.map(d => d.periodo))];
   const meseDef = meseAdd(oggiG().slice(0, 7), -1);
-  const saldiTxt = (s, pub, uid) => !s ? (pub ? '<span class="muted xs">residui non letti</span>' : '<span class="muted xs">lettura in corso…</span>') : s.vuoto && !s.manuale ? `<span class="tag warn">Residui non letti</span>${s.dubbi?.[0] ? ' <span class="xs muted">' + esc(s.dubbi[0]) + '</span>' : ''}`
+  const saldiTxt = (s, pub, uid) => !s ? (pub ? '<span class="muted xs">residui non letti</span>' : '<span class="muted xs">lettura in corso…</span>') : s.vuoto && !s.manuale ? `<span class="tag warn">Residui non letti</span>${s.dubbi?.[0] ? ' <span class="xs muted">' + esc(s.dubbi[0]) + '</span>' : ''}${s.diag ? '<br><span class="xs muted">Diagnosi: ' + esc(s.diag) + '</span>' : ''}`
     : residuiTxt(s, uid);
   // ferie sempre in giorni, ROL + ex festività sempre in ore (con le ore al giorno del contratto: ore settimanali / 5)
   const residuiTxt = (s, uid) => {

@@ -146,7 +146,11 @@ function pezzi(r) {
   return out;
 }
 const COLONNE = ['ANNO PREC', 'MATURATO', 'GODUTO', 'RESIDUO', 'PROIEZIONE'];
+// diagnosi senza dati personali: cosa ha trovato la lettura per posizione (solo forme: 9 = cifra, A = lettera)
+let DIAG = '';
+const forma = t => String(t).replace(/\d/g, '9').replace(/[A-Za-zÀ-ÿ]/g, 'A').replace(/[^9A,.\-]/g, c => '·');
 function leggiPosizioni(pagine) {
+  DIAG = !pagine ? 'testo con le posizioni non disponibile' : `pagine ${pagine.length}, intestazione RESIDUO non trovata`;
   for (const items of pagine || []) {
     const rr = righe(items);
     const hi = rr.findIndex(r => trova(r, 'RESIDUO')); if (hi < 0) continue;
@@ -172,13 +176,21 @@ function leggiPosizioni(pagine) {
       out[v] = { residuo: Math.round(Number(num[0].t.replace(',', '.')) * 100) / 100, unita: u.startsWith('g') ? 'giorni' : u ? 'ore' : null };
     }
     if (out.ferie.residuo != null || out.rol.residuo != null || out.exfest.residuo != null) return { ...out, dubbi: [], letto: new Date().toISOString(), formato: 'posizioni' };
+    const res = cols.find(c => c.c === 'RESIDUO'), vicine = sotto.filter(z => res && Math.abs((z.x0 + z.x1) / 2 - res.m) < 60).slice(0, 6);
+    DIAG = `colonne ${cols.map(c => c.c).join('/')}; righe ${nomi.map(z => forma(z.t)).slice(0, 6).join(' ')}; sotto RESIDUO: ${vicine.map(z => forma(z.t)).join(' ') || 'niente'}`;
   }
   return null;
 }
 
 async function leggi(testoCompleto, togli = [], pagine = null) {
+  const info = {}, r = await leggiDalTesto(testoCompleto, togli, pagine, info);
+  if (r && r.vuoto && info.diag) r.diag = info.diag;
+  return r;
+}
+async function leggiDalTesto(testoCompleto, togli, pagine, info) {
   const diretta = leggiPosizioni(pagine) || leggiTabella(testoCompleto);
   if (diretta) return diretta;
+  info.diag = DIAG; console.warn('Buste paga, tabella non letta per posizione:', DIAG);
   const key = process.env.ANTHROPIC_API_KEY;
   const t = ritaglia(testoCompleto, togli);
   const vuoti = { ferie: { residuo: null, unita: null }, rol: { residuo: null, unita: null }, exfest: { residuo: null, unita: null } };
