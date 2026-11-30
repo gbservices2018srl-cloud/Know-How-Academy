@@ -783,13 +783,13 @@ async function aDoc(m){
   const docs = r.docs.filter(d => DOCF.tipo === 'personali' ? ['contratto', 'altro'].includes(d.tipo) : d.tipo === DOCF.tipo);
   const periodi = [...new Set(docs.map(d => d.periodo))];
   const meseDef = meseAdd(oggiG().slice(0, 7), -1);
-  const saldiTxt = s => !s ? '<span class="muted xs">lettura in corso…</span>' : s.vuoto && !s.manuale ? '<span class="tag warn">Residui non letti: scrivili con «Residui»</span>'
+  const saldiTxt = s => !s ? '<span class="muted xs">lettura in corso…</span>' : s.vuoto && !s.manuale ? '<span class="tag warn">Residui non letti</span>'
     : `${s.ferie?.residuo != null ? nume(s.ferie.residuo) + ' ' + (s.ferie.unita === 'ore' ? 'h' : 'gg') + ' ferie' : ''}${s.rol?.residuo != null ? ' · ' + nume(s.rol.residuo) + ' ' + (s.rol.unita === 'giorni' ? 'gg' : 'h') + ' perm.' : ''}${s.exfest?.residuo != null ? ' · ' + nume(s.exfest.residuo) + ' ex fest.' : ''}`;
   const blocco = per => {
     const l = docs.filter(d => d.periodo === per), bozze = l.filter(d => d.stato === 'bozza'), sosp = l.filter(d => d.stato === 'sospesa'), pub = l.filter(d => d.stato === 'pubblicato');
     return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">${DOCF.tipo === 'busta' ? meseLbl(per) : 'CU ' + esc(per)}</h2>${bozze.length ? `<button class="btn primary" data-pubb="${per}">Pubblica ${bozze.length} ${DOCF.tipo === 'busta' ? 'buste' : 'CU'}</button>` : ''}</div>
       ${sosp.length ? `<div class="banner warn" style="margin-top:10px">${sosp.length} pagin${sosp.length > 1 ? 'e' : 'a'} senza codice fiscale riconosciuto: scegli a chi va.</div>${sosp.map(d => `<div class="li"><span class="grow">Pagina ${d.pagina} di «${esc(d.origine)}»</span><a class="btn small" href="/api/sp/doc/${d.id}/file" target="_blank">Guarda</a><select data-ass="${d.id}"><option value="">A chi va?</option>${r.persone.map(p => `<option value="${p.id}" ${d.suggerito === p.id ? 'selected' : ''}>${esc(p.nome)}</option>`).join('')}</select><button class="btn small" data-assok="${d.id}">Assegna</button></div>`).join('')}` : ''}
-      ${bozze.length ? `<h3 style="margin-top:12px">Da pubblicare</h3><div class="lista">${bozze.map(d => `<div class="li"><span class="grow"><span class="t">${esc(nomi.get(d.user_id) || '?')}</span><span class="s">${d.pagine} pag.${DOCF.tipo === 'busta' ? ' · ' + saldiTxt(d.saldi) : ''}</span></span><a class="btn small" href="/api/sp/doc/${d.id}/file" target="_blank">Guarda</a>${DOCF.tipo === 'busta' ? `<button class="btn small" data-saldi="${d.id}">Residui</button>` : ''}<button class="btn small danger" data-rit="${d.id}">Togli</button></div>`).join('')}</div>` : ''}
+      ${bozze.length ? `<h3 style="margin-top:12px">Da pubblicare</h3><div class="lista">${bozze.map(d => `<div class="li"><span class="grow"><span class="t">${esc(nomi.get(d.user_id) || '?')}</span><span class="s">${d.pagine} pag.${DOCF.tipo === 'busta' ? ' · ' + saldiTxt(d.saldi) : ''}</span></span><a class="btn small" href="/api/sp/doc/${d.id}/file" target="_blank">Guarda</a>${DOCF.tipo === 'busta' ? `<button class="btn small" data-rilg="${d.id}" title="Rileggi ferie e ROL dal cedolino">↻</button><button class="btn small" data-saldi="${d.id}">Residui</button>` : ''}<button class="btn small danger" data-rit="${d.id}">Togli</button></div>`).join('')}</div>` : ''}
       ${pub.length ? `<h3 style="margin-top:12px">Pubblicate</h3><div class="lista">${pub.map(d => `<div class="li"><span class="grow"><span class="t">${esc(nomi.get(d.user_id) || '?')}</span><span class="s">${d.firmato ? 'firmata ' + fmtDT(d.firmato) + (d.firma_disp ? ' · ' + esc(d.firma_disp) : '') : d.ricevuto ? 'ricevuta confermata ' + fmtDT(d.ricevuto) : d.visto ? 'aperta, da firmare · ' + fmtDT(d.visto) : 'non ancora aperta'}</span></span>${d.firmato ? `<a class="btn small" href="/api/sp/doc/${d.id}/firma" target="_blank" title="Impronta del documento firmato: ${esc(d.firma_impronta || '')}">Vedi firma</a>` : ''}<a class="btn small" href="/api/sp/doc/${d.id}/file" target="_blank">Guarda</a></div>`).join('')}</div>` : ''}</div>`;
   };
   m.innerHTML = `<h1>Documenti</h1><p class="sub">Buste paga e CU si dividono da sole per codice fiscale; i file restano cifrati. Ogni persona vede solo i suoi.</p>
@@ -806,7 +806,7 @@ async function aDoc(m){
       <div class="card"><h2>Caricati</h2>${docs.length ? `<div class="lista">${docs.map(d => `<div class="li"><span class="grow"><span class="t">${esc(nomi.get(d.user_id) || '?')} · ${esc(d.titolo)}</span><span class="s">${fmtD(d.pubblicato)}${d.firmato ? ' · firmato ' + fmtDT(d.firmato) : d.visto ? ' · aperto, da firmare' : ' · da firmare'}</span></span>${d.firmato ? `<a class="btn small" href="/api/sp/doc/${d.id}/firma" target="_blank">Vedi firma</a>` : ''}<a class="btn small" href="/api/sp/doc/${d.id}/file" target="_blank">Guarda</a><button class="btn small danger" data-rit="${d.id}">Ritira</button></div>`).join('')}</div>` : '<p class="muted small" style="margin:0">Nessuno.</p>'}</div>`}`;
   m.onclick = async e => {
     const dt = e.target.closest('[data-dt]'); if (dt) { DOCF.tipo = dt.dataset.dt; return aDoc(m); }
-    const k = ['pubb', 'assok', 'saldi', 'rit'].find(x => e.target.closest(`[data-${x}]`));
+    const k = ['pubb', 'assok', 'saldi', 'rit', 'rilg'].find(x => e.target.closest(`[data-${x}]`));
     try {
       if (e.target.id === 'dCarica') {
         const f = $('#dFile').files[0]; if (!f) return toast('Scegli il PDF.');
@@ -825,6 +825,8 @@ async function aDoc(m){
       const id = e.target.closest(`[data-${k}]`).dataset[k];
       if (k === 'pubb') { if (!confirm('Pubblicare? Le persone ricevono un avviso e i saldi di ferie e permessi si aggiornano.')) return; const x = await api('POST', '/api/sp/admin/doc/pubblica', {tipo: DOCF.tipo, periodo: id}); toast(`Pubblicati ${x.pubblicati} documenti${x.saldi ? `, ${x.saldi} saldi aggiornati` : ''}.`); }
       if (k === 'assok') { const u = m.querySelector(`[data-ass="${id}"]`).value; if (!u) return toast('Scegli la persona.'); await api('POST', `/api/sp/admin/doc/${id}/assegna`, {user: u}); }
+      if (k === 'rilg') { await api('POST', `/api/sp/admin/doc/${id}/rileggi`, {}); toast('Rileggo il cedolino…'); setTimeout(() => aDoc(m), 6000); }
+      if (k === 'assok') setTimeout(() => aDoc(m), 6000);
       if (k === 'rit') { if (!confirm('Togliere questo documento? Resta archiviato, non si cancella.')) return; await api('POST', `/api/sp/admin/doc/${id}/ritira`, {}); }
       if (k === 'saldi') {
         const d = r.docs.find(x => x.id === id), s = d.saldi || {};

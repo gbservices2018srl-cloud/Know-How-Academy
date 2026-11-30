@@ -1374,7 +1374,24 @@ module.exports = function sp(app, ctx) {
       const unito = await buste.unisci([decifra(gia[0]), decifra(s)]), c = cifra(unito);
       await q('update sp_docs set file = $2, iv = $3, tag = $4, impronta = $5, pagine = pagine + 1 where id = $1', [gia[0].id, c.file, c.iv, c.tag, buste.impronta(unito)]);
       await q(`update sp_docs set stato = 'unita', user_id = $2 where id = $1`, [s.id, p.id]);
-    } else await q(`update sp_docs set user_id = $2, stato = 'bozza' where id = $1`, [s.id, p.id]);
+      if (s.tipo === 'busta') rileggiSaldi(gia[0].id).catch(e => console.warn('Scheda, residui:', e.message));
+    } else {
+      await q(`update sp_docs set user_id = $2, stato = 'bozza', saldi = null where id = $1`, [s.id, p.id]);
+      if (s.tipo === 'busta') rileggiSaldi(s.id).catch(e => console.warn('Scheda, residui:', e.message));
+    }
+    res.json({ ok: true });
+  }));
+  // residui di ferie e permessi riletti dal cedolino (dopo un'assegnazione a mano o su richiesta)
+  async function rileggiSaldi(id) {
+    const { rows } = await q(`select * from sp_docs where id = $1 and tipo = 'busta' and stato = 'bozza'`, [id]);
+    const d = rows[0]; if (!d) return;
+    await q('update sp_docs set saldi = null where id = $1', [id]);
+    const testo = (await buste.testoPagine(decifra(d))).join('\n');
+    const nome = (await persone()).find(p => p.id === d.user_id)?.nome || '';
+    await saldiCedolino.leggiTutte([{ id, testo, togli: nome.split(' ').filter(x => x.length > 2) }], (i, sa) => q('update sp_docs set saldi = $2 where id = $1', [i, JSON.stringify(sa)]));
+  }
+  app.post('/api/sp/admin/doc/:id/rileggi', needAd, wrap(async (req, res) => {
+    rileggiSaldi(req.params.id).catch(e => console.warn('Scheda, residui:', e.message));
     res.json({ ok: true });
   }));
   app.put('/api/sp/admin/doc/:id/saldi', needAd, wrap(async (req, res) => {
