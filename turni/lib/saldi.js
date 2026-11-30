@@ -87,6 +87,15 @@ function ritaglia(testo, togli = []) {
 const lab = w => w.split('').map(c => c === '.' ? '\\.?' : c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
 const RIGHE = { ferie: ['FERIE'], rol: ['R.O.L.', 'ROL', 'P.A.R.'], exfest: ['EX FEST', 'EX-FEST', 'FEST. SOPPR', 'FESTIVITA SOPPRESSE', 'EX FESTIVITA'] };
 const NUM = /^-?\d{1,4}(?:,\d{1,3})?$/;
+// residuo = anno prec. + maturato − goduto (le celle vuote mancano): il numero che torna col conto
+function residuoDalConto(nums) {
+  const ok = (a, b) => Math.abs(a - b) < 0.015;
+  for (let k = nums.length - 1; k >= 1; k--) {
+    const p = nums.slice(0, k);
+    if ((p.length === 3 && ok(nums[k], p[0] + p[1] - p[2])) || (p.length === 2 && (ok(nums[k], p[0] + p[1]) || ok(nums[k], p[0] - p[1])))) return nums[k];
+  }
+  return null;
+}
 function leggiTabella(testo) {
   let t = String(testo || '').replace(/\s+/g, ' ');
   t = t.replace(/(\d)\s*,\s*(\d)/g, '$1,$2');                       // "10, 32" → "10,32"
@@ -101,12 +110,7 @@ function leggiTabella(testo) {
       if (!m) continue;
       const nums = m[2].trim().split(' ').filter(x => NUM.test(x)).map(x => Number(x.replace(',', '.')));
       if (!nums.length) continue;
-      const ok = (a, b) => Math.abs(a - b) < 0.015;
-      let res = null;
-      for (let k = nums.length - 1; k >= 1 && res === null; k--) {
-        const p = nums.slice(0, k);
-        if ((p.length === 3 && ok(nums[k], p[0] + p[1] - p[2])) || (p.length === 2 && (ok(nums[k], p[0] + p[1]) || ok(nums[k], p[0] - p[1])))) res = nums[k];
-      }
+      let res = residuoDalConto(nums);
       if (res === null) res = nums.length >= 2 && proiez ? nums[nums.length - 2] : nums[nums.length - 1];
       const u = (m[1] || '').toLowerCase();
       out[v] = { residuo: Math.round(res * 100) / 100, unita: u.startsWith('g') ? 'giorni' : u.startsWith('h') || u === 'ore' ? 'ore' : null };
@@ -161,7 +165,13 @@ function leggiPosizioni(pagine) {
     const giu = rr.slice(hi + 1, hi + 40).map(r => {
       const sx = r.it.filter(it => it.x < sinistra).map(it => it.s).join('').replace(/\s/g, '').toUpperCase();
       // numeri: solo i pezzi con cifre (la virgola dei moduli paga spesso è stampata a parte, a volte come un'unica riga di virgole)
-      const cif = r.it.filter(it => it.x >= sinistra && /\d/.test(it.s)), num = [];
+      // un pezzo può contenere più colonne separate da tanti spazi ("1 8 ,  0 0        1 0 , 6 6 …"): si divide,
+      // e ogni parte prende la sua posizione in proporzione ai caratteri
+      const cif = r.it.filter(it => it.x + it.w >= sinistra && /\d/.test(it.s)).flatMap(it => {
+        const cw = it.s.length ? it.w / it.s.length : 0, parti = [], re = /\S+(?: {1,2}\S+)*/g; let m;
+        while ((m = re.exec(it.s))) if (/\d/.test(m[0])) parti.push({ s: m[0], x: it.x + m.index * cw, w: m[0].length * cw, h: it.h });
+        return parti;
+      }).filter(it => it.x >= sinistra), num = [];
       for (const it of cif) { const l = num[num.length - 1];
         if (l && it.x - l.x1 < Math.max(3, it.h * 0.7)) { l.s += it.s; l.x1 = it.x + it.w; } else num.push({ s: it.s, x0: it.x, x1: it.x + it.w }); }
       return { y: r.y, sx, num };
@@ -178,8 +188,11 @@ function leggiPosizioni(pagine) {
       const k = nomi.findIndex(g => nn.some(n => g.sx.replace(/[^A-Z]/g, '').startsWith(n.replace(/[^A-Za-z]/g, '').toUpperCase()))); if (k < 0) continue;
       const alto = nomi[k].y + 4, basso = nomi[k + 1] ? nomi[k + 1].y + 1 : nomi[k].y - 30;
       const fascia = giu.filter(g => g.y <= alto && g.y > basso);
-      const cel = fascia.flatMap(g => g.num).find(z => colDi((z.x0 + z.x1) / 2) === 'RESIDUO');
-      const n = cel ? valore(cel.s) : null; if (n == null) continue;
+      const tutte = fascia.flatMap(g => g.num).sort((a, b) => a.x0 - b.x0);
+      const cel = tutte.find(z => colDi((z.x0 + z.x1) / 2) === 'RESIDUO');
+      // controllo col conto: se i numeri interi della riga tornano (anno prec. + maturato − goduto), vale quello
+      const interi = tutte.map(z => z.s.replace(/\s/g, '')).filter(t => /^-?\d{1,4},\d{2}$/.test(t)).map(t => Number(t.replace(',', '.')));
+      const n = residuoDalConto(interi) ?? (cel ? valore(cel.s) : null); if (n == null) continue;
       const u = (fascia.map(g => g.sx.replace(/[^A-Z]/g, '')).find(t => /^(G|GG|H|HH|ORE|GIORNI)$/.test(t)) || (nomi[k].sx.match(/(GG|G|HH|H)$/) || [])[1] || '').toLowerCase();
       out[v] = { residuo: Math.round(n * 100) / 100, unita: u.startsWith('g') ? 'giorni' : u ? 'ore' : null };
     }

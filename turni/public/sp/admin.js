@@ -461,7 +461,7 @@ function editorOrari(s){
 }
 
 /* ---------- performance ---------- */
-let PTAB = 'persone', PSEL = null, IMESE = null;
+let PTAB = 'persone', PSEL = null, IMESE = null, PF = { q: '', sede: '', ruolo: '' };
 async function aPerf(m){
   const r = await api('GET', '/api/sp/admin/perf');
   const tabs = [['persone', 'Persone'], ['piani', 'Piano di crescita'], [r.piani.some(x => x.fonte) ? 'guadagni' : 'incentivi', r.piani.some(x => x.fonte) ? 'Guadagni del mese' : 'Incentivi del mese']];
@@ -470,7 +470,7 @@ async function aPerf(m){
   let corpo = '';
   if (PTAB === 'persone') {
     const nelPiano = r.persone.filter(p => p.stato), senza = r.persone.filter(p => !p.stato);
-    if (!PSEL || !r.persone.some(p => p.id === PSEL)) PSEL = (nelPiano.find(p => p.stato.obiettivi.some(o => o.stato === 'verifica')) || nelPiano[0] || r.persone[0])?.id;
+    if (PSEL && !r.persone.some(p => p.id === PSEL)) PSEL = null;
     const card = p => { const st = p.stato, tot = st.obiettivi.length, pct = st.prossimo && tot ? Math.round(100 * st.pass / tot) : 100;
       const dv = st.obiettivi.filter(o => o.stato === 'verifica').length;
       const badge = st.inAttesa ? 'Passaggio da approvare' : st.test?.stato === 'superato' ? 'Test superato' : st.test?.stato ? 'Test in corso' : st.test?.disponibile ? 'Pronto per il test' : dv ? `${dv} ${dv === 1 ? 'prova' : 'prove'} da verificare` : st.prossimo ? 'In corso' : 'Ultimo livello';
@@ -480,6 +480,18 @@ async function aPerf(m){
         <span class="tag ${st.inAttesa || st.test?.disponibile ? 'warn' : dv ? 'info' : ''}" style="margin-top:4px">${badge}</span></button>`; };
     const sp = r.persone.find(p => p.id === PSEL), st = sp?.stato, pi = r.piani.find(x => x.id === sp?.piano);
     const pas = r.passaggi;
+    const daVer = nelPiano.filter(p => p.stato.obiettivi.some(o => o.stato === 'verifica'));
+    // termometri solo delle persone cercate (nome e cognome in qualsiasi ordine, sede, ruolo)
+    var griglia = soloVer => {
+      const g = document.getElementById('pGriglia'); if (!g) return;
+      const parole = PF.q.toLowerCase().split(/\s+/).filter(Boolean);
+      const vale = p => parole.every(w => p.nome.toLowerCase().includes(w)) && (!PF.sede || (p.sedi || []).includes(PF.sede));
+      if (!soloVer && !parole.length && !PF.sede && !PF.ruolo) { g.innerHTML = `<p class="muted small" style="margin:4px 2px">${nelPiano.length ? 'Cerca una persona per nome, sede o ruolo: compaiono i suoi termometri. Tocca un termometro per aprire piano di crescita, prove, I-Profile e test.' : r.piani.length ? 'Nessuno è ancora in un piano: scegli «Senza piano» nel ruolo e assegnalo.' : 'Prima carica il piano di crescita (scheda «Piano di crescita»).'}</p>`; return; }
+      const con = soloVer ? daVer : PF.ruolo === '-' ? [] : nelPiano.filter(p => vale(p) && (!PF.ruolo || p.stato.ruolo === PF.ruolo));
+      const sen = soloVer || (PF.ruolo && PF.ruolo !== '-') ? [] : senza.filter(vale);
+      g.innerHTML = (con.length ? `<div class="termgrid">${con.map(card).join('')}</div>` : '') + (sen.length ? `<div class="card"><b class="small">Senza piano (${sen.length})</b><div class="chips" style="margin-top:8px">${sen.map(p => `<button class="chip" data-psel="${p.id}">${esc(p.nome)}</button>`).join('')}</div></div>` : '')
+        || '<p class="muted small" style="margin:4px 2px">Nessuna persona trovata.</p>';
+    };
     const dettaglio = !sp ? '' : `<div class="card"><div class="row" style="flex-wrap:wrap;justify-content:space-between;gap:8px"><h2 style="margin:0">${esc(sp.nome)}</h2>
         <div class="row" style="gap:6px;flex-wrap:wrap"><select data-piano="${sp.id}" aria-label="Piano"><option value="">Nessun piano</option>${r.piani.map(x => `<option value="${x.id}" ${sp.piano === x.id ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select>
         ${pi ? `<select data-liv="${sp.id}" aria-label="Ruolo attuale">${pi.livelli.map(l => `<option value="${l.n}" ${sp.livello === l.n ? 'selected' : ''}>${esc(l.ruolo)}</option>`).join('')}</select>` : ''}</div></div>
@@ -495,9 +507,12 @@ async function aPerf(m){
           <div id="ipForm"></div></div>
         <p class="muted xs" style="margin-top:12px">Fisso, bonus e malus: scheda «Guadagni del mese».</p>` : `<div style="margin-top:12px">${boxIncentivo(st.incentivo, 'Incentivo · ' + st.ruolo)}</div>`}` : '<p class="muted small">Scegli un piano e il ruolo attuale per vedere obiettivi e incentivo.</p>'}</div>`;
     corpo = `${pas.length ? `<div class="card"><h2>Passaggi di ruolo da confermare</h2><div class="lista">${pas.map(x => `<div class="li"><span class="grow"><span class="t">${esc(x.nome)}: ${esc(x.da)} → ${esc(x.a)}</span><span class="s">Test superato${x.bonus ? ' · bonus ' + esc(x.bonus) : ''}</span></span><button class="btn small" data-pno="${x.id}">Rimanda</button><button class="btn small primary" data-pok="${x.id}">Conferma</button></div>`).join('')}</div></div>` : ''}
-      ${nelPiano.length ? `<p class="muted small" style="margin:0 0 8px">Ogni termometro mostra a che punto è la persona con gli obiettivi del ruolo successivo. Tocca una persona per vedere le prove e l'incentivo.</p><div class="termgrid">${nelPiano.map(card).join('')}</div>` : `<div class="card"><p class="muted" style="margin:0">${r.piani.length ? 'Nessuno è ancora in un piano: scegli una persona qui sotto e assegnale piano e ruolo.' : 'Prima carica il piano di crescita (scheda «Piano di crescita»).'}</p></div>`}
-      ${senza.length ? `<details class="card" ${nelPiano.length ? '' : 'open'}><summary><b>Senza piano (${senza.length})</b></summary><div class="chips" style="margin-top:8px">${senza.map(p => `<button class="chip" data-psel="${p.id}" aria-pressed="${PSEL === p.id}">${esc(p.nome)}</button>`).join('')}</div></details>` : ''}
-      ${dettaglio}`;
+      ${PSEL ? `<button class="btn small" data-pindietro style="margin-bottom:10px">← Tutte le persone</button>${dettaglio}` : `<div class="card"><div class="row" style="gap:8px;flex-wrap:wrap">
+          <input type="search" id="pfQ" placeholder="Cerca per nome o cognome" value="${esc(PF.q)}" style="flex:2;min-width:180px">
+          <select id="pfSede" style="flex:1;min-width:130px"><option value="">Tutte le sedi</option>${Object.entries(r.sediNomi || {}).filter(([, n]) => n).map(([id, n]) => `<option value="${id}" ${PF.sede === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+          <select id="pfRuolo" style="flex:1;min-width:130px"><option value="">Tutti i ruoli</option>${[...new Set(nelPiano.map(p => p.stato.ruolo).filter(Boolean))].sort().map(x => `<option ${PF.ruolo === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}<option value="-" ${PF.ruolo === '-' ? 'selected' : ''}>Senza piano</option></select></div>
+          ${daVer.length ? `<button class="chip" data-pver style="margin-top:8px">${daVer.length} ${daVer.length === 1 ? 'persona' : 'persone'} con prove da verificare</button>` : ''}</div>
+        <div id="pGriglia"></div>`}`;
   }
   if (PTAB === 'piani') corpo = `<div id="pianiG"></div>`;
   if (PTAB === 'guadagni') corpo = `<div id="guadA"><div class="card"><p class="muted" style="margin:0">Calcolo dei guadagni…</p></div></div>`;
@@ -520,6 +535,10 @@ async function aPerf(m){
   m.innerHTML = `<h1>Performance</h1><p class="sub">Piano di crescita, obiettivi con le prove delle persone, test di passaggio e incentivi calcolati dal fatturato.</p>
     <div class="chips" style="margin-bottom:14px">${tabs.map(([k, t]) => `<button class="chip" data-pt="${k}" aria-pressed="${PTAB === k}">${t}${k === 'persone' && (r.dati.length + r.passaggi.length) ? ` (${r.dati.length + r.passaggi.length})` : ''}</button>`).join('')}</div>${corpo}`;
   if (PTAB === 'piani') gestionePiani($('#pianiG'), r, () => aPerf(m));
+  if (PTAB === 'persone' && !PSEL) {
+    griglia();
+    const q = $('#pfQ'); if (q) q.oninput = () => { PF.q = q.value; griglia(); };
+  }
   if (PTAB === 'guadagni') { guadagniAdmin($('#guadA')); m.onclick = async e => { const t = e.target.closest('[data-pt]'); if (t) { PTAB = t.dataset.pt; return aPerf(m); } }; m.onchange = null; return; }
   // I-Profile: foto → lettura dei numeri (come l'app I-Profile) → controllo → salva
   const ipForm = (v = {}) => { const f = $('#ipForm'); if (!f) return;
@@ -535,7 +554,9 @@ async function aPerf(m){
   };
   m.onclick = async e => {
     const t = e.target.closest('[data-pt]'); if (t) { PTAB = t.dataset.pt; return aPerf(m); }
-    const ps = e.target.closest('[data-psel]'); if (ps) { PSEL = ps.dataset.psel; return aPerf(m); }
+    const ps = e.target.closest('[data-psel]'); if (ps) { PSEL = ps.dataset.psel; scrollTo(0, 0); return aPerf(m); }
+    if (e.target.closest('[data-pindietro]')) { PSEL = null; return aPerf(m); }
+    if (e.target.closest('[data-pver]')) return griglia(true);
     if (e.target.id === 'ipMano') return ipForm(r.persone.find(x => x.id === PSEL)?.stato?.iprofile?.valori || {});
     if (e.target.id === 'ipSalva') { const v = {}; m.querySelectorAll('[data-ip]').forEach(i => v[i.dataset.ip] = i.value);
       try { await api('PUT', `/api/sp/admin/iprofile/${PSEL}`, {valori: v}); toast('I-Profile salvato.'); return aPerf(m); } catch (er) { return toast(er.message); } }
@@ -550,6 +571,7 @@ async function aPerf(m){
   };
   m.onchange = async e => {
     if (e.target.id === 'ipF') return ipLeggi(e.target);
+    if (e.target.id === 'pfSede' || e.target.id === 'pfRuolo') { PF[e.target.id === 'pfSede' ? 'sede' : 'ruolo'] = e.target.value; return griglia(); }
     const p = e.target.closest('[data-piano]'), l = e.target.closest('[data-liv]');
     try {
       if (p) await api('PUT', `/api/sp/admin/perf/${p.dataset.piano}`, {piano: p.value});
