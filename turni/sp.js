@@ -1439,7 +1439,7 @@ module.exports = function sp(app, ctx) {
     const { rows } = await q(`select id, user_id, tipo, periodo, titolo, pagine, stato, saldi, origine, pagina, suggerito, caricato, pubblicato, visto, ricevuto, firmato, firma_disp, firma_impronta
       from sp_docs where stato not in ('ritirato','unita') order by periodo desc, caricato desc limit 600`);
     const pp = await persone();
-    res.json({ docs: rows, cifra: cifraOk(), persone: pp.map(p => ({ id: p.id, nome: p.nome, haCf: !!p.cf, tipo: p.tipo, ore: p.ore })) });
+    res.json({ docs: rows, cifra: cifraOk(), principale: !!(await io(req)).owner, persone: pp.map(p => ({ id: p.id, nome: p.nome, haCf: !!p.cf, tipo: p.tipo, ore: p.ore })) });
   }));
   const titoloDi = (tipo, periodo) => tipo === 'cu' ? `CU ${periodo} (redditi ${+periodo - 1})` : `Busta paga di ${MESI[+periodo.slice(5, 7) - 1]} ${periodo.slice(0, 4)}`;
   app.post('/api/sp/admin/doc/carica', needAd, upload.single('file'), wrap(async (req, res) => {
@@ -1537,6 +1537,15 @@ module.exports = function sp(app, ctx) {
     }); } catch (e) { if (e.status) return bad(res, e.status, e.message); throw e; }
     const { rows: [d] } = await q('select user_id, titolo from sp_docs where id = $1', [req.params.id]);
     await avvisa([d.user_id], { title: 'Documento da firmare', body: `${d.titolo}: firmalo di nuovo in Documenti.`, url: '/?sez=doc' });
+    res.json({ ok: true });
+  }));
+  // eliminare un documento per sempre: solo l'amministratore principale (titolare dell'accesso unico)
+  app.delete('/api/sp/admin/doc/:id', needAd, wrap(async (req, res) => {
+    if (!(await io(req)).owner) return bad(res, 403, 'Solo l\'amministratore principale può eliminare i documenti.');
+    const { rows: [d] } = await q('select id, titolo, user_id from sp_docs where id = $1', [req.params.id]);
+    if (!d) return bad(res, 404, 'Documento non trovato.');
+    await db.tx(async tq => { await tq('delete from sp_firme_prec where doc_id = $1', [d.id]); await tq('delete from sp_docs where id = $1', [d.id]); });
+    console.log(`Scheda personale: documento ${d.id} eliminato da ${req.user.email}.`);
     res.json({ ok: true });
   }));
   // togliere una bozza o ritirare un documento: resta archiviato, non si cancella
