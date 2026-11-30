@@ -72,6 +72,20 @@ async function migrate() {
     -- in copia (CC): la ricevono per conoscenza, senza conferma di lettura
     alter table destinatari add column if not exists cc boolean not null default false;
     alter table messaggi add column if not exists cc_gruppi jsonb not null default '[]';
+    -- allegati (Word, PDF, Excel): si caricano prima di inviare e poi si legano alla comunicazione.
+    -- Togliere un allegato lo nasconde (tolto_il), non lo cancella.
+    create table if not exists allegati (
+      id text primary key,
+      messaggio_id text references messaggi(id) on delete cascade,
+      nome text not null,
+      tipo text not null,
+      dimensione int not null,
+      dati bytea not null,
+      autore_id text not null,
+      creato_il timestamptz not null default now(),
+      tolto_il timestamptz
+    );
+    create index if not exists allegati_msg_idx on allegati(messaggio_id);
   `);
 }
 

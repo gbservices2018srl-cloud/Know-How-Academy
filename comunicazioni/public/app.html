@@ -196,6 +196,13 @@ mark{background:color-mix(in srgb,var(--brand-yellow) 75%,transparent);color:inh
 .pchip{display:inline-flex;align-items:center;gap:6px;background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);border-radius:999px;padding:5px 6px 5px 12px;font-size:14px;font-weight:600}
 .pchip button{border:0;background:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:var(--muted)}
 .pchip button:hover{background:var(--surface)}
+.alleg{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}.alleg li{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.alleg .fi{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;color:#fff;font-weight:800;font-size:11px;flex-shrink:0}
+.alleg .fi.pdf{background:#dc2626}.alleg .fi.doc,.alleg .fi.docx{background:#2563eb}.alleg .fi.xls,.alleg .fi.xlsx{background:#16a34a}
+.alleg .fn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:14px}.alleg .fn small{display:block;font-weight:400;color:var(--muted)}
+.alleg li.tolto{opacity:.5}.alleg li.tolto .fn{text-decoration:line-through}
+.addfile{display:flex;align-items:center;justify-content:center;gap:8px;border:2px dashed var(--line);border-radius:12px;padding:12px;color:var(--muted);cursor:pointer;font-weight:600;margin-top:6px}
+.addfile:hover{border-color:var(--accent);color:var(--accent)}
 .summary{background:var(--surface-2);border-radius:12px;padding:12px;font-size:15px;margin:12px 0}
 .summary details{margin-top:6px;font-size:13.5px;color:var(--muted)}
 .err{color:var(--danger);font-weight:600;font-size:14px;margin:6px 0}
@@ -289,6 +296,34 @@ function hl(text, q) {
 }
 // testo della comunicazione: a capo e indirizzi web cliccabili
 const testoHtml = (s, q) => hl(s, q).replace(/(https?:\/\/[^\s<]+)/g, u => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
+// allegati: elenco (per scaricare) e caricamento
+const kb = n => n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const fIc = t => `<span class="fi ${esc(t)}">${t === 'pdf' ? 'PDF' : t.startsWith('doc') ? 'W' : 'X'}</span>`;
+function allegatiVedi(list) {
+  return list?.length ? `<div style="margin-top:14px"><b style="font-size:14px">Allegati</b><ul class="alleg">${list.map(a => `<li>${fIc(a.tipo)}<span class="fn">${esc(a.nome)}<small>${kb(a.dimensione)}</small></span>
+    <a class="btn sm" href="/api/allegati/${esc(a.id)}" download>Scarica</a></li>`).join('')}</ul></div>` : '';
+}
+function allegatiScegli(nuovi, vecchi = [], tolti = []) {
+  return `<div class="field" style="margin-bottom:6px"><label>Allegati <span class="muted" style="font-weight:400">· Word, PDF, Excel (max 15 MB l'uno)</span></label>
+    ${vecchi.length || nuovi.length ? `<ul class="alleg">${vecchi.map(a => `<li class="${tolti.includes(a.id) ? 'tolto' : ''}">${fIc(a.tipo)}<span class="fn">${esc(a.nome)}<small>${kb(a.dimensione)}${tolti.includes(a.id) ? ' · sarà tolto' : ''}</small></span>
+      <button class="btn sm" data-alltog="${esc(a.id)}">${tolti.includes(a.id) ? 'Rimetti' : 'Togli'}</button></li>`).join('')}${nuovi.map(a => `<li>${fIc(a.tipo)}<span class="fn">${esc(a.nome)}<small>${kb(a.dimensione)} · nuovo</small></span>
+      <button class="btn sm" data-allx="${esc(a.id)}" aria-label="Togli ${esc(a.nome)}">${ic('x')}</button></li>`).join('')}</ul>` : ''}
+    <label class="addfile">${S.caricando ? 'Caricamento…' : '📎 Aggiungi file'}<input type="file" data-file multiple accept=".pdf,.doc,.docx,.xls,.xlsx" hidden></label></div>`;
+}
+async function caricaFile(files) {
+  const lista = S.view === 'modifica' ? S.edit.allegati : S.draft.allegati;
+  S.caricando = true; render();
+  for (const f of files) {
+    if (!/\.(pdf|docx?|xlsx?)$/i.test(f.name)) { toast(`«${f.name}»: solo Word, PDF o Excel.`); continue; }
+    if (f.size > 15 * 1048576) { toast(`«${f.name}» è troppo grande (massimo 15 MB).`); continue; }
+    try {
+      const r = await fetch('/api/allegati?nome=' + encodeURIComponent(f.name), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream' }, body: f });
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Caricamento non riuscito.');
+      lista.push(d);
+    } catch (x) { toast(`«${f.name}»: ${x.message}`, 6000); }
+  }
+  S.caricando = false; render();
+}
 const iniziali = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(x => x[0]).join('').toUpperCase();
 
 /* ============ stato ============ */
@@ -299,7 +334,7 @@ const S = {
   q: { ricevute: '', inviate: '' },
   ricevute: null, inviate: null, cur: null,
   dest: null,                  // persone e gruppi (per scrivere)
-  draft: { titolo: '', testo: '', importante: false, conferma: true, retroattiva: false, gruppi: [], persone: [], cc: { gruppi: [], persone: [] } },
+  draft: { titolo: '', testo: '', importante: false, conferma: true, retroattiva: false, gruppi: [], persone: [], cc: { gruppi: [], persone: [] }, allegati: [] },
   pq: '', drafts: {},          // ricerca persone, bozze delle risposte in chat
   filtro: 'tutti', sending: false, err: '',
 };
@@ -363,7 +398,7 @@ async function load() {
     if (S.view === 'leggi') S.cur = await api('GET', `/api/messaggi/${encodeURIComponent(S.id)}`);
     if (S.view === 'gestisci') S.cur = await api('GET', `/api/messaggi/${encodeURIComponent(S.id)}?vista=admin`);
     if (S.view === 'modifica' && !S.edit) { S.cur = await api('GET', `/api/messaggi/${encodeURIComponent(S.id)}?vista=admin`);
-      S.edit = { titolo: S.cur.titolo, testo: S.cur.testo, importante: S.cur.importante, conferma: S.cur.conferma, retroattiva: !!S.cur.retroattiva, cc: { gruppi: [], persone: [] } }; }
+      S.edit = { titolo: S.cur.titolo, testo: S.cur.testo, importante: S.cur.importante, conferma: S.cur.conferma, retroattiva: !!S.cur.retroattiva, cc: { gruppi: [], persone: [] }, aggiungi: { gruppi: [], persone: [] }, allegati: [], tolti: [] }; S.ccMode = false; }
   } catch (e) {
     if (S.view === 'leggi' && S.me.admin) return go('gestisci', S.id, S.persona);
     $('#main').innerHTML = `<div class="empty"><b>${esc(e.message)}</b><button class="btn" data-go="ricevute">Torna alle comunicazioni</button></div>`;
@@ -457,6 +492,7 @@ function vLeggi() {
  ${m.cc ? '<div class="muted" style="margin:8px 0 0;font-size:14px"><b>Sei in copia</b>: la ricevi per conoscenza, non serve confermare la lettura.</div>' : ''}
     ${m.rivedere ? `<div class="err" role="status" style="margin:10px 0 0">${ic('edit')}Questa comunicazione è stata <b>modificata</b>: rileggila${m.conferma ? ' e conferma di averla vista' : ''}. Se ti serve qualche informazione in più, scrivi qui sotto.</div>` : ''}
     <div class="text">${testoHtml(m.testo)}</div>
+    ${allegatiVedi(m.allegati)}
   </article>
   <div class="actions">
     ${m.confermatoIl ? `<div class="done">${ic('check')}Hai confermato la lettura ${esc(quando(m.confermatoIl))}</div>`
@@ -517,6 +553,7 @@ function vGestisci() {
     <div class="meta">Inviata da ${esc(m.autore)} · ${esc(quando(m.creatoIl))} · a ${esc(m.aChi)}${m.conferma ? '' : ' · senza conferma di lettura'}${m.retroattiva ? ' · <b>retroattiva</b> (arriva anche a chi entra dopo nei gruppi)' : ''}${m.modificatoIl ? ` · modificata ${esc(quando(m.modificatoIl))}` : ''}</div>
     <div style="margin-top:10px"><button class="btn sm" data-a="modifica">${ic('edit')}Modifica</button></div>
     <div class="text">${testoHtml(m.testo)}</div>
+    ${allegatiVedi(m.allegati)}
   </article>
   <div class="stats">
     ${m.conferma ? `<div class="card stat"><b style="color:var(--ok)">${conf.length}</b><span>Confermate</span></div>` : ''}
@@ -561,26 +598,32 @@ function vGestisci() {
 /* ============ modifica (amministratore) ============ */
 function vModifica() {
   const m = S.cur, d = S.edit; if (!m || !d) return '<div class="empty">Caricamento…</div>';
-  const cambia = d.titolo.trim() !== m.titolo || d.testo.trim() !== m.testo;
+  const cambia = d.titolo.trim() !== m.titolo || d.testo.trim() !== m.testo || d.allegati.length || d.tolti.length;
+  const giaD = (m.destinatari || []).filter(x => !x.cc).map(x => x.id), tutti = (m.destinatari || []).map(x => x.id);
+  const nAg = S.dest ? scegli(d.aggiungi.gruppi, d.aggiungi.persone, giaD).length : 0, nCc = S.dest ? scegli(d.cc.gruppi, d.cc.persone, tutti).length : 0;
   return `<button class="link" data-a="annulla-modifica">${ic('back')}Torna alla comunicazione</button>
-  <div class="head"><div><h2 class="view">Modifica comunicazione</h2><p>Inviata a ${esc(m.aChi)}. I destinatari restano gli stessi.</p></div></div>
+  <div class="head"><div><h2 class="view">Modifica comunicazione</h2><p>Inviata a ${esc(m.aChi)}. Puoi aggiungere destinatari, persone in copia e allegati.</p></div></div>
   <div class="form">
     <section class="card main" aria-label="Testo">
       <div class="field"><label for="e-titolo">Oggetto</label><input id="e-titolo" data-e="titolo" maxlength="160" value="${esc(d.titolo)}"></div>
       <div class="field"><label for="e-testo">Testo</label><textarea id="e-testo" data-e="testo" maxlength="10000">${esc(d.testo)}</textarea></div>
+      ${allegatiScegli(d.allegati, m.allegati || [], d.tolti)}
       <label class="check"><input type="checkbox" data-e="conferma" ${d.conferma ? 'checked' : ''}> Chiedi la conferma di lettura</label>
       <label class="check"><input type="checkbox" data-e="importante" ${d.importante ? 'checked' : ''}> Segna come importante</label>
       <label class="check"><input type="checkbox" data-e="retroattiva" ${d.retroattiva ? 'checked' : ''}> Rendi retroattiva</label>
       <div class="muted" style="font-size:13px;margin:-4px 0 0 30px">La riceve anche chi entra dopo nei gruppi scelti. Se la attivi ora, arriva subito a chi oggi è nei gruppi e non l'aveva ricevuta.</div>
     </section>
     <section class="card side">
-      <h3 style="margin:0 0 4px;font-size:17px">Aggiungi in copia (CC)</h3>
-      <div class="muted" style="font-size:13px;margin-bottom:6px">La ricevono per conoscenza, senza conferma. Chi è già tra i destinatari resta com'è${S.dest ? '' : ''}.</div>
-      ${S.dest ? pickerHtml(d.cc) : '<div class="muted">Caricamento…</div>'}
-      ${(() => { const n = S.dest ? scegli(d.cc.gruppi, d.cc.persone, (m.destinatari || []).map(x => x.id)).length : 0; return n ? `<div class="summary">Riceveranno in copia <b>${n}</b> ${n === 1 ? 'persona nuova' : 'persone nuove'}.</div>` : ''; })()}
+      <h3 style="margin:0 0 4px;font-size:17px">Aggiungi persone</h3>
+      <div class="filters" role="group" aria-label="Destinatari o in copia" style="margin:4px 0 8px">
+        <button class="fchip ${S.ccMode ? '' : 'on'}" data-ccmode="0" aria-pressed="${!S.ccMode}">Destinatari · ${nAg}</button>
+        <button class="fchip ${S.ccMode ? 'on' : ''}" data-ccmode="1" aria-pressed="${!!S.ccMode}">In copia (CC) · ${nCc}</button></div>
+      <div class="muted" style="font-size:13px;margin-bottom:6px">${S.ccMode ? 'La ricevono per conoscenza, senza conferma. Chi è già tra i destinatari resta com\'è.' : 'Ricevono la comunicazione con la notifica e devono confermarla. Chi era in copia passa tra i destinatari.'}</div>
+      ${S.dest ? pickerHtml(S.ccMode ? d.cc : d.aggiungi) : '<div class="muted">Caricamento…</div>'}
+      ${nAg || nCc ? `<div class="summary">${nAg ? `Nuovi destinatari: <b>${nAg}</b>` : ''}${nAg && nCc ? ' · ' : ''}${nCc ? `nuovi in copia: <b>${nCc}</b>` : ''}.</div>` : ''}
       <div style="height:1px;background:var(--line);margin:14px 0"></div>
       <h3 style="margin:0 0 6px;font-size:17px">Cosa succede quando salvi</h3>
-      <p class="muted" style="font-size:14px;margin:0 0 12px">Se cambi l'oggetto o il testo, tutti i ${m.destinatari?.length || ''} destinatari ricevono la notifica «Comunicazione modificata»: la conferma torna da fare e dovranno indicare di averla vista oppure chiedere chiarimenti nella chat. Le conversazioni restano.</p>
+      <p class="muted" style="font-size:14px;margin:0 0 12px">Se cambi l'oggetto, il testo o gli allegati, tutti i ${m.destinatari?.length || ''} destinatari ricevono la notifica «Comunicazione modificata»: la conferma torna da fare e dovranno indicare di averla vista oppure chiedere chiarimenti nella chat. Le conversazioni restano.</p>
       ${S.err ? `<div class="err" role="alert">${esc(S.err)}</div>` : ''}
       <button class="btn primary big" data-a="salva-modifica" ${S.sending ? 'disabled' : ''}>${ic('send')}${S.sending ? 'Salvataggio…' : cambia ? 'Salva e avvisa i destinatari' : 'Salva'}</button>
     </section>
@@ -594,7 +637,7 @@ function destinatariScelti() {
   return S.dest.persone.filter(x => x.id !== S.me.id && (p.includes(x.id) || g.some(k => k === 'tutti' || (k.startsWith('figura:') && x.figura === k.slice(7)) || (k.startsWith('sede:') && x.sedi.includes(k.slice(5))))));
 }
 // lista su cui si sta scegliendo: destinatari, in copia (nuova) o copia da aggiungere (modifica)
-function bersaglio() { return S.view === 'modifica' ? S.edit.cc : (S.ccMode ? S.draft.cc : S.draft); }
+function bersaglio() { return S.view === 'modifica' ? (S.ccMode ? S.edit.cc : S.edit.aggiungi) : (S.ccMode ? S.draft.cc : S.draft); }
 function scegli(g, p, escludi = []) {
   if (!S.dest) return [];
   return S.dest.persone.filter(x => x.id !== S.me.id && !escludi.includes(x.id) && (p.includes(x.id) || g.some(k => k === 'tutti' || (k.startsWith('figura:') && x.figura === k.slice(7)) || (k.startsWith('sede:') && x.sedi.includes(k.slice(5))))));
@@ -621,6 +664,7 @@ function vNuova() {
     <section class="card main" aria-label="Testo">
       <div class="field"><label for="n-titolo">Oggetto</label><input id="n-titolo" data-d="titolo" maxlength="160" value="${esc(d.titolo)}" placeholder="Es. Nuovo orario della segreteria"></div>
       <div class="field"><label for="n-testo">Testo</label><textarea id="n-testo" data-d="testo" maxlength="10000" placeholder="Scrivi qui la comunicazione…">${esc(d.testo)}</textarea></div>
+      ${allegatiScegli(d.allegati)}
       <label class="check"><input type="checkbox" data-d="conferma" ${d.conferma ? 'checked' : ''}> Chiedi la conferma di lettura</label>
       <label class="check"><input type="checkbox" data-d="importante" ${d.importante ? 'checked' : ''}> Segna come importante</label>
       <label class="check"><input type="checkbox" data-d="retroattiva" ${d.retroattiva ? 'checked' : ''}> Rendi retroattiva</label>
@@ -668,6 +712,7 @@ document.addEventListener('change', e => {
   if (t.dataset.ruolo !== undefined) { S.ruolo = t.value; load(); }
   if (t.dataset.ruolodet !== undefined) { S.ruoloDet = t.value; render(); }
   if (t.dataset.e && S.edit) S.edit[t.dataset.e] = t.type === 'checkbox' ? t.checked : t.value;
+  if (t.dataset.file !== undefined && t.files?.length) caricaFile([...t.files]);
 });
 document.addEventListener('click', async e => {
   const b = e.target.closest('button,[data-go]'); if (!b) return;
@@ -680,6 +725,8 @@ document.addEventListener('click', async e => {
   if (b.dataset.gruppo) { const t = bersaglio(), g = t.gruppi, k = b.dataset.gruppo; t.gruppi = g.includes(k) ? g.filter(x => x !== k) : [...g, k]; S.err = ''; return render(); }
   if (b.dataset.aggiungi) { bersaglio().persone.push(b.dataset.aggiungi); S.pq = ''; S.err = ''; render(); $('#n-pq')?.focus(); return; }
   if (b.dataset.togli) { const t = bersaglio(); t.persone = t.persone.filter(x => x !== b.dataset.togli); return render(); }
+  if (b.dataset.allx) { const o = S.view === 'modifica' ? S.edit : S.draft; o.allegati = o.allegati.filter(x => x.id !== b.dataset.allx); return render(); }
+  if (b.dataset.alltog) { const t = S.edit.tolti, k = b.dataset.alltog; S.edit.tolti = t.includes(k) ? t.filter(x => x !== k) : [...t, k]; return render(); }
   if (b.dataset.cc) { try { await api('POST', `/api/messaggi/${S.cur.id}/cc`, { persona: b.dataset.cc, cc: b.dataset.ccv === '1' }); toast(b.dataset.ccv === '1' ? 'Messa in copia: non serve più la sua conferma.' : 'Tolta dalla copia: ora deve confermare.'); await load(); } catch (x) { toast(x.message); } return; }
   const a = b.dataset.a; if (!a) return;
   try {
@@ -710,9 +757,9 @@ document.addEventListener('click', async e => {
       if (!d.testo.trim()) { S.err = 'Scrivi il testo.'; return render(); }
       S.sending = true; S.err = ''; render();
       try {
-        const r = await api('PUT', `/api/messaggi/${S.id}`, d);
+        const r = await api('PUT', `/api/messaggi/${S.id}`, { ...d, allegati: d.allegati.map(x => x.id), allegatiTolti: d.tolti });
         S.sending = false;
-        const extra = `${r.aggiunti ? ` Arrivata anche a ${r.aggiunti} nuove persone (retroattiva).` : ''}${r.nuoviCc ? ` Aggiunte ${r.nuoviCc} persone in copia.` : ''}`;
+        const extra = `${r.aggiunti ? ` Arrivata anche a ${r.aggiunti} nuove persone (retroattiva).` : ''}${r.nuoviCc ? ` Aggiunte ${r.nuoviCc} persone in copia.` : ''}${r.nuoviDest ? ` Aggiunti ${r.nuoviDest} destinatari.` : ''}`;
         toast(r.cambiato ? `Modificata: avvisate ${r.persone} persone, notifica arrivata a ${r.raggiunti}.${extra}` : `Salvata.${extra}`, 7000);
         return go('gestisci', S.id);
       } catch (x) { S.sending = false; S.err = x.message; return render(); }
@@ -728,8 +775,8 @@ document.addEventListener('click', async e => {
       if (!destinatariScelti().length && !scegli(d.cc.gruppi, d.cc.persone).length) { S.err = 'Scegli almeno un gruppo o una persona.'; return render(); }
       S.sending = true; S.err = ''; render();
       try {
-        const r = await api('POST', '/api/messaggi', d);
-        S.draft = { titolo: '', testo: '', importante: false, conferma: true, retroattiva: false, gruppi: [], persone: [], cc: { gruppi: [], persone: [] } };
+        const r = await api('POST', '/api/messaggi', { ...d, allegati: d.allegati.map(x => x.id) });
+        S.draft = { titolo: '', testo: '', importante: false, conferma: true, retroattiva: false, gruppi: [], persone: [], cc: { gruppi: [], persone: [] }, allegati: [] };
         S.ccMode = false;
         toast(`Inviata a ${r.destinatari} ${r.destinatari === 1 ? 'persona' : 'persone'}${r.inCc ? ` + ${r.inCc} in copia` : ''}: notifica arrivata a ${r.raggiunti}.${r.senzaNotifiche.length ? ' Senza notifiche: ' + r.senzaNotifiche.join(', ') : ''}`, 7000);
         S.sending = false; S.dest = null; go('gestisci', r.id);

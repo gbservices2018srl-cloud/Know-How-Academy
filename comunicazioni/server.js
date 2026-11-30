@@ -190,7 +190,7 @@ app.get('/api/messaggi/:id', needUser, wrap(async (req, res) => {
   const vista = req.query.vista === 'admin' && req.user.admin ? 'admin' : 'persona';
   const base = { id: m.id, titolo: m.titolo, testo: m.testo, importante: m.importante, conferma: m.conferma,
     autore: m.autore_nome, autoreId: m.autore_id, aChi: m.a_chi, creatoIl: m.creato_il,
-    retroattiva: m.retroattiva, modificatoIl: m.modificato_il, versione: m.versione };
+    retroattiva: m.retroattiva, modificatoIl: m.modificato_il, versione: m.versione, allegati: await allegatiDi(m.id) };
   if (vista === 'persona') {
     const d = mine[0];
     if (!d) return bad(res, 404, 'Comunicazione non trovata.');
@@ -221,6 +221,47 @@ app.post('/api/messaggi/:id/chat-lette', needAdmin, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+/* ---------- allegati: Word, PDF, Excel (max 15 MB l'uno) ---------- */
+const TIPI = { pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+const MAX_ALL = 15 * 1024 * 1024;
+// il contenuto deve corrispondere al tipo: PDF «%PDF», Word/Excel nuovi = zip «PK», vecchi = OLE
+const firmaOk = (ext, b) => ext === 'pdf' ? b.slice(0, 4).toString() === '%PDF'
+  : ext === 'docx' || ext === 'xlsx' ? b[0] === 0x50 && b[1] === 0x4b : b.slice(0, 4).toString('hex') === 'd0cf11e0';
+async function allegatiDi(id) {
+  const { rows } = await db.q('select id, nome, tipo, dimensione from allegati where messaggio_id = $1 and tolto_il is null order by creato_il', [id]);
+  return rows;
+}
+// lega alla comunicazione gli allegati appena caricati da chi la sta scrivendo
+async function lega(qf, id, ids, autore) {
+  if (!ids.length) return 0;
+  const r = await qf('update allegati set messaggio_id = $1 where id = any($2) and messaggio_id is null and autore_id = $3', [id, ids, autore]);
+  return r.rowCount;
+}
+app.post('/api/allegati', needAdmin, express.raw({ type: () => true, limit: MAX_ALL + 1024 }), wrap(async (req, res) => {
+  const nome = str(req.query.nome, 180).replace(/[\\/:*?"<>|\r\n]/g, '_'), ext = (nome.match(/\.([a-z0-9]+)$/i) || [])[1]?.toLowerCase();
+  const b = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  if (!TIPI[ext]) return bad(res, 400, 'Puoi allegare solo file Word, PDF o Excel.');
+  if (!b.length) return bad(res, 400, 'Il file è vuoto.');
+  if (b.length > MAX_ALL) return bad(res, 400, 'Il file è troppo grande (massimo 15 MB).');
+  if (!firmaOk(ext, b)) return bad(res, 400, 'Il file non sembra un vero ' + ext.toUpperCase() + '.');
+  const id = db.newId();
+  await db.q('insert into allegati (id, nome, tipo, dimensione, dati, autore_id) values ($1,$2,$3,$4,$5,$6)', [id, nome, ext, b.length, b, req.user.id]);
+  res.json({ id, nome, tipo: ext, dimensione: b.length });
+}));
+// scaricare: chi l'ha ricevuta (anche in copia) e gli amministratori
+app.get('/api/allegati/:aid', needUser, wrap(async (req, res) => {
+  const { rows: [a] } = await db.q('select * from allegati where id = $1 and tolto_il is null', [req.params.aid]);
+  if (!a || !a.messaggio_id) return bad(res, 404, 'Allegato non trovato.');
+  if (!req.user.admin) {
+    const { rowCount } = await db.q('select 1 from destinatari where messaggio_id = $1 and user_id = $2', [a.messaggio_id, req.user.id]);
+    if (!rowCount) return bad(res, 404, 'Allegato non trovato.');
+  }
+  res.set({ 'Content-Type': TIPI[a.tipo] || 'application/octet-stream', 'Content-Length': a.dimensione, 'Cache-Control': 'private, no-store',
+    'Content-Disposition': `attachment; filename="${a.nome.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(a.nome)}` });
+  res.send(a.dati);
+}));
+
 /* ---------- nuova comunicazione ---------- */
 app.post('/api/messaggi', needAdmin, wrap(async (req, res) => {
   const titolo = str(req.body.titolo, 160), testo = str(req.body.testo, 10000);
@@ -245,6 +286,7 @@ app.post('/api/messaggi', needAdmin, wrap(async (req, res) => {
       [id, p.id, p.nome, p.figura, p.sedi.join(', ')]);
     for (const p of inCc) await client.query(`insert into destinatari (messaggio_id, user_id, nome, figura, sedi, cc) values ($1,$2,$3,$4,$5,true)`,
       [id, p.id, p.nome, p.figura, p.sedi.join(', ')]);
+    await lega(client.query.bind(client), id, arr(req.body.allegati, 20), req.user.id);
     await client.query('commit');
   } catch (e) { await client.query('rollback').catch(() => {}); throw e; } finally { client.release(); }
   const raggiunti = await invia(dest.map(p => p.id), {
@@ -267,7 +309,11 @@ app.put('/api/messaggi/:id', needAdmin, wrap(async (req, res) => {
   if (!titolo) return bad(res, 400, 'Scrivi l\'oggetto della comunicazione.');
   if (!testo) return bad(res, 400, 'Scrivi il testo della comunicazione.');
   const importante = !!req.body.importante, conferma = req.body.conferma !== false, retroattiva = !!req.body.retroattiva;
-  const cambiato = titolo !== m.titolo || testo !== m.testo;
+  // allegati aggiunti o tolti: valgono come una modifica (chi l'aveva letta la rivede)
+  const nuoviAll = await lega(db.q, m.id, arr(req.body.allegati, 20), req.user.id);
+  const toltiAll = arr(req.body.allegatiTolti, 50);
+  const { rowCount: tolti } = toltiAll.length ? await db.q('update allegati set tolto_il = now() where messaggio_id = $1 and id = any($2) and tolto_il is null', [m.id, toltiAll]) : { rowCount: 0 };
+  const cambiato = titolo !== m.titolo || testo !== m.testo || nuoviAll > 0 || tolti > 0;
   await db.q(`update messaggi set titolo = $2, testo = $3, importante = $4, conferma = $5, retroattiva = $6,
       modificato_il = case when $7 then now() else modificato_il end, versione = versione + case when $7 then 1 else 0 end where id = $1`,
     [m.id, titolo, testo, importante, conferma, retroattiva, cambiato]);
@@ -303,7 +349,27 @@ app.put('/api/messaggi/:id', needAdmin, wrap(async (req, res) => {
       await invia(rows.map(r => r.user_id), { title: `In copia: ${titolo}`, body: corto(testo), url: `/?m=${m.id}`, tag: 'com-' + m.id });
     }
   }
-  res.json({ ok: true, cambiato, persone: avvisate, raggiunti, aggiunti, nuoviCc });
+  // nuovi destinatari (anche a comunicazioni già mandate): chi era in copia passa tra i destinatari
+  const agG = arr(req.body.aggiungi?.gruppi, 50), agP = arr(req.body.aggiungi?.persone, 500);
+  let nuoviDest = 0;
+  if (agG.length || agP.length) {
+    const people = await persone();
+    const chi = risolvi(people, agG, agP).filter(p => p.id !== m.autore_id);
+    const { rows } = await db.q(`insert into destinatari (messaggio_id, user_id, nome, figura, sedi, cc)
+      select $1, x->>'id', x->>'nome', x->>'figura', x->>'sedi', false from jsonb_array_elements($2::jsonb) x
+      on conflict (messaggio_id, user_id) do update set cc = false where destinatari.cc returning user_id`,
+      [m.id, JSON.stringify(chi.map(p => ({ id: p.id, nome: p.nome, figura: p.figura, sedi: p.sedi.join(', ') })))]);
+    nuoviDest = rows.length;
+    if (agG.length) await db.q(`update messaggi set gruppi = (select coalesce(jsonb_agg(distinct v), '[]') from jsonb_array_elements(gruppi || $2::jsonb) v) where id = $1`, [m.id, JSON.stringify(agG)]);
+    if (rows.length) {
+      const gl = gruppiDi(people);
+      const et = [...agG.map(k => gl.find(x => x.id === k)?.label).filter(Boolean), ...agP.map(id => people.find(p => p.id === id)?.nome).filter(Boolean)].join(', ');
+      await db.q(`update messaggi set a_chi = a_chi || $2 where id = $1`, [m.id, ' · ' + et]);
+      await invia(rows.map(r => r.user_id), { title: `${importante ? '❗ ' : ''}Nuova comunicazione: ${titolo}`, body: `${corto(testo)}${conferma ? ' — Conferma la lettura.' : ''}`, url: `/?m=${m.id}`, tag: 'com-' + m.id });
+      console.log(`Comunicazioni: «${titolo}» aggiunti ${rows.length} destinatari`);
+    }
+  }
+  res.json({ ok: true, cambiato, persone: avvisate, raggiunti, aggiunti, nuoviCc, nuoviDest });
 }));
 
 // Retroattive: chi oggi rientra nei gruppi scelti e non l'ha ancora ricevuta la riceve (mai tolte a nessuno).
