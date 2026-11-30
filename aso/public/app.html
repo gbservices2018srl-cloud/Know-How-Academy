@@ -308,7 +308,7 @@ dialog.dlg::backdrop{background:rgba(10,30,30,.45);backdrop-filter:blur(2px)}
 </header>
 <main id="main"><div class="empty">Caricamento…</div></main>
 <dialog class="ph" id="ph"><img alt="Foto"><form method="dialog" style="text-align:center;margin-top:8px"><button class="btn">Chiudi</button></form></dialog>
-<input type="file" accept="image/*" capture="environment" id="foto-spore" class="sr" tabindex="-1" aria-hidden="true">
+<input type="file" accept="image/*" id="foto-spore" class="sr" tabindex="-1" aria-hidden="true"><!-- spore: senza «capture», così si può anche caricare un'immagine già salvata -->
 <dialog class="dlg" id="dlg" aria-label="Manutenzione"></dialog>
 <div class="toast" id="toast" hidden role="status"></div>
 <script src="/classifiche/festa.js"></script>
@@ -631,14 +631,16 @@ function formTest(tipo) {
     <div class="lbl" style="margin-bottom:6px">Esito</div>
     <div class="seg" role="group" aria-label="Esito"><button class="${f.esito === 'ok' ? 'on ok' : ''}" data-esito="ok">${ic('check')} Superato</button><button class="${f.esito === 'ko' ? 'on ko' : ''}" data-esito="ko">${ic('x')} Non superato</button>${tipo === 'spore' ? `<button class="${f.esito === 'attesa' ? 'on att' : ''}" data-esito="attesa">In incubazione</button>` : ''}</div>
     <div class="lbl" style="margin:12px 0 6px">Foto del foglio del test (obbligatoria)</div>
-    ${fotoInput()}
+    ${fotoInput(tipo === 'spore')}
     <div class="field" style="margin-top:12px"><label for="t-note">Note (facoltative)</label><textarea id="t-note" data-f="note" rows="2">${esc(f.note || '')}</textarea></div>
     ${S.err ? `<div class="err" role="alert" style="margin-bottom:10px">${esc(S.err)}</div>` : ''}
     <div style="display:flex;gap:8px"><button class="btn primary" data-a="salva-test" ${S.busy || !S.form.foto ? 'disabled' : ''}>${ic('check')}${S.busy ? 'Salvo…' : 'Salva il test'}</button><button class="btn" data-a="annulla-form">Annulla</button></div>
   </div>`;
 }
-const fotoInput = () => `<div class="foto-in">${S.form.foto ? `<img class="thumb lg" src="${S.form.foto}" alt="Foto scattata">` : ''}
-  <label class="btn">${ic('cam')}${S.form.foto ? 'Rifai la foto' : 'Scatta o scegli la foto'}<input type="file" accept="image/*" capture="environment" class="sr" data-foto-in></label></div>`;
+// carica: solo per il test delle spore si può anche caricare un'immagine già salvata (es. il referto del laboratorio)
+const fotoInput = carica => `<div class="foto-in">${S.form.foto ? `<img class="thumb lg" src="${S.form.foto}" alt="Foto scattata">` : ''}
+  <label class="btn">${ic('cam')}${S.form.foto ? 'Rifai la foto' : 'Scatta o scegli la foto'}<input type="file" accept="image/*" capture="environment" class="sr" data-foto-in></label>
+  ${carica ? `<label class="btn">${ic('plus')}Carica immagine<input type="file" accept="image/*" class="sr" data-foto-in></label>` : ''}</div>`;
 function formCiclo() {
   const f = S.form;
   return `<div class="testbox">
