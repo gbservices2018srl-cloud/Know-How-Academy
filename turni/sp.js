@@ -922,7 +922,7 @@ module.exports = function sp(app, ctx) {
     const pp = tutti || await persone();
     let lista = [], chi = null;
     if (me.figura === 'RUL') { chi = 'RUL'; lista = pp.filter(x => x.id !== me.id && !x.medico && !x.owner && !['RUL', 'Manager', 'MiddleManager'].includes(x.figura) && x.sedi.some(s2 => me.sedi.includes(s2))); }
-    else if (['Manager', 'MiddleManager'].includes(me.figura)) { lista = pp.filter(x => x.figura === 'RUL' && x.manager === me.id); if (lista.length) chi = 'manager'; }
+    else { lista = pp.filter(x => x.figura === 'RUL' && x.manager === me.id); if (lista.length) chi = 'manager'; }
     if (!lista.length) return { chi, persone: [] };
     const { rows } = await q('select user_id from sp_perf where user_id = any($1)', [lista.map(x => x.id)]);
     const conPiano = new Set(rows.map(r => r.user_id));

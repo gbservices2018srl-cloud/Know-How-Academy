@@ -1054,7 +1054,9 @@ function personFields(u = {}) {
     <label class="field">Codice fiscale<input id="d-cf" value="${esc(u.cf || '')}" maxlength="16" style="text-transform:uppercase" autocomplete="off"></label></div>
     <div class="two"><label class="field">Provincia albo <small class="muted" style="font-weight:500">solo medici</small><input id="d-ap" value="${esc(u.alboProvincia || '')}" maxlength="2" style="text-transform:uppercase" autocomplete="off"></label>
     <label class="field">Numero iscrizione albo<input id="d-an" value="${esc(u.alboNumero || '')}" maxlength="20" autocomplete="off"></label></div>
-    ${u.id ? `<label class="field" id="d-mgw" ${u.figura === 'RUL' ? '' : 'hidden'}>Manager di riferimento <small class="muted" style="font-weight:500">solo RUL: verifica la sua performance</small><select id="d-mg"><option value="">— nessuno —</option>${(S.users || []).filter(x => x.status === 'active' && ['Manager', 'MiddleManager'].includes(x.figura)).map(x => `<option value="${x.id}" ${u.managerRef === x.id ? 'selected' : ''}>${esc(fullName(x))} (${esc(figNome(x.figura))})</option>`).join('')}</select></label>` : ''}`;
+    ${u.id ? (() => { const tutti = (S.users || []).filter(x => x.status === 'active' && x.id !== u.id), m = tutti.find(x => x.id === u.managerRef);
+      return `<label class="field" id="d-mgw" ${u.figura === 'RUL' ? '' : 'hidden'}>Manager di riferimento <small class="muted" style="font-weight:500">solo RUL · scrivi nome e cognome o cognome e nome</small>
+      <input id="d-mg" list="d-mgl" value="${m ? esc(fullName(m)) : ''}" autocomplete="off" placeholder="es. Rossi Mario"><datalist id="d-mgl">${tutti.flatMap(x => [fullName(x), `${x.lastName} ${x.firstName}`.trim()]).map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>`; })() : ''}`;
 }
 function linkResult(link, who, cosa = 'per scegliere la password') {
   open(`<h2>Link da inviare</h2><p class="muted" style="margin:0">Le email non sono attive: copia questo link e mandalo tu a ${esc(who)} (WhatsApp, email…). Serve ${cosa}.</p>
@@ -1100,7 +1102,12 @@ function openEdit(u) {
     <p class="muted" style="margin:0;font-size:13px">Se cambi il contratto qui, vale già come confermato. L'IBAN lascialo vuoto per non cambiarlo.</p>` : '';
   open(`<h2>Modifica dati</h2>${personFields(u)}${anag}${footer()}`, async () => {
     const body = {firstName: val('d-fn'), lastName: val('d-ln'), birthDate: val('d-bd'), cf: val('d-cf'), figura: val('d-fig'), alboProvincia: val('d-ap'), alboNumero: val('d-an')};
-    if (dlgf.querySelector('#d-mg')) body.managerRef = val('d-fig') === 'RUL' ? val('d-mg') : '';
+    if (dlgf.querySelector('#d-mg')) {
+      const n = val('d-mg').trim().toLowerCase().replace(/\s+/g, ' ');
+      const m = !n ? null : (S.users || []).find(x => x.status === 'active' && x.id !== u.id && [fullName(x), `${x.lastName} ${x.firstName}`].some(s => s.trim().toLowerCase().replace(/\s+/g, ' ') === n));
+      if (val('d-fig') === 'RUL' && n && !m) throw new Error('Manager di riferimento: nessuna persona con questo nome. Scegli dall\'elenco.');
+      body.managerRef = val('d-fig') === 'RUL' && m ? m.id : '';
+    }
     const box = dlgf.querySelector('#d-anag');
     if (box) {
       body.anagrafica = ProfiloCampi.leggi(box);
