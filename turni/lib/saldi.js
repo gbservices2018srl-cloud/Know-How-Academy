@@ -150,20 +150,26 @@ function leggiPosizioni(pagine) {
   for (const items of pagine || []) {
     const rr = righe(items);
     const hi = rr.findIndex(r => trova(r, 'RESIDUO')); if (hi < 0) continue;
-    const cols = COLONNE.map(c => ({ c, p: trova(rr[hi], c) })).filter(x => x.p).map(x => ({ c: x.c, m: (x.p[0] + x.p[1]) / 2 }));
+    const cols = COLONNE.map(c => ({ c, p: trova(rr[hi], c) })).filter(x => x.p).map(x => ({ c: x.c, x0: x.p[0], m: (x.p[0] + x.p[1]) / 2 })).sort((a, b) => a.x0 - b.x0);
+    // colonna di un numero: quella la cui intestazione comincia per ultima prima del numero (intestazioni allineate a sinistra nelle celle)
+    const colDi = m => cols.filter(c => c.x0 - 8 <= m).pop()?.c;
+    const sinistra = cols[0].m - 15; // a sinistra della prima colonna ci sono i nomi delle righe (FERIE, R.O.L. …) e l'unità (g / h)
+    // tutte le celle sotto l'intestazione, con la loro riga verticale
+    const sotto = rr.slice(hi + 1, hi + 40).flatMap(r => pezzi(r).map(z => ({ ...z, t: z.s.replace(/\s/g, ''), y: r.y })));
+    // le righe della tabella: ogni nome a sinistra apre una fascia che arriva fino al nome successivo
+    // (nel cedolino il nome sta in alto nella cella e i numeri più in basso, alla riga dell'unità)
+    const nomi = sotto.filter(z => z.x0 < sinistra && (z.t.match(/[A-Za-z]/g) || []).length >= 2).sort((a, b) => b.y - a.y);
     const out = {};
-    for (const [v, nomi] of Object.entries(RIGHE)) {
+    for (const [v, nn] of Object.entries(RIGHE)) {
       out[v] = { residuo: null, unita: null };
-      for (const r of rr.slice(hi + 1, hi + 15)) {
-        const nome = nomi.find(n => { const p = trova(r, n); return p && p[0] < cols[0].m; }); if (!nome) continue;
-        const cc = pezzi(r).map(z => ({ ...z, t: z.s.replace(/\s/g, '') }));
-        const num = cc.filter(z => NUM.test(z.t) && /\d/.test(z.t)).filter(z => { const m = (z.x0 + z.x1) / 2; return cols.reduce((a, b) => Math.abs(b.m - m) < Math.abs(a.m - m) ? b : a).c === 'RESIDUO'; });
-        if (num[0]) {
-          const u = cc.map(z => z.t.toLowerCase()).find(t => /^(g|gg\.?|h|hh|ore|giorni)$/.test(t)) || '';
-          out[v] = { residuo: Math.round(Number(num[0].t.replace(',', '.')) * 100) / 100, unita: u.startsWith('g') ? 'giorni' : u ? 'ore' : null };
-        }
-        break;
-      }
+      const k = nomi.findIndex(z => nn.some(n => z.t.toUpperCase().replace(/\s/g, '').startsWith(n.replace(/\s/g, '').toUpperCase()))); if (k < 0) continue;
+      const alto = nomi[k].y + 4, basso = nomi[k + 1] ? nomi[k + 1].y + 1 : nomi[k].y - 30;
+      const fascia = sotto.filter(z => z.y <= alto && z.y > basso);
+      const num = fascia.filter(z => NUM.test(z.t) && /\d/.test(z.t)).filter(z => { const m = (z.x0 + z.x1) / 2; return colDi(m) === 'RESIDUO'; });
+      if (!num[0]) continue;
+      const u = fascia.filter(z => z.x0 < cols[0].m).map(z => z.t.toLowerCase()).find(t => /^(g|gg\.?|h|hh|ore|giorni)$/.test(t))
+        || (nomi[k].t.toLowerCase().match(/(gg|g|hh|h)$/) || [])[1] || '';
+      out[v] = { residuo: Math.round(Number(num[0].t.replace(',', '.')) * 100) / 100, unita: u.startsWith('g') ? 'giorni' : u ? 'ore' : null };
     }
     if (out.ferie.residuo != null || out.rol.residuo != null || out.exfest.residuo != null) return { ...out, dubbi: [], letto: new Date().toISOString(), formato: 'posizioni' };
   }
