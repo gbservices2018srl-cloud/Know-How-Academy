@@ -102,6 +102,9 @@ module.exports = function sp(app, ctx) {
       alter table sp_docs add column if not exists firmato_iv bytea;
       alter table sp_docs add column if not exists firmato_tag bytea;
       alter table sp_docs add column if not exists firma_pos jsonb;
+      -- firme tolte per far rifirmare: si conservano qui, non si cancellano
+      create table if not exists sp_firme_prec (id text primary key, doc_id text not null, firma bytea, firma_iv bytea, firma_tag bytea, firmato timestamptz, firma_disp text,
+        firma_impronta text, firmato_file bytea, firmato_iv bytea, firmato_tag bytea, firma_pos jsonb, ricevuto timestamptz, ricevuto_disp text, tolta timestamptz not null default now(), da text);
       create table if not exists sp_piani (id text primary key, nome text not null, ordine int not null default 0, archiviato boolean not null default false);
       create table if not exists sp_livelli (id text primary key, piano_id text not null, n int not null, ruolo text not null, bonus text not null default '', archiviato boolean not null default false);
       alter table sp_livelli add column if not exists fisso text not null default '';
@@ -1449,6 +1452,21 @@ module.exports = function sp(app, ctx) {
     }
     await avvisa(rows.map(d => d.user_id), { title: tipo === 'cu' ? 'CU disponibile' : 'Nuova busta paga', body: `${titoloDi(tipo, periodo)}: la trovi in Documenti.`, url: '/?sez=doc' });
     res.json({ ok: true, pubblicati: rows.length, saldi: saldiAgg });
+  }));
+  // far rifirmare un documento: la firma di prima si sposta in archivio (sp_firme_prec), non si cancella
+  app.post('/api/sp/admin/doc/:id/rifirma', needAd, wrap(async (req, res) => {
+    try { await db.tx(async tq => {
+      const { rows: [d] } = await tq(`select * from sp_docs where id = $1 and stato = 'pubblicato' and (firmato is not null or ricevuto is not null) for update`, [req.params.id]);
+      if (!d) throw Object.assign(new Error('Documento non firmato.'), { status: 400 });
+      await tq(`insert into sp_firme_prec (id, doc_id, firma, firma_iv, firma_tag, firmato, firma_disp, firma_impronta, firmato_file, firmato_iv, firmato_tag, firma_pos, ricevuto, ricevuto_disp, da)
+        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, [db.newId(), d.id, d.firma, d.firma_iv, d.firma_tag, d.firmato, d.firma_disp, d.firma_impronta,
+        d.firmato_file, d.firmato_iv, d.firmato_tag, d.firma_pos ? JSON.stringify(d.firma_pos) : null, d.ricevuto, d.ricevuto_disp, req.user.email]);
+      await tq(`update sp_docs set firma = null, firma_iv = null, firma_tag = null, firmato = null, firma_disp = null, firma_impronta = null,
+        firmato_file = null, firmato_iv = null, firmato_tag = null, firma_pos = null, ricevuto = null, ricevuto_disp = null where id = $1`, [d.id]);
+    }); } catch (e) { if (e.status) return bad(res, e.status, e.message); throw e; }
+    const { rows: [d] } = await q('select user_id, titolo from sp_docs where id = $1', [req.params.id]);
+    await avvisa([d.user_id], { title: 'Documento da firmare', body: `${d.titolo}: firmalo di nuovo in Documenti.`, url: '/?sez=doc' });
+    res.json({ ok: true });
   }));
   // togliere una bozza o ritirare un documento: resta archiviato, non si cancella
   app.post('/api/sp/admin/doc/:id/ritira', needAd, wrap(async (req, res) => {
