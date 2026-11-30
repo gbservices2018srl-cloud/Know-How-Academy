@@ -1484,12 +1484,27 @@ module.exports = function sp(app, ctx) {
   }));
   // residui di ferie e permessi riletti dal cedolino (dopo un'assegnazione a mano o su richiesta)
   async function rileggiSaldi(id) {
-    const { rows } = await q(`select * from sp_docs where id = $1 and tipo = 'busta' and stato = 'bozza'`, [id]);
+    const { rows } = await q(`select * from sp_docs where id = $1 and tipo = 'busta' and stato in ('bozza','pubblicato')`, [id]);
     const d = rows[0]; if (!d) return;
     await q('update sp_docs set saldi = null where id = $1', [id]);
     const testo = (await buste.testoPagine(decifra(d))).join('\n');
     const nome = (await persone()).find(p => p.id === d.user_id)?.nome || '';
     await saldiCedolino.leggiTutte([{ id, testo, togli: nome.split(' ').filter(x => x.length > 2) }], (i, sa) => q('update sp_docs set saldi = $2 where id = $1', [i, JSON.stringify(sa)]));
+    if (d.stato === 'pubblicato') await applicaSaldo(id, 'rilettura');
+  }
+  // busta già pubblicata: il saldo di ferie e permessi preso da quella busta si sostituisce
+  // (il movimento di prima resta, segnato come annullato)
+  async function applicaSaldo(id, da) {
+    const { rows: [d] } = await q(`select id, user_id, periodo, saldi from sp_docs where id = $1 and tipo = 'busta' and stato = 'pubblicato'`, [id]);
+    if (!d) return;
+    const p = (await persone()).find(x => x.id === d.user_id); if (!p || !isDip(p)) return;
+    const s = saldoDaBusta(d.saldi, p); if (!s || (s.ferie == null && s.permessi == null)) return;
+    const data = fineMese(d.periodo), caus = `Saldo dalla busta paga di ${MESI[+d.periodo.slice(5) - 1]} ${d.periodo.slice(0, 4)}`;
+    for (const [voce, v] of [['ferie', s.ferie], ['permessi', s.permessi]]) {
+      if (v == null) continue;
+      await q(`update sp_movimenti set annullato = true where rif = $1 and voce = $2 and tipo = 'saldo' and not annullato`, ['doc:' + d.id, voce]);
+      await movimento(p.id, voce, 'saldo', v, data, caus, 'doc:' + d.id, da);
+    }
   }
   app.post('/api/sp/admin/doc/:id/rileggi', needAd, wrap(async (req, res) => {
     rileggiSaldi(req.params.id).catch(e => console.warn('Scheda, residui:', e.message));
@@ -1499,6 +1514,7 @@ module.exports = function sp(app, ctx) {
     const v = x => { const n = num(x); return n === null ? null : r2(n); };
     const s = { ferie: { residuo: v(req.body.ferie), unita: 'giorni' }, rol: { residuo: v(req.body.permessi), unita: 'ore' }, exfest: { residuo: null, unita: null }, manuale: true, letto: new Date().toISOString() };
     await q('update sp_docs set saldi = $2 where id = $1', [req.params.id, JSON.stringify(s)]);
+    await applicaSaldo(req.params.id, req.user.email);
     res.json({ ok: true });
   }));
   // da busta paga a saldo: ferie in giorni, permessi (ROL + ex festività) in ore
