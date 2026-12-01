@@ -87,6 +87,12 @@ async function migrate() {
     );
     create index if not exists allegati_msg_idx on allegati(messaggio_id);
     alter table allegati add column if not exists sostituito_da text; -- versione più aggiornata (la vecchia resta conservata)
+    -- letture e conferme di prima, conservate quando una modifica chiede di riconfermare (non si perdono mai)
+    create table if not exists conferme_prec (
+      messaggio_id text not null, user_id text not null, versione int not null,
+      letto_il timestamptz, confermato_il timestamptz, salvato_il timestamptz not null default now(),
+      primary key (messaggio_id, user_id, versione)
+    );
   `);
 }
 

@@ -329,6 +329,9 @@ app.put('/api/messaggi/:id', needAdmin, wrap(async (req, res) => {
     [m.id, titolo, testo, importante, conferma, retroattiva, cambiato]);
   let avvisate = 0, raggiunti = 0;
   if (cambiato) {
+    await db.q(`insert into conferme_prec (messaggio_id, user_id, versione, letto_il, confermato_il)
+      select messaggio_id, user_id, $2, letto_il, confermato_il from destinatari where messaggio_id = $1 and (letto_il is not null or confermato_il is not null)
+      on conflict do nothing`, [m.id, m.versione || 0]);
     const { rows } = await db.q(`update destinatari set letto_il = null, confermato_il = null, rivedere = true where messaggio_id = $1 returning user_id`, [m.id]);
     avvisate = rows.length;
     raggiunti = (await invia(rows.map(r => r.user_id), {
