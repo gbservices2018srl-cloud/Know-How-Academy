@@ -1466,8 +1466,11 @@ module.exports = function sp(app, ctx) {
   const PL = require('./lib/planning');
   const pianoAttivo = async () => (await q('select id, file_nome, foglio, titolo, celle, avvisi, fogli, caricato from sp_plan order by caricato desc limit 1')).rows[0] || null;
   const aliasPl = async () => Object.fromEntries((await q('select nome, user_id from sp_plan_alias')).rows.map(r => [r.nome, r.user_id || '']));
-  const mediciPl = async () => (await store.q(`select id, first_name, last_name from users where status = 'active' and figura = $1 order by last_name, first_name`, [MEDICO])).rows
-    .map(r => ({ id: r.id, nome: `${r.first_name || ''} ${r.last_name || ''}`.trim(), cognome: r.last_name || '' }));
+  // medici (figura Medico o medico in Nuovalab) e igienisti
+  const mediciPl = async () => (await store.q(`select distinct u.id, u.first_name, u.last_name, u.figura from users u
+      left join user_apps ua on ua.user_id = u.id and ua.app = 'laboratorio' and ua.livello = 'MEDICO'
+      where u.status = 'active' and not u.owner and (u.figura in ($1, 'Igienista') or ua.user_id is not null) order by u.last_name, u.first_name`, [MEDICO])).rows
+    .map(r => ({ id: r.id, nome: `${r.first_name || ''} ${r.last_name || ''}`.trim(), cognome: r.last_name || '', igienista: r.figura === 'Igienista' }));
   async function riepilogoPl() {
     const p = await pianoAttivo();
     if (!p) return { piano: null };
@@ -1477,10 +1480,10 @@ module.exports = function sp(app, ctx) {
       const x = nomi.get(c.nome) || { nome: c.nome, testi: new Set(), sedi: new Set() };
       x.testi.add(c.testo); x.sedi.add(sn.get(c.sede) || ''); nomi.set(c.nome, x);
     }
-    const righe = [...nomi.values()].map(x => { const l = PL.collega(x.nome, medici, alias); return { nome: x.nome, testi: [...x.testi].slice(0, 4), sedi: [...x.sedi].filter(Boolean), user: l.user, manuale: !!l.manuale, piu: !!l.piu }; })
+    const righe = [...nomi.values()].map(x => { const l = PL.collega(x.nome, medici, alias); return { nome: x.nome, testi: [...x.testi].slice(0, 4), sedi: [...x.sedi].filter(Boolean), user: l.user, manuale: !!l.manuale, piu: !!l.piu, candidati: l.candidati || [] }; })
       .sort((a, b) => (!!a.user - !!b.user) || a.nome.localeCompare(b.nome));
     return { piano: { id: p.id, file: p.file_nome, foglio: p.foglio, titolo: p.titolo, fogli: p.fogli, avvisi: p.avvisi, caricato: p.caricato, celle: p.celle.length }, righe,
-      medici: medici.map(m => ({ id: m.id, nome: m.nome })), bozze };
+      medici: medici.map(m => ({ id: m.id, nome: m.nome, igienista: m.igienista })), bozze };
   }
   async function leggiPiano(id, file, nome, foglio, chi) {
     const ss = await sch.sedi();
@@ -1552,7 +1555,7 @@ module.exports = function sp(app, ctx) {
       if (modo === 'sostituisci') for (const k of conflitti) { const [u, gg] = k.split('|'); await tq('delete from sp_turni where user_id = $1 and giorno = $2', [u, gg]); }
       for (const t of ts) {
         if (modo !== 'sostituisci' && occ.has(t.user + '|' + t.giorno)) continue;
-        const nota = t.ruolo === 'ASO' ? `Con ${nomi.get(t.con) || 'medico'} · riunito ${t.riunito}` : t.ruolo === 'Medico' ? `Riunito ${t.riunito}` : '';
+        const nota = t.ruolo === 'ASO' ? `Con ${nomi.get(t.con) || 'medico'} · riunito ${t.riunito}` : t.riunito ? `Riunito ${t.riunito}` : '';
         await tq(`insert into sp_turni (id, user_id, giorno, sede_id, da, a, pausa, nota) values ($1,$2,$3,$4,$5,$6,$7,$8)`, [db.newId(), t.user, t.giorno, t.sede, t.da, t.a, t.pausa || 0, nota.slice(0, 120)]);
         n++;
       }

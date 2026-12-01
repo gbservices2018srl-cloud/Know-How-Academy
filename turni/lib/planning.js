@@ -84,8 +84,11 @@ async function leggi(buf, sedi, foglio) {
 // collegamento automatico: cognome (o «cognome nome») uguale a quello di un solo medico
 function collega(nome, medici, alias) {
   if (alias[nome] !== undefined) return { user: alias[nome] || null, manuale: true };
-  const ok = medici.filter(m => { const c = norm(m.cognome), n = norm(m.nome); return c === nome || `${c} ${n}` === nome || `${n} ${c}` === nome || (c.split(' ').includes(nome) && nome.length >= 4); });
-  return ok.length === 1 ? { user: ok[0].id } : { user: null, piu: ok.length > 1 };
+  // 1) stesso cognome (o «cognome nome» / «nome cognome»); 2) se nessuno, una parola del nome completo
+  const parole = m => norm(m.nome).split(' ');
+  let ok = medici.filter(m => { const c = norm(m.cognome), n = norm(m.nome); return c === nome || n === nome || `${c} ${norm(m.nome).replace(c, '').trim()}` === nome; });
+  if (!ok.length && nome.length >= 3) ok = medici.filter(m => parole(m).includes(nome) || norm(m.cognome).split(' ').includes(nome));
+  return ok.length === 1 ? { user: ok[0].id } : { user: null, piu: ok.length > 1, candidati: ok.map(m => m.id) };
 }
 
 // segmenti del giorno → turni (uniti se si toccano o con una pausa breve in mezzo)
@@ -144,7 +147,7 @@ function genera(st) {
     const [u, g, sede, riu] = k.split('|');
     for (const t of unisci(seg)) {
       if (turni.some(x => x.user === u && x.giorno === g && sovrap(x, t))) { avvisi.push(`${nomeDi(u)} il ${g.slice(8)}/${g.slice(5, 7)} è in due posti alla stessa ora: controlla il planning.`); continue; }
-      turni.push({ user: u, giorno: g, sede, ...t, ruolo: 'Medico', riunito: +riu });
+      turni.push({ user: u, giorno: g, sede, ...t, ruolo: st.medici.find(m => m.id === u)?.igienista ? 'Igienista' : 'Medico', riunito: +riu });
     }
   }
 
@@ -200,7 +203,7 @@ function genera(st) {
   }
 
   /* 3) REC, RUL, RAP: uno per sede nei giorni di apertura, poi le ore che restano (chi non ha 40 ore solo con un medico) */
-  const sediConMedico = (sede, g) => turni.some(t => t.ruolo === 'Medico' && t.sede === sede && t.giorno === g);
+  const sediConMedico = (sede, g) => turni.some(t => ['Medico', 'Igienista'].includes(t.ruolo) && t.sede === sede && t.giorno === g);
   const giornata = (o, resti, metà) => {
     const da = min(o.da), a = min(o.a), span = a - da, pausa = span > 360 ? 60 : 0;
     const piena = Math.min(480, span - pausa);
@@ -209,7 +212,7 @@ function genera(st) {
     const h = Math.min(resti, 240);
     return metà === 'S' ? { da: hm(a - h), a: hm(a), pausa: 0 } : { da: hm(da), a: hm(da + h), pausa: 0 };
   };
-  const metàMedico = (sede, g) => { const ts = turni.filter(t => t.ruolo === 'Medico' && t.sede === sede && t.giorno === g); return ts.length && ts.every(t => min(t.da) >= 14 * 60) ? 'S' : 'M'; };
+  const metàMedico = (sede, g) => { const ts = turni.filter(t => ['Medico', 'Igienista'].includes(t.ruolo) && t.sede === sede && t.giorno === g); return ts.length && ts.every(t => min(t.da) >= 14 * 60) ? 'S' : 'M'; };
   for (const fig of FIGURE_STAFF) {
     const chi = st.persone.filter(p => p.figura === fig);
     for (const giro of [1, 2]) for (const g of giorni) for (const s of st.orari) {

@@ -356,17 +356,18 @@ async function aPlanning(m){
   let h = `<div class="row"><button class="btn small" id="plIndietro">‹ Turni di lavoro</button><h1 class="grow" style="margin:0">Turni dal planning</h1></div>
     <div class="chips" style="margin:12px 0">${tabs.map(([k, t]) => `<button class="chip" data-pltab="${k}" aria-pressed="${PLN.tab === k}">${t}</button>`).join('')}</div>`;
   if (PLN.tab === 1) {
-    const daColl = (r.righe || []).filter(x => !x.user && !(x.manuale)).length;
+    const daColl = (r.righe || []).filter(x => !x.user && !x.manuale).length;
+    (r.righe || []).sort((a, b) => (!!b.user === !!a.user ? 0 : a.user ? 1 : -1));
     h += `<div class="card"><div class="row"><div class="grow">${r.piano ? `<b>${esc(r.piano.titolo || r.piano.file)}</b><div class="muted small">${esc(r.piano.file)} · caricato il ${fmtG(String(r.piano.caricato).slice(0, 10))}</div>` : '<b>Carica il planning dei medici</b><div class="muted small">Il file Excel con le sedi, i giorni, i riuniti e i cognomi dei medici.</div>'}</div>
         ${r.piano && r.piano.fogli.length > 1 ? `<label class="f">Foglio<select id="plFoglio">${r.piano.fogli.map(f => `<option ${f === r.piano.foglio ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select></label>` : ''}
         <label class="btn ${r.piano ? '' : 'primary'}">${r.piano ? 'Carica un altro file' : 'Carica il file'}<input type="file" id="plFile" accept=".xlsx" hidden></label></div>
       ${r.piano?.avvisi.length ? `<p class="small" style="color:var(--warn)">${r.piano.avvisi.map(esc).join('<br>')}</p>` : ''}</div>`;
-    if (r.piano) h += `<div class="card"><h2>Cognomi trovati nel file</h2><p class="muted small" style="margin-top:-4px">La app li collega da sola ai medici. Dove non ci riesce, scegli tu. I numeri vicino al cognome sono le settimane del mese (come in Calendario eventi); gli orari tra parentesi diventano l'orario del turno.</p>
-      <div class="tw"><table class="t"><thead><tr><th>Nel file</th><th>Medico</th><th>Stato</th><th>Dove</th></tr></thead><tbody>
-      ${r.righe.map(x => `<tr><td><b>${esc(x.nome)}</b>${x.testi.some(t => t.toUpperCase() !== x.nome) ? `<div class="muted xs">${x.testi.map(esc).join(' · ')}</div>` : ''}</td>
-        <td><select data-alias="${esc(x.nome)}"><option value="">— scegli —</option>${r.medici.map(md => `<option value="${md.id}" ${x.user === md.id ? 'selected' : ''}>${esc(md.nome)}</option>`).join('')}</select></td>
-        <td>${x.user ? `<span class="tag ok">${x.manuale ? 'collegato a mano' : 'collegato'}</span>` : x.manuale ? '<span class="tag">si salta</span>' : `<span class="tag no">${x.piu ? 'più medici con questo cognome' : 'da collegare'}</span>`}</td>
-        <td class="muted small">${x.sedi.map(esc).join(', ')}</td></tr>`).join('')}</tbody></table></div>
+    if (r.piano) h += `<div class="card"><h2>Cognomi trovati nel file</h2><p class="muted small" style="margin-top:-4px">Stesso cognome = collegato da solo. Se ce ne sono due uguali o nessuno, scegli tu. I numeri vicino al cognome sono le settimane del mese (come in Calendario eventi); gli orari tra parentesi diventano l'orario del turno.</p>
+      <div class="tw"><table class="t plt"><thead><tr><th>Nel file</th><th>Medico o igienista</th><th class="nasc">Dove</th></tr></thead><tbody>
+      ${r.righe.map(x => { const cand = r.medici.filter(md => x.candidati.includes(md.id)), altri = r.medici.filter(md => !x.candidati.includes(md.id)), opt = md => `<option value="${md.id}" ${x.user === md.id ? 'selected' : ''}>${esc(md.nome)}${md.igienista ? ' (igienista)' : ''}</option>`;
+        return `<tr><td><b>${esc(x.nome)}</b><div>${x.user ? `<span class="tag ok">${x.manuale ? 'collegato a mano' : 'collegato'}</span>` : x.manuale ? '<span class="tag">si salta</span>' : `<span class="tag no">${x.piu ? `${cand.length} con questo cognome: scegli` : 'non trovato: scegli'}</span>`}</div>${x.testi.some(t => t.toUpperCase() !== x.nome) ? `<div class="muted xs">${x.testi.map(esc).join(' · ')}</div>` : ''}</td>
+        <td><select data-alias="${esc(x.nome)}" style="max-width:100%"><option value="">— scegli —</option>${cand.length ? `<optgroup label="Stesso cognome">${cand.map(opt).join('')}</optgroup><optgroup label="Tutti">${altri.map(opt).join('')}</optgroup>` : r.medici.map(opt).join('')}</select></td>
+        <td class="muted small nasc">${x.sedi.map(esc).join(', ')}</td></tr>`; }).join('')}</tbody></table></div>
       ${daColl ? `<p class="small" style="color:var(--warn)">${daColl} cognom${daColl === 1 ? 'e' : 'i'} da collegare: finché non li colleghi, quei turni non vengono creati.</p>` : ''}
       <div class="row" style="justify-content:flex-end;margin-top:10px"><label class="f">Mese<input type="month" id="plMese" value="${PLN.mese}"></label><button class="btn primary" id="plGenera">${bz ? 'Ricrea' : 'Crea'} i turni del mese</button></div></div>`;
   } else if (!bz) {
@@ -385,7 +386,8 @@ async function aPlanning(m){
       <span class="grow"></span><span class="muted small">${bz.pubblicata ? '✓ pubblicati il ' + fmtG(String(bz.pubblicata).slice(0, 10)) : 'Bozza: le persone non la vedono ancora'}</span></div>
       ${bz.avvisi.length ? `<p class="small" style="color:var(--warn)">${bz.avvisi.map(esc).join('<br>')}</p>` : ''}</div>
       <div class="card tw"><table class="t dense"><thead><tr><th></th>${gg.map(g => `<th>${fmtG(g)}</th>`).join('')}</tr></thead><tbody>
-      ${riu.map(n => riga('Riunito ' + n, g => ts.filter(t => t.riunito === n && t.giorno === g && t.ruolo === 'Medico').map(t => {
+      ${riu.map(n => riga('Riunito ' + n, g => ts.filter(t => t.riunito === n && t.giorno === g && ['Medico', 'Igienista'].includes(t.ruolo)).map(t => {
+        if (t.ruolo === 'Igienista') return c('med', esc(cogn(t.user)) + ' <span class="xs">igienista</span> ' + ora(t));
         const a = ts.find(x => x.ruolo === 'ASO' && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user)) && x.riunito === n) || ts.find(x => x.ruolo === 'ASO' && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user)));
         return c('med', esc(cogn(t.user)) + ' ' + ora(t)) + (a ? c('aso', esc(cogn(a.user)) + ' ' + ora(a)) : c('no', 'nessuna ASO libera'));
       }).join(''))).join('')}
