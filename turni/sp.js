@@ -1708,9 +1708,8 @@ module.exports = function sp(app, ctx) {
         const lid = /^[\w-]{6,64}$/.test(l.id || '') ? l.id : db.newId(); vivi.l.push(lid);
         const variabile = t(l.variabile, 4000), fisso = str(l.fisso, 160);
         await tq(`insert into sp_livelli (id, piano_id, n, ruolo, fisso, fisso_num, variabile, regole, fisso_cond) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-          on conflict (id) do update set piano_id = excluded.piano_id, n = excluded.n, ruolo = excluded.ruolo, fisso = excluded.fisso, fisso_num = excluded.fisso_num,
-          variabile = excluded.variabile, regole = excluded.regole, fisso_cond = excluded.fisso_cond, archiviato = false`,
-          [lid, pid, n++, str(l.ruolo, 80), fisso, PX.numero(fisso), variabile, JSON.stringify(PX.regoleDa(variabile)), l.fissoCond === 'senza_target_pers' ? 'senza_target_pers' : '']);
+          on conflict (id) do update set piano_id = excluded.piano_id, n = excluded.n, ruolo = excluded.ruolo, archiviato = false`, // netto e incentivi si cambiano solo da «Piano incentivi»
+          [lid, pid, n++, str(l.ruolo, 80), fisso, PX.numero(fisso), variabile, JSON.stringify(PX.regoleDa(variabile)), '']);
         let oi = 0;
         for (const o of (Array.isArray(l.obiettivi) ? l.obiettivi : []).slice(0, 40)) {
           const testo = str(o.testo, 400); if (!testo) continue;

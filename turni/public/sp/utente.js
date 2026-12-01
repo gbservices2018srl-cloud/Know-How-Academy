@@ -361,8 +361,7 @@ async function vistaPerfExcel(m, p){
         ${p.prossimo ? `<p class="small" style="margin:0"><b>${pct}%</b> degli obiettivi di questo livello · ${p.pass} di ${tot} approvati</p>` : '<p class="small" style="margin:0">Sei all\'ultimo livello del tuo piano.</p>'}</div></div></div>
       ${testBox}
       <div class="card"><h3 style="margin:0 0 4px">Il tuo livello: obiettivi e sotto-obiettivi</h3><p class="xs muted" style="margin:0 0 10px">Come nel piano di inserimento e crescita. Per ogni obiettivo carica la prova: l'amministrazione la approva.</p>
-        <div class="pch"><div><span class="pcl">${esc(H[0])}</span><b>${esc(p.ruolo)}</b></div><div><span class="pcl">${esc(H[1])}</span><b>${esc(cur.fisso || '—')}</b></div>
-          <div style="grid-column:1/-1"><span class="pcl">${esc(H[2])}</span><div class="pct">${esc(cur.variabile || '—')}</div></div></div>
+        <div class="pch"><div><span class="pcl">${esc(H[0])}</span><b>${esc(p.ruolo)}</b></div></div>
         ${(p.righe || []).map(riga).join('')}</div>
       ${p.regole ? `<details class="card"><summary><b>Regole del piano di crescita</b></summary><div class="small" style="white-space:pre-line;margin-top:8px;line-height:1.5">${esc(p.regole)}</div></details>` : ''}`;
   }
