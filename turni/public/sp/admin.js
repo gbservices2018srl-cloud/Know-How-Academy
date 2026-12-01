@@ -464,7 +464,7 @@ function editorOrari(s){
 let PTAB = 'persone', PSEL = null, IMESE = null, PF = { q: '', sede: '', ruolo: '' };
 async function aPerf(m){
   const r = await api('GET', '/api/sp/admin/perf');
-  const tabs = [['persone', 'Persone'], ['piani', 'Piano di crescita'], [r.piani.some(x => x.fonte) ? 'guadagni' : 'incentivi', r.piani.some(x => x.fonte) ? 'Guadagni del mese' : 'Incentivi del mese']];
+  const tabs = [['persone', 'Persone'], ['piani', 'Piano di crescita'], ...(r.piani.some(x => x.fonte) ? [['pinc', 'Piano incentivi']] : []), [r.piani.some(x => x.fonte) ? 'guadagni' : 'incentivi', r.piani.some(x => x.fonte) ? 'Guadagni del mese' : 'Incentivi del mese']];
   if (PTAB === 'incentivi' && r.piani.some(x => x.fonte)) PTAB = 'guadagni';
   const ST = { pass: ['Approvato', 'ok'], verifica: ['Da verificare', 'warn'], no: ['Non approvato', 'no'], fare: ['Da fare', 'info'] };
   let corpo = '';
@@ -515,6 +515,7 @@ async function aPerf(m){
         <div id="pGriglia"></div>`}`;
   }
   if (PTAB === 'piani') corpo = `<div id="pianiG"></div>`;
+  if (PTAB === 'pinc') corpo = `<div id="pincA"><div class="card"><p class="muted" style="margin:0">Carico…</p></div></div>`;
   if (PTAB === 'guadagni') corpo = `<div id="guadA"><div class="card"><p class="muted" style="margin:0">Calcolo dei guadagni…</p></div></div>`;
   if (PTAB === 'incentivi') {
     let inc = null, err = '', az = null;
@@ -539,6 +540,7 @@ async function aPerf(m){
     griglia();
     const q = $('#pfQ'); if (q) q.oninput = () => { PF.q = q.value; griglia(); };
   }
+  if (PTAB === 'pinc') { pianoIncentivi($('#pincA')); m.onclick = async e => { const t = e.target.closest('[data-pt]'); if (t) { PTAB = t.dataset.pt; return aPerf(m); } }; m.onchange = null; return; }
   if (PTAB === 'guadagni') { guadagniAdmin($('#guadA')); m.onclick = async e => { const t = e.target.closest('[data-pt]'); if (t) { PTAB = t.dataset.pt; return aPerf(m); } }; m.onchange = null; return; }
   // I-Profile: foto → lettura dei numeri (come l'app I-Profile) → controllo → salva
   const ipForm = (v = {}) => { const f = $('#ipForm'); if (!f) return;
@@ -741,6 +743,97 @@ function pianiExcel(h, r, dopo, testata){
 
 // Guadagni del mese (amministratore): per ogni persona accordi presi (dal piano, modificabili), malus con motivo, target personale, voci a mano
 let GMESE = null, GAPERTO = null;
+/* ---------- Piano incentivi: netto (13ª e 14ª incluse) e incentivi lordi per figura; accordi personali ---------- */
+const NOTA_NETTO = '<span class="tag" style="background:#fff4e0;color:#92400e;font-size:11px">netto, 13ª e 14ª incluse</span>';
+const NOTA_LORDO = '<span class="tag" style="background:#fff4e0;color:#92400e;font-size:11px">lordo</span>';
+let PI = { seg: 'fig', sel: null, q: '', sede: '', fig: '', personali: null };
+const eurI = n => n == null ? '—' : Number(n).toLocaleString('it-IT', { minimumFractionDigits: 0, maximumFractionDigits: 2, useGrouping: 'always' }) + ' €';
+// righe di incentivi modificabili (ogni voce: nome, tipo, %, su che fatturato, quando, condizioni)
+function righeIncentivi(rr){
+  const pc = v => v != null ? String(Math.round(v * 1000) / 10).replace('.', ',') : '';
+  return `<div class="tw"><table class="t" id="piReg"><thead><tr><th>Incentivo ${NOTA_LORDO}</th><th>Tipo</th><th>%</th><th>Su fatturato</th><th>Quando</th><th>Se sede ≥ % target</th><th>Se personale ≥ % target</th><th></th></tr></thead><tbody>
+    ${rr.map(r => `<tr class="piR" data-extra='${esc(JSON.stringify({ conc: r.cond?.conc ?? null, tmv: r.cond?.tmv ?? null }))}'>
+      <td><input class="piT" value="${esc(r.testo || '')}" placeholder="es. Bonus sede" style="min-width:140px"></td>
+      <td><select class="piK"><option value="perc" ${r.tipo !== 'manuale' ? 'selected' : ''}>% del fatturato</option><option value="manuale" ${r.tipo === 'manuale' ? 'selected' : ''}>A mano ogni mese</option></select></td>
+      <td><input class="piP" inputmode="decimal" value="${r.perc != null ? String(r.perc).replace('.', ',') : ''}" style="width:70px"></td>
+      <td><select class="piB"><option value="ul" ${r.base !== 'pers' ? 'selected' : ''}>della sede</option><option value="pers" ${r.base === 'pers' ? 'selected' : ''}>personale</option></select></td>
+      <td><select class="piM"><option value="mese" ${r.periodo !== 'trim' ? 'selected' : ''}>ogni mese</option><option value="trim" ${r.periodo === 'trim' ? 'selected' : ''}>ogni trimestre</option></select></td>
+      <td><input class="piU" inputmode="decimal" placeholder="—" value="${pc(r.cond?.ul)}" style="width:70px"></td>
+      <td><input class="piQ" inputmode="decimal" placeholder="—" value="${pc(r.cond?.pers)}" style="width:70px"></td>
+      <td><button class="btn small danger" data-pirm>Togli</button></td></tr>`).join('')}</tbody></table></div>
+    <button class="btn small" data-piadd style="margin-top:8px">+ Aggiungi incentivo</button>
+    <p class="muted xs" style="margin:6px 0 0">Condizioni vuote = l'incentivo spetta sempre. 100 = a target, 110 = overtarget +10%.</p>`;
+}
+function leggiIncentivi(h){
+  return [...h.querySelectorAll('.piR')].map(tr => { const ex = JSON.parse(tr.dataset.extra || '{}'), v = c => tr.querySelector(c).value.trim();
+    return { testo: v('.piT'), tipo: v('.piK'), perc: v('.piP'), base: v('.piB'), periodo: v('.piM'), cond: { ul: v('.piU'), pers: v('.piQ'), conc: ex.conc, tmv: ex.tmv } }; });
+}
+async function pianoIncentivi(h){
+  let D; try { D = await api('GET', '/api/sp/admin/piano-incentivi'); } catch (e) { h.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`; return; }
+  const figDi = id => D.figure.find(f => f.id === id), sn = id => D.sediNomi[id] || '';
+  const draw = () => {
+    const seg = `<div class="chips" style="margin-bottom:12px"><button class="chip" data-piseg="fig" aria-pressed="${PI.seg === 'fig'}">Per figura</button><button class="chip" data-piseg="pers" aria-pressed="${PI.seg === 'pers'}">Accordi personali</button></div>`;
+    if (PI.seg === 'fig' && !PI.sel) {
+      const piani = [...new Set(D.figure.map(f => f.piano))];
+      h.innerHTML = seg + piani.map(pn => `<div class="card"><h3 style="margin:0 0 4px">${esc(pn)}</h3><p class="muted xs" style="margin:0 0 10px">Il ruolo di ogni persona viene dal piano di crescita: qui solo la parte economica.</p>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px">${D.figure.filter(f => f.piano === pn).map(f => `<button class="card" data-pifig="${f.id}" style="text-align:left;margin:0;cursor:pointer;border:1px solid var(--line)">
+          <b>${esc(f.ruolo)}</b><span class="muted xs" style="display:block">${f.persone} ${f.persone === 1 ? 'persona' : 'persone'}</span>
+          <span style="display:block;font-size:20px;font-weight:700;margin-top:6px">${f.netto != null ? eurI(f.netto) : esc(f.nettoTesto || '—')}</span>${NOTA_NETTO}
+          <span class="muted xs" style="display:block;margin-top:4px">${f.regole.length} ${f.regole.length === 1 ? 'incentivo' : 'incentivi'}</span></button>`).join('')}</div></div>`).join('');
+      return;
+    }
+    if (PI.seg === 'fig') {
+      const f = figDi(PI.sel); if (!f) { PI.sel = null; return draw(); }
+      h.innerHTML = seg + `<button class="btn small" data-piback style="margin-bottom:10px">← Tutte le figure</button><div class="card"><h3 style="margin:0">${esc(f.ruolo)} <span class="muted small">· ${esc(f.piano)}</span></h3>
+        <p class="muted small" style="margin:4px 0 12px">Valori di base: valgono per le ${f.persone} persone con questo ruolo, salvo accordi personali.</p>
+        <label class="f" style="max-width:260px">Netto mensile ${NOTA_NETTO}<input id="piNet" inputmode="decimal" value="${f.netto ?? ''}" placeholder="${esc(f.nettoTesto || 'es. 1450')}"></label>
+        ${f.fissoCond === 'senza_target_pers' ? '<p class="muted xs" style="margin:4px 0 0">Il netto spetta solo se il target personale del mese non è raggiunto (dal piano).</p>' : ''}
+        <h4 style="margin:16px 0 6px">Incentivi</h4>${righeIncentivi(f.regole)}
+        <div class="row" style="margin-top:12px"><span class="grow"></span><button class="btn primary" data-pisavefig>Salva</button></div></div>`;
+      return;
+    }
+    if (!PI.sel) {
+      const parole = PI.q.toLowerCase().split(/\s+/).filter(Boolean);
+      const L = D.persone.filter(p => parole.every(w => p.nome.toLowerCase().includes(w)) && (!PI.sede || p.sedi.includes(PI.sede)) && (!PI.fig || p.figura === PI.fig));
+      h.innerHTML = seg + `<div class="card"><div class="row" style="gap:8px;flex-wrap:wrap"><input type="search" id="piQ" placeholder="Cerca per nome o cognome" value="${esc(PI.q)}" style="flex:2;min-width:180px">
+        <select id="piS" style="flex:1;min-width:130px"><option value="">Tutte le sedi</option>${Object.entries(D.sediNomi).map(([id, n]) => `<option value="${id}" ${PI.sede === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+        <select id="piF" style="flex:1;min-width:130px"><option value="">Tutte le figure</option>${D.figure.map(f => `<option value="${f.id}" ${PI.fig === f.id ? 'selected' : ''}>${esc(f.ruolo)} · ${esc(f.piano)}</option>`).join('')}</select></div>
+        <div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th>Persona</th><th>Figura</th><th>Netto ${NOTA_NETTO}</th><th>Incentivi</th><th></th></tr></thead><tbody>
+        ${L.map(p => { const f = figDi(p.figura), acc = p.nettoMan != null || p.regoleMan || p.variabileMan; return `<tr data-pipers="${p.id}" style="cursor:pointer"><td><b>${esc(p.nome)}</b><div class="muted xs">${esc(p.sedi.map(sn).filter(Boolean).join(', '))}</div></td>
+          <td>${esc(f?.ruolo || '')}</td><td>${eurI(p.nettoMan ?? f?.netto)}</td><td>${(p.regoleMan || f?.regole || []).length}</td>
+          <td>${acc ? '<span class="tag warn">accordo personale</span>' : '<span class="muted xs">come la figura</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">Nessuna persona trovata.</td></tr>'}</tbody></table></div></div>`;
+      const q = h.querySelector('#piQ'); q.oninput = () => { PI.q = q.value; const pos = q.selectionStart; draw(); const n = h.querySelector('#piQ'); n.focus(); n.setSelectionRange(pos, pos); };
+      return;
+    }
+    const p = D.persone.find(x => x.id === PI.sel), f = p && figDi(p.figura); if (!p || !f) { PI.sel = null; return draw(); }
+    if (PI.personali == null) PI.personali = !!p.regoleMan;
+    h.innerHTML = seg + `<button class="btn small" data-piback style="margin-bottom:10px">← Tutte le persone</button><div class="card"><h3 style="margin:0">${esc(p.nome)}</h3>
+      <p class="muted small" style="margin:2px 0 12px">${esc(f.ruolo)} · ${esc(f.piano)} — se lasci vuoto vale il valore della figura.</p>
+      <label class="f" style="max-width:260px">Netto mensile ${NOTA_NETTO}<input id="piNet" inputmode="decimal" value="${p.nettoMan ?? ''}" placeholder="come la figura: ${esc(f.netto != null ? eurI(f.netto) : f.nettoTesto || '—')}"></label>
+      <h4 style="margin:16px 0 6px">Incentivi</h4>
+      <div class="chips" style="margin-bottom:8px"><button class="chip" data-pipers2="0" aria-pressed="${!PI.personali}">Come la figura</button><button class="chip" data-pipers2="1" aria-pressed="${!!PI.personali}">Accordo personale</button></div>
+      ${PI.personali ? righeIncentivi(p.regoleMan || f.regole) : `<ul class="small" style="margin:0;padding-left:18px">${f.regole.map(r => `<li><b>${esc(r.testo)}</b> ${NOTA_LORDO} — ${esc(r.tipo === 'manuale' ? 'a mano ogni mese' : r.spiega)}</li>`).join('') || '<li class="muted">Nessun incentivo per questa figura.</li>'}</ul>`}
+      ${p.variabileMan && !p.regoleMan ? `<p class="muted xs" style="margin-top:8px">Accordo scritto prima (in testo): ${esc(p.variabileMan)}</p>` : ''}
+      <div class="row" style="margin-top:14px;gap:8px"><button class="btn" data-picome>Torna come la figura</button><span class="grow"></span><button class="btn primary" data-pisavepers>Salva accordo</button></div></div>`;
+  };
+  draw();
+  h.onchange = e => { const t = e.target; if (t.id === 'piS') { PI.sede = t.value; draw(); } if (t.id === 'piF') { PI.fig = t.value; draw(); } };
+  h.onclick = async e => {
+    const b = e.target.closest('button,[data-pipers]'); if (!b) return;
+    if (b.dataset.piseg) { PI.seg = b.dataset.piseg; PI.sel = null; PI.personali = null; return draw(); }
+    if (b.dataset.pifig) { PI.sel = b.dataset.pifig; return draw(); }
+    if (b.dataset.pipers) { PI.sel = b.dataset.pipers; PI.personali = null; return draw(); }
+    if (b.dataset.piback !== undefined) { PI.sel = null; PI.personali = null; return draw(); }
+    if (b.dataset.pipers2) { PI.personali = b.dataset.pipers2 === '1'; return draw(); }
+    if (b.dataset.pirm !== undefined) { b.closest('tr').remove(); return; }
+    if (b.dataset.piadd !== undefined) { h.querySelector('#piReg tbody').insertAdjacentHTML('beforeend', righeIncentivi([{ testo: '', tipo: 'perc', base: 'ul', periodo: 'mese' }]).match(/<tr class="piR"[\s\S]*?<\/tr>/)[0]); return; }
+    try {
+      if (b.dataset.pisavefig !== undefined) { await api('PUT', '/api/sp/admin/piano-incentivi/figura/' + PI.sel, { netto: h.querySelector('#piNet').value, regole: leggiIncentivi(h) }); toast('Figura salvata.'); return pianoIncentivi(h); }
+      if (b.dataset.pisavepers !== undefined) { await api('PUT', '/api/sp/admin/piano-incentivi/persona/' + PI.sel, { netto: h.querySelector('#piNet').value, regole: PI.personali ? leggiIncentivi(h) : null }); toast('Accordo salvato.'); PI.personali = null; return pianoIncentivi(h); }
+      if (b.dataset.picome !== undefined) { if (!confirm('Togliere l\'accordo personale? Netto e incentivi tornano quelli della figura.')) return; await api('PUT', '/api/sp/admin/piano-incentivi/persona/' + PI.sel, { comeFigura: true }); toast('Ora è come la figura.'); PI.personali = null; return pianoIncentivi(h); }
+    } catch (er) { toast(er.message); }
+  };
+}
 async function guadagniAdmin(h){
   let d, az = null;
   try { d = await api('GET', '/api/sp/admin/guadagni' + (GMESE ? '?mese=' + GMESE : '')); } catch (e) { h.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`; return; }
@@ -766,7 +859,7 @@ async function guadagniAdmin(h){
         <label class="f">Motivo del malus <span class="xs muted">· lo legge la persona</span><textarea id="gMalN" rows="2">${esc(x.malusNota || '')}</textarea></label>
         ${x.personale ? `<label class="f" style="max-width:260px">Target personale (% del target della sede)<input type="text" inputmode="decimal" id="gTp" value="${x.personale.targetPerc}" placeholder="35"></label>` : ''}
         <div style="border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--surface)"><b class="small">Accordi presi con ${esc(x.nome)}</b> <span class="xs muted">· arrivano dal piano di crescita (${esc(x.ruolo || '')}); se li cambi qui valgono per questa persona, anche nel calcolo dei bonus</span>
-          <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-start;margin-top:8px"><label class="f" style="max-width:200px">Fisso (€ al mese)<input type="text" inputmode="decimal" id="gFi" value="${x.fissoMan ?? x.fissoLivello ?? ''}" data-orig="${x.fissoLivello ?? ''}"></label>
+          <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-start;margin-top:8px"><label class="f" style="max-width:200px">Netto (€ al mese, 13ª e 14ª incluse)<input type="text" inputmode="decimal" id="gFi" value="${x.fissoMan ?? x.fissoLivello ?? ''}" data-orig="${x.fissoLivello ?? ''}"></label>
             <label class="f grow">Variabile <span class="xs muted">· una voce per riga</span><textarea id="gVa" rows="4" data-orig="${esc(x.variabileLivello || '')}">${esc(x.variabileMan ?? x.variabileLivello ?? '')}</textarea></label></div>
           <div class="row" style="gap:8px"><span class="xs muted grow">${x.fissoMan != null || x.variabileMan ? '<b>Modificati</b> rispetto al piano.' : 'Uguali al piano.'}</span>${x.fissoMan != null || x.variabileMan ? '<button class="btn small" id="gRip" type="button">Rimetti quelli del piano</button>' : ''}</div></div>
         <div class="row"><span class="grow"></span><button class="btn primary" data-gsalva="${esc(x.id)}">Salva</button></div></div></td></tr>` : ''}`;
@@ -774,7 +867,7 @@ async function guadagniAdmin(h){
   h.innerHTML = `<div class="card"><div class="row" style="flex-wrap:wrap;gap:8px;justify-content:space-between"><div><h2 style="margin:0">Guadagni · ${esc(d.nomeMese)}</h2><p class="muted small" style="margin:4px 0 0">Fatturato lordo delle sedi da Gestione finanziaria (target = Budget), fatturato personale dal CRM (€ piano di cura dei preventivi A). Regole dal piano di ogni persona.</p></div>
       <div class="row" style="gap:6px;flex-wrap:wrap">${az ? `<select id="gAz" aria-label="Azienda in Gestione finanziaria"><option value="">Azienda in Gestione finanziaria…</option>${az.aziende.map(a => `<option value="${esc(a.id)}" ${az.scelta === a.id ? 'selected' : ''}>${esc(a.nome)}</option>`).join('')}</select>` : ''}
       <select id="gMese" aria-label="Mese">${d.mesi.map(x => `<option value="${x}" ${x === d.mese ? 'selected' : ''}>${nm(x)}</option>`).join('')}</select></div></div>
-    <div class="tw" style="margin-top:12px"><table class="t"><thead><tr><th>Persona</th><th>Sede</th><th>Personale</th><th style="text-align:right">Fisso</th><th style="text-align:right">Bonus mese</th><th style="text-align:right">Trimestre</th><th>Malus</th><th style="text-align:right">Totale</th><th></th></tr></thead>
+    <div class="tw" style="margin-top:12px"><table class="t"><thead><tr><th>Persona</th><th>Sede</th><th>Personale</th><th style="text-align:right">Netto<br><span class="xs muted" style="font-weight:500">13ª e 14ª incl.</span></th><th style="text-align:right">Bonus mese<br><span class="xs muted" style="font-weight:500">lordi</span></th><th style="text-align:right">Trimestre</th><th>Malus</th><th style="text-align:right">Totale</th><th></th></tr></thead>
       <tbody>${d.righe.map(riga).join('') || '<tr><td colspan="9" class="muted">Nessuna persona in un piano da Excel.</td></tr>'}</tbody>
       <tfoot><tr><td colspan="7"><b>Totale</b></td><td style="text-align:right;font-weight:800">${eu(d.totale)}</td><td></td></tr></tfoot></table></div></div>`;
   h.onchange = async e => {

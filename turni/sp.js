@@ -146,6 +146,10 @@ module.exports = function sp(app, ctx) {
       -- compenso della persona: se l'amministratore lo cambia, vale questo invece di quello del livello
       alter table sp_perf add column if not exists fisso_man numeric;
       alter table sp_perf add column if not exists variabile_man text;
+      -- Piano incentivi: incentivi personali scritti voce per voce (hanno la precedenza sul testo variabile_man)
+      alter table sp_perf add column if not exists regole_man jsonb;
+      -- testo del variabile come arrivato dall'Excel, conservato quando gli incentivi si cambiano voce per voce
+      alter table sp_livelli add column if not exists variabile_excel text;
       -- guadagni: accordi presi per sede e mese (cifra tolta dal fatturato per il netto), dati del mese per persona, archivio
       create table if not exists sp_accordi (sede_id text not null, mese text not null, importo numeric not null default 0, nota text not null default '',
         aggiornato timestamptz not null default now(), primary key (sede_id, mese));
@@ -763,8 +767,9 @@ module.exports = function sp(app, ctx) {
   // calcolo di un mese per una persona (senza scrivere nulla tranne l'archivio)
   async function guadagni(uid, mese, persona, livello, perfRow) {
     // accordi presi con la persona: quelli del piano di crescita, oppure quelli cambiati dall'amministratore (valgono anche nel calcolo)
-    const accVar = perfRow?.variabile_man != null && String(perfRow.variabile_man).trim() !== '';
-    const regole = accVar ? require('./lib/pianoExcel').regoleDa(perfRow.variabile_man) : (livello?.regole || []);
+    const accReg = Array.isArray(perfRow?.regole_man);
+    const accVar = accReg || (perfRow?.variabile_man != null && String(perfRow.variabile_man).trim() !== '');
+    const regole = accReg ? perfRow.regole_man : accVar ? require('./lib/pianoExcel').regoleDa(perfRow.variabile_man) : (livello?.regole || []);
     const { rows: [mm] } = await q('select * from sp_mese where user_id = $1 and mese = $2', [uid, mese]);
     const trim = mesiTrim(mese).filter(m => m <= mese), fineTrim = mesiTrim(mese)[2] === mese;
     const { rows: mt } = await q('select * from sp_mese where user_id = $1 and mese = any($2)', [uid, trim]);
@@ -823,7 +828,7 @@ module.exports = function sp(app, ctx) {
         fatturato: r2(u.fatt), target: r2(u.target), pct: u.target ? Math.round(u.fatt / u.target * 100) : null,
         dati: u.dati, errore: F.errore },
       personale: usaPers ? { ...pers(mese), target: tPers(mese), targetPerc: tPerc(mese), pct: tPers(mese) ? Math.round(pers(mese).fatt / tPers(mese) * 100) : null, errore: errPers } : null,
-      accordi: { fisso: fissoAccordo, condizione: condFisso ? 'solo se non raggiungi il target personale' : '', fissoTesto: perfRow?.fisso_man != null ? '' : livello?.fisso || '', variabile: accVar ? perfRow.variabile_man : livello?.variabile || '', modificati: perfRow?.fisso_man != null || accVar },
+      accordi: { fisso: fissoAccordo, condizione: condFisso ? 'solo se non raggiungi il target personale' : '', fissoTesto: perfRow?.fisso_man != null ? '' : livello?.fisso || '', variabile: accReg ? testoRegole(perfRow.regole_man) : accVar ? perfRow.variabile_man : livello?.variabile || '', modificati: perfRow?.fisso_man != null || accVar },
       fisso, fissoNota, bonus: bm.voci, bonusTotale: bm.totale, malus, malusNota: mm?.malus_nota || '', bonusPagato: bonusMeseNetto,
       trimestre, note: regole.filter(r => r.tipo === 'nota').map(r => r.testo),
       totale: r2((fisso || 0) + bonusMeseNetto + (trimestre?.importo || 0)),
@@ -1692,7 +1697,7 @@ module.exports = function sp(app, ctx) {
         const pid = ids[sc?.file], lv = parseInt(sc?.livello);
         if (!pid || !(lv >= 1)) continue;
         await tq(`insert into sp_perf (user_id, piano_id, livello_n, dal) values ($1,$2,$3,current_date)
-          on conflict (user_id) do update set piano_id = excluded.piano_id, livello_n = excluded.livello_n, dal = current_date, test_invio = null, fisso_man = null, variabile_man = null`, [str(uid, 64), pid, lv]);
+          on conflict (user_id) do update set piano_id = excluded.piano_id, livello_n = excluded.livello_n, dal = current_date, test_invio = null, fisso_man = null, variabile_man = null, regole_man = null`, [str(uid, 64), pid, lv]);
       }
     });
     res.json({ ok: true, piani: piani.length });
@@ -1792,6 +1797,53 @@ module.exports = function sp(app, ctx) {
     res.json({ ok: true });
   }));
 
+  /* ---------- Piano incentivi: netto (13ª e 14ª incluse) e incentivi lordi per figura, accordi personali ---------- */
+  // una voce di incentivo dall'editor: % su fatturato (sede o personale), mese o trimestre, condizioni; oppure «a mano»
+  const numOk = v => { const n = Number(String(v ?? '').replace(/\s|€|%/g, '').replace(',', '.')); return v === '' || v == null || !isFinite(n) ? null : n; };
+  function pulisciRegole(lista) {
+    return (Array.isArray(lista) ? lista : []).slice(0, 30).map((r, i) => {
+      const testo = str(r.testo, 200), tipo = r.tipo === 'manuale' ? 'manuale' : 'perc';
+      if (tipo === 'manuale') return { id: 'r' + (i + 1), tipo, testo: testo || 'Voce a mano' };
+      const perc = numOk(r.perc); if (perc == null || perc < 0 || perc > 100) throw Object.assign(new Error(`«${testo || 'incentivo'}»: scrivi la percentuale.`), { status: 400 });
+      const c = {}, ul = numOk(r.cond?.ul), pe = numOk(r.cond?.pers), co = numOk(r.cond?.conc), tm = numOk(r.cond?.tmv);
+      if (ul) c.ul = ul > 5 ? ul / 100 : ul; if (pe) c.pers = pe > 5 ? pe / 100 : pe; if (co) c.conc = co; if (tm) c.tmv = tm;
+      return { id: 'r' + (i + 1), tipo, testo: testo || 'Incentivo', perc, base: r.base === 'pers' ? 'pers' : 'ul', periodo: r.periodo === 'trim' ? 'trim' : 'mese', ...(Object.keys(c).length ? { cond: c } : {}) };
+    });
+  }
+  const testoRegole = rr => (rr || []).map(r => `${r.testo}: ${r.tipo === 'manuale' ? 'a mano' : PX.spiega(r)}`).join('\n');
+  app.get('/api/sp/admin/piano-incentivi', needAd, wrap(async (req, res) => {
+    const piani = await struttura(), pp = await persone(), { rows: as } = await q('select * from sp_perf');
+    const figure = piani.flatMap(pi => pi.livelli.map(l => ({ id: l.id, piano: pi.nome, contratto: pi.contratto, ruolo: l.ruolo, n: l.n, netto: l.fissoNum, nettoTesto: l.fisso, fissoCond: l.fissoCond,
+      regole: l.regole.map(r => ({ ...r, spiega: r.tipo === 'perc' ? PX.spiega(r) : '' })), variabile: l.variabile,
+      persone: as.filter(a => a.piano_id === pi.id && a.livello_n === l.n && pp.some(p => p.id === a.user_id)).length })));
+    const persone_ = as.map(a => { const p = pp.find(x => x.id === a.user_id), f = figure.find(x => piani.find(pi => pi.id === a.piano_id)?.livelli.some(l => l.id === x.id && l.n === a.livello_n));
+      return p && f ? { id: p.id, nome: p.nome, sedi: p.sedi, figura: f.id, nettoMan: a.fisso_man != null ? Number(a.fisso_man) : null,
+        regoleMan: Array.isArray(a.regole_man) ? a.regole_man.map(r => ({ ...r, spiega: r.tipo === 'perc' ? PX.spiega(r) : '' })) : null, variabileMan: a.variabile_man } : null; }).filter(Boolean)
+      .sort((x, y) => x.nome.localeCompare(y.nome, 'it'));
+    res.json({ figure, persone: persone_, sediNomi: Object.fromEntries((await sch.sedi()).map(x => [x.id, x.nome])) });
+  }));
+  app.put('/api/sp/admin/piano-incentivi/figura/:id', needAd, wrap(async (req, res) => {
+    const id = str(req.params.id, 64), netto = numOk(req.body.netto);
+    if (netto != null && netto < 0) return bad(res, 400, 'Netto non valido.');
+    const regole = pulisciRegole(req.body.regole);
+    // il testo del variabile dell'Excel resta conservato la prima volta
+    const { rowCount } = await q(`update sp_livelli set fisso_num = $2, regole = $3, variabile_excel = coalesce(variabile_excel, variabile), variabile = $4 where id = $1`,
+      [id, netto, JSON.stringify(regole), testoRegole(regole)]);
+    if (!rowCount) return bad(res, 404, 'Figura non trovata.');
+    res.json({ ok: true });
+  }));
+  // accordo personale: netto e/o incentivi diversi dalla figura (null = come la figura)
+  app.put('/api/sp/admin/piano-incentivi/persona/:uid', needAd, wrap(async (req, res) => {
+    const uid = str(req.params.uid, 64), netto = numOk(req.body.netto);
+    if (netto != null && netto < 0) return bad(res, 400, 'Netto non valido.');
+    const regole = req.body.regole == null ? null : pulisciRegole(req.body.regole);
+    // «Torna come la figura» (comeFigura): l'accordo si toglie del tutto, anche il vecchio testo del variabile
+    const { rowCount } = await q(`update sp_perf set fisso_man = $2, regole_man = $3, variabile_man = case when $4 then null else variabile_man end where user_id = $1`,
+      [uid, req.body.comeFigura ? null : netto, req.body.comeFigura ? null : regole ? JSON.stringify(regole) : null, !!req.body.comeFigura]);
+    if (!rowCount) return bad(res, 400, 'La persona non è in un piano.');
+    res.json({ ok: true });
+  }));
+
   // piano di crescita ufficiale To Smile (dal documento): si carica nell'editor, poi lo salva l'amministratore
   app.get('/api/sp/admin/piani/modello', needAd, (req, res) => res.json(require('./data/piano-crescita-2025.json')));
   app.put('/api/sp/admin/piani', needAd, wrap(async (req, res) => {
@@ -1842,7 +1894,8 @@ module.exports = function sp(app, ctx) {
     if (prima && prima.piano_id === pid && prima.livello_n === n) return { ok: true, ruolo: p.livelli.find(l => l.n === n)?.ruolo };
     await q(`insert into sp_perf (user_id, piano_id, livello_n, dal) values ($1,$2,$3,current_date) on conflict (user_id) do update set piano_id = excluded.piano_id, livello_n = excluded.livello_n, dal = current_date, test_invio = null,
       fisso_man = case when sp_perf.piano_id = excluded.piano_id and sp_perf.livello_n = excluded.livello_n then sp_perf.fisso_man end,
-      variabile_man = case when sp_perf.piano_id = excluded.piano_id and sp_perf.livello_n = excluded.livello_n then sp_perf.variabile_man end`, [uid, pid, n]);
+      variabile_man = case when sp_perf.piano_id = excluded.piano_id and sp_perf.livello_n = excluded.livello_n then sp_perf.variabile_man end,
+      regole_man = case when sp_perf.piano_id = excluded.piano_id and sp_perf.livello_n = excluded.livello_n then sp_perf.regole_man end`, [uid, pid, n]);
     await q(`update sp_passaggi set stato = 'superato' where user_id = $1 and stato = 'attesa'`, [uid]);
     return { ok: true, ruolo: p.livelli.find(l => l.n === n)?.ruolo };
   }
@@ -1867,7 +1920,7 @@ module.exports = function sp(app, ctx) {
     const x = rows[0];
     let ruolo = null;
     if (ok) {
-      await q('update sp_perf set livello_n = $2, dal = current_date, test_invio = null, fisso_man = null, variabile_man = null where user_id = $1', [x.user_id, x.a_n]);
+      await q('update sp_perf set livello_n = $2, dal = current_date, test_invio = null, fisso_man = null, variabile_man = null, regole_man = null where user_id = $1', [x.user_id, x.a_n]);
       ruolo = (await struttura()).find(p => p.id === x.piano_id)?.livelli.find(l => l.n === x.a_n)?.ruolo || null;
       if (ruolo && crescita.hub.accessi) await crescita.hub.accessi.ruoloCambiato(x.user_id, ruolo).catch(e => console.warn('Piano di crescita, figura:', e.message));
     }
