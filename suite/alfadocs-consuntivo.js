@@ -1,4 +1,4 @@
-// AlfaDocs → Consuntivo di Gestione finanziaria (To Smile): incassato e produzione di ogni sede, dall'1 del mese a oggi.
+// AlfaDocs → Consuntivo di Gestione finanziaria (To Smile): fatturato netto (fatture) e produzione di ogni sede, dall'1 del mese a oggi.
 // Ogni notte alle 03:30 (e con «Aggiorna adesso»); il giorno 1 si chiude anche il mese appena finito.
 // Si scrive solo il mese indicato; Gestione finanziaria salva prima una copia e segnala i numeri scritti a mano diversi.
 const { Pool } = require('pg');
@@ -44,7 +44,8 @@ async function aggiornaMese(anno, mese, finoA) {
       const t0 = Date.now(); console.log(`AlfaDocs → Consuntivo: ${chiaveMese} · ${sede} · inizio`);
       const r = await AD.calcola(AD.chiaveDi(sede), da, a, f => { stato.fase = f; });
       console.log(`AlfaDocs → Consuntivo: ${chiaveMese} · ${sede} · fatto in ${Math.round((Date.now() - t0) / 1000)} s (${r.pazienti} pazienti, ${r.piani} piani di cura, ${r.prestazioni} prestazioni eseguite)`);
-      daScrivere.push({ sede, siteId: site.id, incassato: r.incassato, produzione: r.produzione, prestazioni: r.prestazioni });
+      // nel Consuntivo il «fatturato» è il fatturato NETTO delle fatture (non gli incassi)
+      daScrivere.push({ sede, siteId: site.id, incassato: r.fatturato, produzione: r.produzione, prestazioni: r.prestazioni });
     } catch (e) {
       console.warn(`AlfaDocs → Consuntivo: ${chiaveMese} · ${sede} · errore: ${e.message}`);
       await q(`insert into suite.alfadocs_esiti (slug, mese, sede, stato, errore) values ($1,$2,$3,'errore',$4)
