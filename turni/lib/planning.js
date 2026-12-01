@@ -168,12 +168,14 @@ function genera(st) {
   /* 2) ASO: una per ogni turno di medico */
   const aso = st.persone.filter(p => p.figura === 'ASO');
   const ultima = new Map(); // medico|sede|riunito → ultima ASO (così resta la stessa)
-  const med = turni.filter(t => t.ruolo === 'Medico').sort((x, y) => x.giorno.localeCompare(y.giorno) || x.sede.localeCompare(y.sede) || min(x.da) - min(y.da));
+  // prima i medici; poi gli igienisti, che hanno una ASO solo se ne resta una libera (se non c'è, non manca nulla)
+  const ordina = (x, y) => x.giorno.localeCompare(y.giorno) || x.sede.localeCompare(y.sede) || min(x.da) - min(y.da);
+  const med = [...turni.filter(t => t.ruolo === 'Medico').sort(ordina), ...turni.filter(t => t.ruolo === 'Igienista').sort(ordina)];
   for (const t of med) {
     const h = durata(t);
     const ok = aso.filter(p => p.sedi.includes(t.sede) && !assente(p.id, t.giorno) && resto(p, t.giorno) >= h && minGiorno(p.id, t.giorno) + h <= 480
       && delGiorno(p.id, t.giorno).every(x => x.sede === t.sede && !sovrap(x, t)));
-    if (!ok.length) { scoperti.push({ giorno: t.giorno, sede: t.sede, ruolo: 'ASO', chi: t.user, da: t.da, a: t.a, motivo: `nessuna ASO libera per ${nomeDi(t.user)}` }); continue; }
+    if (!ok.length) { if (t.ruolo === 'Igienista') continue; scoperti.push({ giorno: t.giorno, sede: t.sede, ruolo: 'ASO', chi: t.user, da: t.da, a: t.a, motivo: `nessuna ASO libera per ${nomeDi(t.user)}` }); continue; }
     const k = [t.user, t.sede, t.riunito].join('|');
     const punti = p => (ultima.get(k) === p.id ? 1000 : 0) + (delGiorno(p.id, t.giorno).length ? 300 : 0) - p.sedi.length * 50 + resto(p, t.giorno) / 60;
     const p = ok.sort((x, y) => punti(y) - punti(x))[0];

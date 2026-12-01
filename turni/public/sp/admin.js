@@ -387,7 +387,7 @@ async function aPlanning(m){
       ${bz.avvisi.length ? `<p class="small" style="color:var(--warn)">${bz.avvisi.map(esc).join('<br>')}</p>` : ''}</div>
       <div class="card tw"><table class="t dense"><thead><tr><th></th>${gg.map(g => `<th>${fmtG(g)}</th>`).join('')}</tr></thead><tbody>
       ${riu.map(n => riga('Riunito ' + n, g => ts.filter(t => t.riunito === n && t.giorno === g && ['Medico', 'Igienista'].includes(t.ruolo)).map(t => {
-        if (t.ruolo === 'Igienista') return c('med', esc(cogn(t.user)) + ' <span class="xs">igienista</span> ' + ora(t));
+        if (t.ruolo === 'Igienista') { const a = ts.find(x => x.ruolo === 'ASO' && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user))); return c('med', esc(cogn(t.user)) + ' <span class="xs">igienista</span> ' + ora(t)) + (a ? c('aso', esc(cogn(a.user)) + ' ' + ora(a)) : ''); }
         const a = ts.find(x => x.ruolo === 'ASO' && x.con && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user)) && x.riunito === n) || ts.find(x => x.ruolo === 'ASO' && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user)));
         return c('med', esc(cogn(t.user)) + ' ' + ora(t)) + (a ? c('aso', esc(cogn(a.user)) + ' ' + ora(a)) : c('no', 'nessuna ASO libera'));
       }).join(''))).join('')}
