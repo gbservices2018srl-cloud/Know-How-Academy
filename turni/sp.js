@@ -25,6 +25,8 @@ const num = v => { const n = Number(String(v ?? '').replace(',', '.')); return N
 // sotto-obiettivi: uno per riga (si tolgono i pallini); la chiave è il testo, così il flag resta se cambia l'ordine
 const righeSotto = t => String(t || '').split(/\r?\n/).map(x => x.replace(/^[\s●•◦▪·*–-]+/, '').trim()).filter(Boolean);
 const chiaveSotto = t => crypto.createHash('sha1').update(t.toLowerCase().replace(/\s+/g, ' ')).digest('hex').slice(0, 16);
+// tag NFC senza sede fissa (non è una sede del gruppo: non compare nelle altre app né nei turni)
+const ITINERANTE = { id: 'itinerante', nome: 'Itinerante' };
 const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
 const fmtG = g => { const d = new Date(g + 'T12:00:00Z'); return `${['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'][d.getUTCDay()]} ${d.getUTCDate()} ${MESI[d.getUTCMonth()]}`; };
 
@@ -402,7 +404,7 @@ module.exports = function sp(app, ctx) {
       perfUtente(p.id),
     ]);
     const tutti = await persone(), nomi = new Map(tutti.map(x => [x.id, x.nome]));
-    const ss = await sch.sedi(), sedeNome = new Map(ss.map(x => [x.id, x.nome]));
+    const ss = await sch.sedi(), sedeNome = new Map([...ss, ITINERANTE].map(x => [x.id, x.nome]));
     // colleghi per il sostituto: stessa figura e sede in comune per primi
     const colleghi = tutti.filter(x => x.id !== p.id && !x.owner).map(x => ({ id: x.id, nome: x.nome, figura: x.figura,
       vicino: (x.figura === p.figura ? 2 : 0) + (x.sedi.some(s2 => p.sedi.includes(s2)) ? 1 : 0) })).sort((a, b) => b.vicino - a.vicino || a.nome.localeCompare(b.nome));
@@ -476,7 +478,7 @@ module.exports = function sp(app, ctx) {
     if (p.medico) return bad(res, 400, 'I medici non timbrano.');
     const { t } = await leggiTag(req.query.cod, req.query.e, req.query.c);
     const ss = await sch.sedi(), n = roma();
-    res.json({ sede: ss.find(s => s.id === t.sede_id)?.nome || '', tipo: await prossimoTipo(p.id, n.giorno), ora: n.hm, protetto: !!(req.query.e && req.query.c) });
+    res.json({ sede: [...ss, ITINERANTE].find(s => s.id === t.sede_id)?.nome || '', tipo: await prossimoTipo(p.id, n.giorno), ora: n.hm, protetto: !!(req.query.e && req.query.c) });
   }));
   app.post('/api/sp/timbra', needSp, wrap(async (req, res) => {
     const p = await io(req);
@@ -506,7 +508,7 @@ module.exports = function sp(app, ctx) {
     await q(`insert into sp_timbrature (id, user_id, giorno, ora, tipo, sede_id, modo, tag, lat, lon, prec) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [id, p.id, n.giorno, n.hm, tipo, sede, modo, tagCod, pos ? pos[0] : null, pos ? pos[1] : null, pos ? pos[2] : null]);
     const ss = await sch.sedi();
-    res.json({ ok: true, tipo, ora: n.hm, sede: modo === 'smart' ? 'Smart working' : ss.find(s => s.id === sede)?.nome || '' });
+    res.json({ ok: true, tipo, ora: n.hm, sede: modo === 'smart' ? 'Smart working' : [...ss, ITINERANTE].find(s => s.id === sede)?.nome || '' });
   }));
 
   /* ---------- turni (utente: i suoi) ---------- */
@@ -1177,7 +1179,7 @@ module.exports = function sp(app, ctx) {
   app.get('/api/sp/admin/inservizio', needAd, wrap(async (req, res) => {
     const g = oggi();
     const { rows } = await q(`select distinct on (user_id) user_id, tipo, ora, sede_id from sp_timbrature where giorno = $1 and not annullata order by user_id, il desc`, [g]);
-    const pp = await persone(), nomi = new Map(pp.map(p => [p.id, p.nome])), ss = new Map((await sch.sedi()).map(s => [s.id, s.nome]));
+    const pp = await persone(), nomi = new Map(pp.map(p => [p.id, p.nome])), ss = new Map([...(await sch.sedi()), ITINERANTE].map(s => [s.id, s.nome]));
     res.json({ dentro: rows.filter(r => r.tipo === 'in').map(r => ({ nome: nomi.get(r.user_id) || '', sede: ss.get(r.sede_id) || '', ora: r.ora })).sort((a, b) => a.ora.localeCompare(b.ora)) });
   }));
   app.post('/api/sp/admin/timbrature', needAd, wrap(async (req, res) => {
@@ -1224,7 +1226,7 @@ module.exports = function sp(app, ctx) {
     const dal = isG(req.query.dal) ? req.query.dal : addG(oggi(), -6), al = isG(req.query.al) ? req.query.al : oggi();
     if (al < dal || (Date.parse(al) - Date.parse(dal)) / 864e5 > 62) return bad(res, 400, 'Scegli un periodo di al massimo due mesi.');
     const { pp, ts, tim, ric, manc } = await datiPeriodo(dal, al);
-    const ss = new Map((await sch.sedi()).map(s => [s.id, s.nome]));
+    const ss = new Map([...(await sch.sedi()), ITINERANTE].map(s => [s.id, s.nome]));
     const righe = [];
     for (const p of filtra(pp, req.query.sede, req.query.figura)) {
       for (let g = dal; g <= al; g = addG(g, 1)) {
@@ -1259,7 +1261,7 @@ module.exports = function sp(app, ctx) {
     const g = giorniMese(m), dal = g[0], al = g[g.length - 1];
     const { pp, ts, tim, ric, manc } = await datiPeriodo(dal, al);
     const lav = g.filter(x => dow(x) >= 1 && dow(x) <= 5).length;
-    const ss = new Map((await sch.sedi()).map(s => [s.id, s.nome]));
+    const ss = new Map([...(await sch.sedi()), ITINERANTE].map(s => [s.id, s.nome]));
     return { mese: m, giorni: g.map(x => ({ g: x, n: +x.slice(8), w: 'DLMMGVS'[dow(x)], fest: dow(x) === 0 || dow(x) === 6 })), righe: filtra(pp, sede, fig).filter(isDip).map(p => {
       let tot = 0; const c = { F: 0, P: 0, M: 0, AI: 0, SW: 0, L: 0, CP: 0, MAT: 0, PNR: 0 };
       const celle = g.map(x => {
@@ -1430,16 +1432,16 @@ module.exports = function sp(app, ctx) {
     res.json({ ok: true });
   }));
 
-  // sedi e tag NFC (codici 01–15)
+  // sedi e tag NFC (codici 01–15). «Itinerante»: tag senza sede fissa (non è una sede del gruppo, esiste solo qui)
   app.get('/api/sp/admin/tag', needAd, wrap(async (req, res) => {
     const { rows } = await q('select * from sp_tag order by cod');
     res.json({ tag: rows.map(t => ({ cod: t.cod, sede: t.sede_id, protetto: t.protetto, uid: t.uid ? '••' + t.uid.slice(-4) : '', ultima: t.ultima, nota: t.nota })),
-      sedi: (await sch.sedi()).map(x => ({ id: x.id, nome: x.nome })), chiaveFabbrica: sun.chiaveDiFabbrica() });
+      sedi: [...(await sch.sedi()), ITINERANTE].map(x => ({ id: x.id, nome: x.nome })), chiaveFabbrica: sun.chiaveDiFabbrica() });
   }));
   app.put('/api/sp/admin/tag/:cod', needAd, wrap(async (req, res) => {
     const cod = codTag(req.params.cod);
     if (!cod) return bad(res, 400, 'Codice non valido.');
-    const ss = new Set((await sch.sedi()).map(s => s.id));
+    const ss = new Set([...(await sch.sedi()), ITINERANTE].map(s => s.id));
     const sede = ss.has(req.body.sede) ? req.body.sede : null;
     await q(`insert into sp_tag (cod, sede_id, nota) values ($1,$2,$3) on conflict (cod) do update set sede_id = excluded.sede_id, nota = excluded.nota`, [cod, sede, str(req.body.nota, 100)]);
     if (req.body.reimposta) await q('update sp_tag set uid = null, protetto = false, ctr = -1 where cod = $1', [cod]);
