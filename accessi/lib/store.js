@@ -137,6 +137,12 @@ async function migrate() {
     await q(`insert into app_auto (user_id, app) select id, 'compensi' from users where status <> 'pending' and figura in ('Medico', 'Igienista') on conflict do nothing`);
     console.log(`Compenso medici acceso a ${rowCount} medici e igienisti`);
   }
+  // Scheda personale (livello Dipendente) a tutte le partita IVA attive, medici e igienisti compresi. Una volta sola; chi l'ha già (anche sospesa) resta com'è.
+  if (!process.env.TENANT_SLUG && (await q(`insert into migrazioni (k) values ('scheda-personale-piva') on conflict do nothing`)).rowCount) {   // solo To Smile
+    const { rowCount } = await q(`insert into user_apps (user_id, app, role, livello) select id, 'turni', 'user', 'dipendente' from users
+      where status = 'active' and not owner and contratto_tipo = 'piva' on conflict (user_id, app) do nothing`);
+    console.log(`Scheda personale accesa a ${rowCount} partita IVA`);
+  }
   // Sedi del gruppo: si gestiscono qui e vengono copiate in Turni, Calendario, Ticket e Nuovalab
   await q(`create table if not exists sedi (
       id text primary key,
