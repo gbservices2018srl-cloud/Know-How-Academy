@@ -313,6 +313,16 @@ app.put('/api/messaggi/:id', needAdmin, wrap(async (req, res) => {
   const nuoviAll = await lega(db.q, m.id, arr(req.body.allegati, 20), req.user.id);
   const toltiAll = arr(req.body.allegatiTolti, 50);
   const { rowCount: tolti } = toltiAll.length ? await db.q('update allegati set tolto_il = now() where messaggio_id = $1 and id = any($2) and tolto_il is null', [m.id, toltiAll]) : { rowCount: 0 };
+  // allegato sostituito con uno più aggiornato: il vecchio resta conservato (nascosto); avviso senza nuova conferma
+  const sostituiti = [];
+  for (const x of (Array.isArray(req.body.sostituzioni) ? req.body.sostituzioni : []).slice(0, 20)) {
+    const vecchio = str(x?.vecchio, 64), nuovo = str(x?.nuovo, 64); if (!vecchio || !nuovo) continue;
+    const { rows: [v] } = await db.q('select id, nome from allegati where id = $1 and messaggio_id = $2 and tolto_il is null', [vecchio, m.id]); if (!v) continue;
+    if (!(await lega(db.q, m.id, [nuovo], req.user.id))) continue;
+    await db.q('update allegati set tolto_il = now(), sostituito_da = $2 where id = $1', [v.id, nuovo]);
+    const { rows: [n] } = await db.q('select nome from allegati where id = $1', [nuovo]);
+    sostituiti.push(n?.nome || v.nome);
+  }
   const cambiato = titolo !== m.titolo || testo !== m.testo || nuoviAll > 0 || tolti > 0;
   await db.q(`update messaggi set titolo = $2, testo = $3, importante = $4, conferma = $5, retroattiva = $6,
       modificato_il = case when $7 then now() else modificato_il end, versione = versione + case when $7 then 1 else 0 end where id = $1`,
@@ -327,6 +337,16 @@ app.put('/api/messaggi/:id', needAdmin, wrap(async (req, res) => {
       url: `/?m=${m.id}`, tag: 'com-' + m.id,
     })).size;
     console.log(`Comunicazioni: «${titolo}» modificata, avvisate ${avvisate} persone, notifica arrivata a ${raggiunti}`);
+  }
+  if (sostituiti.length && !cambiato) {
+    const { rows } = await db.q('select user_id from destinatari where messaggio_id = $1', [m.id]);
+    raggiunti = (await invia(rows.map(r => r.user_id), {
+      title: `📎 Allegato aggiornato: ${titolo}`,
+      body: `${sostituiti.length === 1 ? 'È stato sostituito con una versione più aggiornata' : 'Sono stati sostituiti con versioni più aggiornate'}: ${sostituiti.join(', ').slice(0, 150)}.`,
+      url: `/?m=${m.id}`, tag: 'com-' + m.id,
+    })).size;
+    avvisate = rows.length;
+    console.log(`Comunicazioni: «${titolo}» allegato aggiornato, avvisate ${avvisate} persone, notifica arrivata a ${raggiunti}`);
   }
   let aggiunti = 0;
   if (retroattiva && !m.retroattiva) aggiunti = await allineaRetroattive(null, true, m.id);
@@ -369,7 +389,7 @@ app.put('/api/messaggi/:id', needAdmin, wrap(async (req, res) => {
       console.log(`Comunicazioni: «${titolo}» aggiunti ${rows.length} destinatari`);
     }
   }
-  res.json({ ok: true, cambiato, persone: avvisate, raggiunti, aggiunti, nuoviCc, nuoviDest });
+  res.json({ ok: true, cambiato, sostituiti: sostituiti.length, persone: avvisate, raggiunti, aggiunti, nuoviCc, nuoviDest });
 }));
 
 // Retroattive: chi oggi rientra nei gruppi scelti e non l'ha ancora ricevuta la riceve (mai tolte a nessuno).

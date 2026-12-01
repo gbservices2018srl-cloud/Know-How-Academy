@@ -303,12 +303,25 @@ function allegatiVedi(list) {
   return list?.length ? `<div style="margin-top:14px"><b style="font-size:14px">Allegati</b><ul class="alleg">${list.map(a => `<li>${fIc(a.tipo)}<span class="fn">${esc(a.nome)}<small>${kb(a.dimensione)}</small></span>
     <a class="btn sm" href="/api/allegati/${esc(a.id)}" download>Scarica</a></li>`).join('')}</ul></div>` : '';
 }
-function allegatiScegli(nuovi, vecchi = [], tolti = []) {
+function allegatiScegli(nuovi, vecchi = [], tolti = [], sost = {}) {
   return `<div class="field" style="margin-bottom:6px"><label>Allegati <span class="muted" style="font-weight:400">· Word, PDF, Excel (max 15 MB l'uno)</span></label>
-    ${vecchi.length || nuovi.length ? `<ul class="alleg">${vecchi.map(a => `<li class="${tolti.includes(a.id) ? 'tolto' : ''}">${fIc(a.tipo)}<span class="fn">${esc(a.nome)}<small>${kb(a.dimensione)}${tolti.includes(a.id) ? ' · sarà tolto' : ''}</small></span>
-      <button class="btn sm" data-alltog="${esc(a.id)}">${tolti.includes(a.id) ? 'Rimetti' : 'Togli'}</button></li>`).join('')}${nuovi.map(a => `<li>${fIc(a.tipo)}<span class="fn">${esc(a.nome)}<small>${kb(a.dimensione)} · nuovo</small></span>
+    ${vecchi.length || nuovi.length ? `<ul class="alleg">${vecchi.map(a => sost[a.id] ? `<li>${fIc(sost[a.id].tipo)}<span class="fn">${esc(sost[a.id].nome)}<small>${kb(sost[a.id].dimensione)} · sostituisce «${esc(a.nome)}»</small></span>
+      <button class="btn sm" data-sostannulla="${esc(a.id)}">Annulla</button></li>` : `<li class="${tolti.includes(a.id) ? 'tolto' : ''}">${fIc(a.tipo)}<span class="fn">${esc(a.nome)}<small>${kb(a.dimensione)}${tolti.includes(a.id) ? ' · sarà tolto' : ''}</small></span>
+      ${tolti.includes(a.id) ? '' : `<label class="btn sm" style="cursor:pointer">Sostituisci<input type="file" data-sost="${esc(a.id)}" accept=".pdf,.doc,.docx,.xls,.xlsx" hidden></label>`}<button class="btn sm" data-alltog="${esc(a.id)}">${tolti.includes(a.id) ? 'Rimetti' : 'Togli'}</button></li>`).join('')}${nuovi.map(a => `<li>${fIc(a.tipo)}<span class="fn">${esc(a.nome)}<small>${kb(a.dimensione)} · nuovo</small></span>
       <button class="btn sm" data-allx="${esc(a.id)}" aria-label="Togli ${esc(a.nome)}">${ic('x')}</button></li>`).join('')}</ul>` : ''}
     <label class="addfile">${S.caricando ? 'Caricamento…' : '📎 Aggiungi file'}<input type="file" data-file multiple accept=".pdf,.doc,.docx,.xls,.xlsx" hidden></label></div>`;
+}
+// sostituire un allegato già inviato con una versione più aggiornata
+async function sostituisciFile(vecchio, f) {
+  if (!/\.(pdf|docx?|xlsx?)$/i.test(f.name)) return toast(`«${f.name}»: solo Word, PDF o Excel.`);
+  if (f.size > 15 * 1048576) return toast(`«${f.name}» è troppo grande (massimo 15 MB).`);
+  S.caricando = true; render();
+  try {
+    const r = await fetch('/api/allegati?nome=' + encodeURIComponent(f.name), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream' }, body: f });
+    const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Caricamento non riuscito.');
+    S.edit.sost[vecchio] = d;
+  } catch (x) { toast(`«${f.name}»: ${x.message}`, 6000); }
+  S.caricando = false; render();
 }
 async function caricaFile(files) {
   const lista = S.view === 'modifica' ? S.edit.allegati : S.draft.allegati;
@@ -398,7 +411,7 @@ async function load() {
     if (S.view === 'leggi') S.cur = await api('GET', `/api/messaggi/${encodeURIComponent(S.id)}`);
     if (S.view === 'gestisci') S.cur = await api('GET', `/api/messaggi/${encodeURIComponent(S.id)}?vista=admin`);
     if (S.view === 'modifica' && !S.edit) { S.cur = await api('GET', `/api/messaggi/${encodeURIComponent(S.id)}?vista=admin`);
-      S.edit = { titolo: S.cur.titolo, testo: S.cur.testo, importante: S.cur.importante, conferma: S.cur.conferma, retroattiva: !!S.cur.retroattiva, cc: { gruppi: [], persone: [] }, aggiungi: { gruppi: [], persone: [] }, allegati: [], tolti: [] }; S.ccMode = false; }
+      S.edit = { titolo: S.cur.titolo, testo: S.cur.testo, importante: S.cur.importante, conferma: S.cur.conferma, retroattiva: !!S.cur.retroattiva, cc: { gruppi: [], persone: [] }, aggiungi: { gruppi: [], persone: [] }, allegati: [], tolti: [], sost: {} }; S.ccMode = false; }
   } catch (e) {
     if (S.view === 'leggi' && S.me.admin) return go('gestisci', S.id, S.persona);
     $('#main').innerHTML = `<div class="empty"><b>${esc(e.message)}</b><button class="btn" data-go="ricevute">Torna alle comunicazioni</button></div>`;
@@ -607,7 +620,7 @@ function vModifica() {
     <section class="card main" aria-label="Testo">
       <div class="field"><label for="e-titolo">Oggetto</label><input id="e-titolo" data-e="titolo" maxlength="160" value="${esc(d.titolo)}"></div>
       <div class="field"><label for="e-testo">Testo</label><textarea id="e-testo" data-e="testo" maxlength="10000">${esc(d.testo)}</textarea></div>
-      ${allegatiScegli(d.allegati, m.allegati || [], d.tolti)}
+      ${allegatiScegli(d.allegati, m.allegati || [], d.tolti, d.sost)}
       <label class="check"><input type="checkbox" data-e="conferma" ${d.conferma ? 'checked' : ''}> Chiedi la conferma di lettura</label>
       <label class="check"><input type="checkbox" data-e="importante" ${d.importante ? 'checked' : ''}> Segna come importante</label>
       <label class="check"><input type="checkbox" data-e="retroattiva" ${d.retroattiva ? 'checked' : ''}> Rendi retroattiva</label>
@@ -713,6 +726,7 @@ document.addEventListener('change', e => {
   if (t.dataset.ruolodet !== undefined) { S.ruoloDet = t.value; render(); }
   if (t.dataset.e && S.edit) S.edit[t.dataset.e] = t.type === 'checkbox' ? t.checked : t.value;
   if (t.dataset.file !== undefined && t.files?.length) caricaFile([...t.files]);
+  if (t.dataset.sost && t.files?.length) sostituisciFile(t.dataset.sost, t.files[0]);
 });
 document.addEventListener('click', async e => {
   const b = e.target.closest('button,[data-go]'); if (!b) return;
@@ -726,6 +740,7 @@ document.addEventListener('click', async e => {
   if (b.dataset.aggiungi) { bersaglio().persone.push(b.dataset.aggiungi); S.pq = ''; S.err = ''; render(); $('#n-pq')?.focus(); return; }
   if (b.dataset.togli) { const t = bersaglio(); t.persone = t.persone.filter(x => x !== b.dataset.togli); return render(); }
   if (b.dataset.allx) { const o = S.view === 'modifica' ? S.edit : S.draft; o.allegati = o.allegati.filter(x => x.id !== b.dataset.allx); return render(); }
+  if (b.dataset.sostannulla) { delete S.edit.sost[b.dataset.sostannulla]; return render(); }
   if (b.dataset.alltog) { const t = S.edit.tolti, k = b.dataset.alltog; S.edit.tolti = t.includes(k) ? t.filter(x => x !== k) : [...t, k]; return render(); }
   if (b.dataset.cc) { try { await api('POST', `/api/messaggi/${S.cur.id}/cc`, { persona: b.dataset.cc, cc: b.dataset.ccv === '1' }); toast(b.dataset.ccv === '1' ? 'Messa in copia: non serve più la sua conferma.' : 'Tolta dalla copia: ora deve confermare.'); await load(); } catch (x) { toast(x.message); } return; }
   const a = b.dataset.a; if (!a) return;
@@ -757,9 +772,9 @@ document.addEventListener('click', async e => {
       if (!d.testo.trim()) { S.err = 'Scrivi il testo.'; return render(); }
       S.sending = true; S.err = ''; render();
       try {
-        const r = await api('PUT', `/api/messaggi/${S.id}`, { ...d, allegati: d.allegati.map(x => x.id), allegatiTolti: d.tolti });
+        const r = await api('PUT', `/api/messaggi/${S.id}`, { ...d, allegati: d.allegati.map(x => x.id), allegatiTolti: d.tolti, sostituzioni: Object.entries(d.sost).map(([vecchio, n]) => ({ vecchio, nuovo: n.id })) });
         S.sending = false;
-        const extra = `${r.aggiunti ? ` Arrivata anche a ${r.aggiunti} nuove persone (retroattiva).` : ''}${r.nuoviCc ? ` Aggiunte ${r.nuoviCc} persone in copia.` : ''}${r.nuoviDest ? ` Aggiunti ${r.nuoviDest} destinatari.` : ''}`;
+        const extra = `${r.aggiunti ? ` Arrivata anche a ${r.aggiunti} nuove persone (retroattiva).` : ''}${r.nuoviCc ? ` Aggiunte ${r.nuoviCc} persone in copia.` : ''}${r.nuoviDest ? ` Aggiunti ${r.nuoviDest} destinatari.` : ''}${r.sostituiti && !r.cambiato ? ` Allegato aggiornato: avvisate ${r.persone} persone (senza nuova conferma).` : ''}`;
         toast(r.cambiato ? `Modificata: avvisate ${r.persone} persone, notifica arrivata a ${r.raggiunti}.${extra}` : `Salvata.${extra}`, 7000);
         return go('gestisci', S.id);
       } catch (x) { S.sending = false; S.err = x.message; return render(); }

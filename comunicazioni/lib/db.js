@@ -86,6 +86,7 @@ async function migrate() {
       tolto_il timestamptz
     );
     create index if not exists allegati_msg_idx on allegati(messaggio_id);
+    alter table allegati add column if not exists sostituito_da text; -- versione più aggiornata (la vecchia resta conservata)
   `);
 }
 
