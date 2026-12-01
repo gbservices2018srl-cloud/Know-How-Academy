@@ -247,25 +247,19 @@ function genera(st) {
     }
   }
 
-  /* 5) libere rispetto alle 40 ore (solo da vedere, non sono turni): chi ha meno di 40 ore, nei giorni o nelle mezze giornate senza turno */
+  /* 5) libere rispetto alle 40 ore (solo da vedere, non sono turni): chi ha meno di 40 ore, sempre a blocchi di 4 ore
+        come lo studio: mattina = 4 ore dall'apertura, sera = 4 ore dopo 1 ora di pausa. Solo nei blocchi in cui non è in turno. */
   const libere = [];
-  for (const p of tutti.filter(p => p.ore != null && p.ore < 40)) for (const [l, gg] of settDi) {
-    let resti = Math.round((40 - p.ore) * 60 * gg.length / 5);
-    for (const vuoti of [true, false]) for (const g of gg) {
-      if (resti < 60 || assente(p.id, g)) continue;
+  for (const p of tutti.filter(p => p.ore != null && p.ore < 40)) for (const [, gg] of settDi) {
+    let blocchi = Math.floor((40 - p.ore) * gg.length / 5 / 4);
+    for (const vuoti of [true, false]) for (const g of gg) for (const metà of ['M', 'S']) {
+      if (blocchi < 1 || assente(p.id, g)) continue;
       const ts = delGiorno(p.id, g), sede = ts[0]?.sede || p.sedi.find(x => apertura(x, g)), o = sede && apertura(sede, g);
-      if (!o || (vuoti ? ts.length : !ts.length) || libere.some(x => x.user === p.id && x.giorno === g)) continue;
-      let t;
-      if (!ts.length) t = giornata(o, resti, 'M');
-      else {
-        const da = Math.min(...ts.map(x => min(x.da))), a = Math.max(...ts.map(x => min(x.a))), h = Math.min(resti, 480 - minGiorno(p.id, g));
-        const dopo = min(o.a) - a, prima = da - min(o.da);
-        const x = Math.floor(Math.min(h, Math.max(dopo, prima)) / 30) * 30;
-        if (x >= 60) t = dopo >= prima ? { da: hm(a), a: hm(a + x), pausa: 0 } : { da: hm(da - x), a: hm(da), pausa: 0 };
-      }
-      if (!t) continue;
+      if (!o || (vuoti ? ts.length : !ts.length)) continue;
+      const a0 = min(o.da), t = metà === 'M' ? { da: hm(a0), a: hm(a0 + 240), pausa: 0 } : { da: hm(a0 + 300), a: hm(a0 + 540), pausa: 0 };
+      if (min(t.a) > min(o.a) || ts.some(x => sovrap(x, t)) || libere.some(x => x.user === p.id && x.giorno === g && x.da === t.da)) continue;
       libere.push({ user: p.id, giorno: g, sede, ...t });
-      resti -= durata(t);
+      blocchi--;
     }
   }
 
