@@ -211,7 +211,7 @@ function genera(st) {
     const piena = Math.min(480, span - pausa);
     if (resti >= piena) return { da: hm(da), a: hm(da + piena + pausa), pausa };
     if (resti < 180) return null;
-    const h = Math.min(resti, 240);
+    const h = Math.floor(Math.min(resti, 240) / 30) * 30;
     return metà === 'S' ? { da: hm(a - h), a: hm(a), pausa: 0 } : { da: hm(da), a: hm(da + h), pausa: 0 };
   };
   const metàMedico = (sede, g) => { const ts = turni.filter(t => ['Medico', 'Igienista'].includes(t.ruolo) && t.sede === sede && t.giorno === g); return ts.length && ts.every(t => min(t.da) >= 14 * 60) ? 'S' : 'M'; };
@@ -230,6 +230,20 @@ function genera(st) {
         turni.push({ user: p.id, giorno: g, sede: s.id, ...t, ruolo: fig });
         usa(p.id, g, durata(t));
       }
+    }
+  }
+
+  /* 4) ASO con ore ancora da fare: turno «libera» (disponibile per sostituzioni). Chi ha 40 ore in tutti i giorni di apertura,
+        chi ne ha meno solo nei giorni con un medico nella sua sede. Non è con un medico. */
+  for (const g of giorni) {
+    if (dow(g) === 0 || dow(g) === 6) continue;
+    for (const p of aso) {
+      if (delGiorno(p.id, g).length || assente(p.id, g) || resto(p, g) < 180) continue;
+      const sedi = p.sedi.filter(x => apertura(x, g)), conMed = sedi.filter(x => sediConMedico(x, g));
+      const sede = conMed[0] || ((p.ore ?? 40) >= 40 ? sedi[0] : null); if (!sede) continue;
+      const t = giornata(apertura(sede, g), resto(p, g), metàMedico(sede, g)); if (!t) continue;
+      turni.push({ user: p.id, giorno: g, sede, ...t, ruolo: 'ASO', libera: true });
+      usa(p.id, g, durata(t));
     }
   }
 

@@ -388,9 +388,10 @@ async function aPlanning(m){
       <div class="card tw"><table class="t dense"><thead><tr><th></th>${gg.map(g => `<th>${fmtG(g)}</th>`).join('')}</tr></thead><tbody>
       ${riu.map(n => riga('Riunito ' + n, g => ts.filter(t => t.riunito === n && t.giorno === g && ['Medico', 'Igienista'].includes(t.ruolo)).map(t => {
         if (t.ruolo === 'Igienista') return c('med', esc(cogn(t.user)) + ' <span class="xs">igienista</span> ' + ora(t));
-        const a = ts.find(x => x.ruolo === 'ASO' && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user)) && x.riunito === n) || ts.find(x => x.ruolo === 'ASO' && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user)));
+        const a = ts.find(x => x.ruolo === 'ASO' && !x.libera && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user)) && x.riunito === n) || ts.find(x => x.ruolo === 'ASO' && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user)));
         return c('med', esc(cogn(t.user)) + ' ' + ora(t)) + (a ? c('aso', esc(cogn(a.user)) + ' ' + ora(a)) : c('no', 'nessuna ASO libera'));
       }).join(''))).join('')}
+      ${riga('Libere', g => ts.filter(t => t.libera && t.giorno === g).map(t => c('no', esc(cogn(t.user)) + ' · libera ' + ora(t))).join(''))}
       ${riga('Staff sede', g => ts.filter(t => ['REC', 'RUL', 'RAP'].includes(t.ruolo) && t.giorno === g).map(t => c('st', t.ruolo + ' ' + esc(cogn(t.user)) + ' ' + ora(t))).join('') + sc.filter(x => x.giorno === g && ['REC', 'RUL', 'RAP'].includes(x.ruolo)).map(x => c('no', 'manca ' + x.ruolo)).join(''))}
       </tbody></table>
       <p class="muted small">Ogni medico ha la sua ASO (al massimo 8 ore al giorno e mai oltre le ore della settimana; se il medico fa meno di 8 ore, la ASO arriva a 8 se ha ancora ore). REC, RUL e RAP coprono l'apertura; chi non ha 40 ore va solo nei giorni con un medico.</p>

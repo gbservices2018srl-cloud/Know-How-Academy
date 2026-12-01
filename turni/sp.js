@@ -301,10 +301,14 @@ module.exports = function sp(app, ctx) {
     }
     if (r.sost_id && ['ferie', 'malattia', 'altro', 'lutto'].includes(r.tipo)) await passaTurni(r, p?.nome || '');
   }
+  const libera = t => /^Libera\b/.test(t.nota || '');
   async function passaTurni(r, nome) {
     const ts = await turniDi(r.dal, r.al, [r.user_id, r.sost_id]);
     for (const t of ts.filter(t => t.user === r.user_id)) {
-      if (ts.some(x => x.user === r.sost_id && x.giorno === t.giorno)) continue;
+      // il turno «Libera» del sostituto lascia il posto a quello che prende
+      const lib = ts.filter(x => x.user === r.sost_id && x.giorno === t.giorno && libera(x));
+      if (ts.some(x => x.user === r.sost_id && x.giorno === t.giorno && !libera(x))) continue;
+      for (const x of lib) await q('delete from sp_turni where id = $1', [x.id]);
       await q(`update sp_turni set user_id = $2, nota = $3, aggiornato = now() where id = $1`, [t.id, r.sost_id, `Sostituisce ${nome}`.slice(0, 120)]);
     }
   }
@@ -326,8 +330,8 @@ module.exports = function sp(app, ctx) {
     return miei.map(t => {
       const h = durata(t);
       const cand = simili.filter(x => x.sedi.includes(t.sede) && !ass.some(a => a.user_id === x.id && a.dal <= t.giorno && a.al >= t.giorno)
-        && !tutti.some(y => y.user === x.id && y.giorno === t.giorno && ov(y, t)))
-        .map(x => ({ id: x.id, nome: x.nome, libere: Math.round(((x.ore ?? 40) * 60 - tutti.filter(y => y.user === x.id && lun(y.giorno) === lun(t.giorno)).reduce((s2, y) => s2 + durata(y), 0)) / 6) / 10 }))
+        && !tutti.some(y => y.user === x.id && y.giorno === t.giorno && !libera(y) && ov(y, t)))
+        .map(x => ({ id: x.id, nome: x.nome, libere: Math.round(((x.ore ?? 40) * 60 - tutti.filter(y => y.user === x.id && !libera(y) && lun(y.giorno) === lun(t.giorno)).reduce((s2, y) => s2 + durata(y), 0)) / 6) / 10 }))
         .filter(x => x.libere * 60 >= h).sort((a, b) => b.libere - a.libere);
       return { giorno: t.giorno, sede: t.sede, da: t.da, a: t.a, candidati: cand.slice(0, 5) };
     });
@@ -1587,7 +1591,7 @@ module.exports = function sp(app, ctx) {
       for (const t of ts) {
         if (PL.inAttesa(t.user)) continue; // medico non ancora nella app: va quando lo colleghi
         if (modo !== 'sostituisci' && occ.has(t.user + '|' + t.giorno)) continue;
-        const nota = t.ruolo === 'ASO' ? `Con ${nomi.get(t.con) || (PL.inAttesa(t.con) ? t.con.slice(5) : 'medico')} · riunito ${t.riunito}` : t.riunito ? `Riunito ${t.riunito}` : '';
+        const nota = t.libera ? 'Libera' : t.ruolo === 'ASO' ? `Con ${nomi.get(t.con) || (PL.inAttesa(t.con) ? t.con.slice(5) : 'medico')} · riunito ${t.riunito}` : t.riunito ? `Riunito ${t.riunito}` : '';
         await tq(`insert into sp_turni (id, user_id, giorno, sede_id, da, a, pausa, nota) values ($1,$2,$3,$4,$5,$6,$7,$8)`, [db.newId(), t.user, t.giorno, t.sede, t.da, t.a, t.pausa || 0, nota.slice(0, 120)]);
         n++;
       }
