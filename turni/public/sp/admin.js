@@ -591,7 +591,6 @@ const CONTR = { dip: 'CCNL', piva: 'Partita IVA' };
 const H7 = ['RUOLO', 'FISSO EURO', 'VARIABILE', 'OBIETTIVI (HARD SKILL)', 'SOTTO OBIETTIVI', 'SOFT SKILL', 'SCUOLA DI FORMAZIONE'];
 function gestionePiani(h, r, ricarica){
   const piani = r.piani, inPiano = id => r.persone.filter(x => x.piano === id);
-  const tipoTag = g => g.tipo === 'perc' ? '<span class="tag ok">automatico</span>' : g.tipo === 'manuale' ? '<span class="tag warn">a mano</span>' : '<span class="tag">nota</span>';
   const testata = (titolo, sotto = '') => `<div class="row" style="gap:10px;margin-bottom:12px;flex-wrap:wrap"><button class="btn small" data-pg="elenco">← Tutti i piani</button><h2 style="margin:0" class="grow">${titolo}</h2>${sotto}</div>`;
   if (PG.vista === 'elenco') {
     h.innerHTML = `<div class="card"><div class="row" style="flex-wrap:wrap;gap:8px;justify-content:space-between"><div><h2 style="margin:0">I piani di crescita</h2><p class="muted small" style="margin:4px 0 0">Tocca un piano per vederlo, modificarlo e assegnarlo alle persone.</p></div>
@@ -655,7 +654,7 @@ function gestionePiani(h, r, ricarica){
       const leggi = () => {
         P.nome = h.querySelector('#peNome').value; P.contratto = h.querySelector('#peContr').value;
         h.querySelectorAll('[data-pel]').forEach(el => { const l = P.livelli[+el.dataset.pel], v = c => el.querySelector('.' + c).value;
-          l.ruolo = v('ruolo'); l.fissoCond = ''; // netto e incentivi restano quelli salvati (si cambiano in «Piano incentivi»)
+          l.ruolo = v('ruolo'); // netto e incentivi restano quelli salvati (si cambiano in «Piano incentivi»)
           el.querySelectorAll('[data-peo]').forEach(oe => { const o = l.obiettivi[+oe.dataset.peo], w = c => oe.querySelector('.' + c).value; o.testo = w('testo'); o.sotto = w('sotto'); o.soft = w('soft'); o.scuola = w('scuola'); }); });
       };
       draw();
@@ -699,7 +698,6 @@ function gestionePiani(h, r, ricarica){
 // Carica da Excel: per ogni file scegli se aggiungerlo come piano nuovo o sostituire un piano; poi chi va dove
 function pianiExcel(h, r, dopo, testata){
   let F = null, A = null;
-  const tipoTag = g => g.tipo === 'perc' ? '<span class="tag ok">automatico</span>' : g.tipo === 'manuale' ? '<span class="tag warn">a mano</span>' : '<span class="tag">nota</span>';
   const draw = () => {
     h.innerHTML = testata('Carica da Excel') + `<div class="card">
       <p class="muted small" style="margin:0 0 10px">Il file «Piano di inserimento e crescita» (colonne ${H7.join(' · ')}). Puoi scegliere più file insieme (es. CCNL e Partita IVA).</p>

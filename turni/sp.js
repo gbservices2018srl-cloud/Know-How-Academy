@@ -677,7 +677,7 @@ module.exports = function sp(app, ctx) {
     ]);
     return piani.map(p => ({ id: p.id, nome: p.nome, contratto: p.contratto || '', fonte: p.fonte || '', intestazioni: Array.isArray(p.intestazioni) ? p.intestazioni : [], note: p.note || '',
       livelli: liv.filter(l => l.piano_id === p.id).map(l => ({ id: l.id, n: l.n, ruolo: l.ruolo, bonus: l.bonus,
-      fisso: l.fisso || '', fissoNum: l.fisso_num != null ? Number(l.fisso_num) : null, fissoCond: l.fisso_cond || '', variabile: l.variabile || '', area: l.area || '', skill: Array.isArray(l.skill) ? l.skill : [],
+      fisso: l.fisso || '', fissoNum: l.fisso_num != null ? Number(l.fisso_num) : null, variabile: l.variabile || '', area: l.area || '', skill: Array.isArray(l.skill) ? l.skill : [],
       incPerc: l.inc_perc != null ? Number(l.inc_perc) : null, incSoglia: l.inc_soglia || 'target', regole: Array.isArray(l.regole) ? l.regole : [],
       obiettivi: ob.filter(o => o.livello_id === l.id).map(o => ({ id: o.id, testo: o.testo, misura: o.misura, sotto: o.sotto || '', soft: o.soft || '', scuola: o.scuola || '',
         rFisso: o.r_fisso || '', rVariabile: o.r_variabile || '', test: !!o.test })) })) }));
@@ -730,7 +730,7 @@ module.exports = function sp(app, ctx) {
   // parte economica di una persona: figura di un piano libero (se ce l'ha) oppure il suo livello del piano di crescita
   async function economia(uid, a, piani) {
     const { rows: [fp] } = await q(`select pp.*, f.nome, f.netto, f.regole, f.id as fid from sp_pinc_pers pp join sp_pinc_fig f on f.id = pp.figura_id and not f.archiviato where pp.user_id = $1`, [uid]);
-    if (fp) return { libero: true, l: { id: fp.fid, ruolo: fp.nome, fisso: '', fissoNum: fp.netto != null ? Number(fp.netto) : null, fissoCond: '', regole: Array.isArray(fp.regole) ? fp.regole : [], variabile: '' },
+    if (fp) return { libero: true, l: { id: fp.fid, ruolo: fp.nome, fisso: '', fissoNum: fp.netto != null ? Number(fp.netto) : null, regole: Array.isArray(fp.regole) ? fp.regole : [], variabile: '' },
       row: { fisso_man: fp.fisso_man, regole_man: fp.regole_man, variabile_man: null } };
     if (!a) return null;
     const pi = (piani || await struttura()).find(x => x.id === a.piano_id); if (!pi?.fonte) return null;
@@ -1089,7 +1089,8 @@ module.exports = function sp(app, ctx) {
     const pp = req.body.pos || {}, fr = v => { const n = Number(v); return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : null; };
     const pos = Number.isInteger(pp.p) && pp.p >= 0 && fr(pp.x) !== null && fr(pp.y) !== null ? { p: pp.p, x: fr(pp.x), y: fr(pp.y) } : null;
     let sf = { file: null, iv: null, tag: null };
-    if (pos && cifraOk()) sf = cifra(await stampaFirma(orig, png, pos, new Date()));
+    // se il PDF non si lascia modificare (es. protetto), la firma vale lo stesso: resta a parte, come prima
+    if (pos && cifraOk()) { try { sf = cifra(await stampaFirma(orig, png, pos, new Date())); } catch (e) { console.warn('Firma sul PDF non stampata:', e.message); } }
     await q(`update sp_docs set firma = $2, firma_iv = $3, firma_tag = $4, firmato = now(), firma_disp = $5, firma_impronta = $6,
         firmato_file = $7, firmato_iv = $8, firmato_tag = $9, firma_pos = $10,
         ricevuto = coalesce(ricevuto, now()), ricevuto_disp = coalesce(ricevuto_disp, $5), visto = coalesce(visto, now()) where id = $1 and firmato is null`,
@@ -1695,7 +1696,7 @@ module.exports = function sp(app, ctx) {
         for (const l of p.livelli) {
           const lid = db.newId();
           await tq(`insert into sp_livelli (id, piano_id, n, ruolo, fisso, fisso_num, variabile, regole, fisso_cond) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-            [lid, pid, n++, l.ruolo.slice(0, 80), l.fisso.slice(0, 160), l.fissoNum, l.variabile.slice(0, 4000), JSON.stringify(l.regole), l.fissoCond || '']);
+            [lid, pid, n++, l.ruolo.slice(0, 80), l.fisso.slice(0, 160), l.fissoNum, l.variabile.slice(0, 4000), JSON.stringify(l.regole), '']);
           let oi = 0;
           for (const o of l.obiettivi) await tq(`insert into sp_obiettivi (id, livello_id, testo, ordine, sotto, soft, scuola, r_fisso, r_variabile, test) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
             [db.newId(), lid, (o.testo || '—').slice(0, 400), oi++, o.sotto.slice(0, 8000), o.soft.slice(0, 2000), o.scuola.slice(0, 2000), o.fisso.slice(0, 200), o.variabile.slice(0, 4000), o.test]);

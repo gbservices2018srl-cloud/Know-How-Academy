@@ -1488,47 +1488,6 @@ const needOwner = (req, res, next) => req.user?.owner ? next() : bad(res, 403, '
 async function chiediBackup(percorso) {
   return fetch(`${BACKUP_URL}${percorso}${percorso.includes('?') ? '&' : '?'}cliente=${encodeURIComponent(MIO())}`, { headers: { Authorization: 'Bearer ' + tokenMio() }, signal: AbortSignal.timeout(20000) });
 }
-// Una volta sola (1/12/2026): «Planning medici 2027» è stata modificata solo per cambiare l'allegato e la vecchia regola
-// ha chiesto a tutti di riconfermare. Le letture e conferme di prima si rimettono dalla copia di stanotte, SOLO a chi
-// non ha già riconfermato. Si legge in streaming solo comunicazioni/destinatari dentro il backup (niente si cancella).
-async function ripristinaConfermePlanning() {
-  if (MIO() !== 'tosmile') return;
-  if (!(await store.q(`insert into migrazioni (k) values ('ripristino-conferme-planning-2027') on conflict do nothing`)).rowCount) return;
-  try {
-    const { rows: [m] } = await store.q(`select id from comunicazioni.messaggi where titolo = 'Planning medici 2027' order by creato_il desc limit 1`);
-    if (!m) return console.warn('Ripristino conferme: comunicazione non trovata');
-    const r = await fetch(`${BACKUP_URL}/api/_backup/ultimo?parte=dati&cliente=tosmile`, { headers: { Authorization: 'Bearer ' + tokenMio() }, signal: AbortSignal.timeout(15 * 60e3) });
-    if (!r.ok || !r.body) throw new Error('copia di stanotte non disponibile (' + r.status + ')');
-    const { Readable } = require('stream'), zlib = require('zlib');
-    const flusso = Readable.fromWeb(r.body).pipe(zlib.createGunzip());
-    // lettore tar a pezzi: tiene in memoria solo il file cercato
-    let buf = Buffer.alloc(0), resta = 0, pad = 0, prendo = false, testo = '', fine = false;
-    for await (const chunk of flusso) {
-      buf = Buffer.concat([buf, chunk]);
-      while (!fine) {
-        if (resta > 0) { const n = Math.min(resta, buf.length); if (!n) break; if (prendo) testo += buf.subarray(0, n).toString('utf8'); buf = buf.subarray(n); resta -= n; if (resta) break; if (prendo) { fine = true; break; } continue; }
-        if (pad > 0) { const n = Math.min(pad, buf.length); buf = buf.subarray(n); pad -= n; if (pad) break; continue; }
-        if (buf.length < 512) break;
-        const h = buf.subarray(0, 512); buf = buf.subarray(512);
-        const nome = h.subarray(0, 100).toString('utf8').replace(/\0.*$/s, ''); if (!nome) { fine = true; break; }
-        const size = parseInt(h.subarray(124, 136).toString('utf8').replace(/\0.*$/s, '').trim() || '0', 8);
-        prendo = nome === 'comunicazioni/destinatari.ndjson'; resta = size; pad = size % 512 ? 512 - (size % 512) : 0;
-        if (prendo && !size) { fine = true; }
-      }
-      if (fine) { flusso.destroy(); break; }
-    }
-    if (!testo) throw new Error('destinatari non trovati nella copia');
-    const prima = testo.split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(x => x.messaggio_id === m.id && (x.letto_il || x.confermato_il));
-    let rimesse = 0;
-    for (const x of prima) {
-      const { rowCount } = await store.q(`update comunicazioni.destinatari set letto_il = coalesce(letto_il, $3), confermato_il = $4, rivedere = false
-        where messaggio_id = $1 and user_id = $2 and confermato_il is null`, [m.id, x.user_id, x.letto_il || null, x.confermato_il || null]);
-      rimesse += rowCount;
-    }
-    console.log(`Ripristino conferme «Planning medici 2027»: rimesse ${rimesse} letture/conferme di prima (nella copia: ${prima.length})`);
-  } catch (e) { console.error('Ripristino conferme:', e.message); await store.q(`delete from migrazioni where k = 'ripristino-conferme-planning-2027'`).catch(() => {}); }
-}
-setTimeout(() => ripristinaConfermePlanning().catch(e => console.error('Ripristino conferme:', e.message)), 90e3).unref();
 app.get('/api/backup/stato', needUser, wrap(async (req, res) => {
   if (!req.user.owner) return res.json({ visibile: false });
   let notte = null; try { const r = await chiediBackup('/api/_backup/stato'); if (r.ok) notte = await r.json(); } catch {}

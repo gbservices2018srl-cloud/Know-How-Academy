@@ -333,7 +333,6 @@ async function vistaPerfExcel(m, p){
         ${['fare', 'no'].includes(o.stato) ? `<button class="btn small primary" data-apriprova="${o.id}" style="margin-top:10px">Carica la prova</button><div class="carica" data-prova="${o.id}" hidden style="margin-top:8px"><textarea rows="2" data-nota="${o.id}" placeholder="Scrivi cosa hai fatto (facoltativo se carichi un file)"></textarea>
           <label class="btn primary small" style="cursor:pointer">Carica la prova (foto o file)<input type="file" data-file="${o.id}" accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx" hidden></label>
           <button class="btn small" data-invia="${o.id}">Invia solo la nota</button></div>` : ''}`}</div>`;
-    const cur = p.attuale || {};
     const testBox = !p.prossimo ? '' : (() => {
       let tit, txt, btn = '';
       if (p.inAttesa) { tit = 'Test superato!'; txt = `Il passaggio al livello successivo è in attesa di conferma dell'amministrazione.`; }
