@@ -1471,6 +1471,13 @@ module.exports = function sp(app, ctx) {
       left join user_apps ua on ua.user_id = u.id and ua.app = 'laboratorio' and ua.livello = 'MEDICO'
       where u.status = 'active' and not u.owner and (u.figura in ($1, 'Igienista') or ua.user_id is not null) order by u.last_name, u.first_name`, [MEDICO])).rows
     .map(r => ({ id: r.id, nome: `${r.first_name || ''} ${r.last_name || ''}`.trim(), cognome: r.last_name || '', igienista: r.figura === 'Igienista' }));
+  // per i turni: tutte le ASO, REC, RUL e RAP attive dell'anagrafica, anche partita IVA e chi non ha ancora la Scheda personale
+  async function personePl() {
+    const pp = new Map((await persone()).map(x => [x.id, x]));
+    const { rows } = await store.q(`select id, first_name, last_name, email, figura, sedi, contratto_ore from users where status = 'active' and not owner and figura = any($1)`, [['ASO', 'REC', 'RUL', 'RAP']]);
+    return rows.map(r => { const x = pp.get(r.id); return { id: r.id, nome: x?.nome || `${r.first_name || ''} ${r.last_name || ''}`.trim() || r.email, figura: r.figura,
+      sedi: x?.sedi?.length ? x.sedi : Array.isArray(r.sedi) ? r.sedi : [], ore: x ? x.ore : r.contratto_ore != null ? Number(r.contratto_ore) : null }; });
+  }
   async function riepilogoPl() {
     const p = await pianoAttivo();
     if (!p) return { piano: null };
@@ -1547,10 +1554,10 @@ module.exports = function sp(app, ctx) {
     const mese = isM(req.body.mese) ? req.body.mese : null; if (!mese) return bad(res, 400, 'Scegli il mese.');
     const p = await pianoAttivo(); if (!p) return bad(res, 400, 'Carica prima il planning.');
     const g = giorniMese(mese);
-    const [alias, medici, pp, orari, settimane, { rows: ass }] = await Promise.all([aliasPl(), mediciPl(), persone(), sch.orari(), settimaneCal(g[0], g[g.length - 1]),
+    const [alias, medici, pp, orari, settimane, { rows: ass }] = await Promise.all([aliasPl(), mediciPl(), personePl(), sch.orari(), settimaneCal(g[0], g[g.length - 1]),
       q(`select user_id, dal, al from sp_richieste where stato = 'approvata' and ora_da is null and tipo <> 'smart' and dal <= $2 and al >= $1`, [g[0], g[g.length - 1]])]);
     const out = PL.genera({ mese, celle: p.celle, alias, medici, orari, settimane, assenze: ass.map(a => ({ user: a.user_id, dal: a.dal, al: a.al })),
-      persone: pp.filter(x => !x.owner || x.figura).map(x => ({ id: x.id, nome: x.nome, figura: x.figura, sedi: x.sedi, ore: x.ore, medico: x.medico })) });
+      persone: pp });
     await q(`insert into sp_plan_bozza (mese, plan_id, dati) values ($1,$2,$3) on conflict (mese) do update set plan_id = excluded.plan_id, dati = excluded.dati, creata = now(), pubblicata = null`,
       [mese, p.id, JSON.stringify(out)]);
     res.json(await bozzaPl(mese));
@@ -1558,7 +1565,7 @@ module.exports = function sp(app, ctx) {
   async function bozzaPl(mese) {
     const { rows: [b] } = await q('select * from sp_plan_bozza where mese = $1', [mese]);
     if (!b) return { bozza: null };
-    const nomi = new Map([...(await persone()).map(p => [p.id, p.nome]), ...(await mediciPl()).map(m => [m.id, m.nome])]);
+    const nomi = new Map([...(await persone()).map(p => [p.id, p.nome]), ...(await personePl()).map(p => [p.id, p.nome]), ...(await mediciPl()).map(m => [m.id, m.nome])]);
     return { bozza: { ...b.dati, mese, creata: b.creata, pubblicata: b.pubblicata, nomi: Object.fromEntries(nomi) } };
   }
   app.get('/api/sp/admin/planning/bozza', needAd, wrap(async (req, res) => res.json(isM(req.query.mese) ? await bozzaPl(req.query.mese) : { bozza: null })));
