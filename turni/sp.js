@@ -794,20 +794,27 @@ module.exports = function sp(app, ctx) {
     const { rows: mt } = await q('select * from sp_mese where user_id = $1 and mese = any($2)', [uid, trim]);
     const sedi = persona?.sedi || [];
     const F = await fattSedi(sedi, mesiTrim(mese));
+    // incentivi su altre sedi (es. chi prende anche il bonus di un'altra sede): fatturato e target di quelle sedi
+    const FR = new Map(), chiaveS = r => Array.isArray(r.sedi) && r.sedi.length ? [...r.sedi].sort().join(',') : '';
+    for (const r of regole) { const k = chiaveS(r); if (k && !FR.has(k)) FR.set(k, await fattSedi(r.sedi, mesiTrim(mese))); }
+    const fDi = r => FR.get(chiaveS(r)) || F;
+    const nomiSede = FR.size ? new Map((await sch.sedi()).map(x => [x.id, x.nome])) : new Map();
+    const nomiS = r => (r.sedi || []).map(id => nomiSede.get(id)).filter(Boolean).join(' + ') || 'altra sede';
     // niente target personale (tolto): i bonus personali sono % sul fatturato personale, con concretizzazione e TMV se richiesti
     const usaPers = regole.some(r => r.tipo === 'perc' && (r.base === 'pers' || r.cond?.conc || r.cond?.tmv));
     let P = null, errPers = null;
     if (usaPers) { try { P = await crmPersonale(uid, trim); } catch (e) { errPers = 'CRM Commerciale non raggiungibile: ' + e.message; } }
-    const ul = m => F.mesi[m] || { fatt: 0, target: 0, dati: false };
+    const ulDi = (Fx, m) => Fx.mesi[m] || { fatt: 0, target: 0, dati: false }, ul = m => ulDi(F, m);
     const pers = m => P?.[m] || { fatt: 0, n: 0, na: 0, conc: 0, tmv: 0 };
     // valori del periodo (mese o trimestre fino a questo mese)
-    const periodo = ms => ({ ulF: ms.reduce((t, m) => t + ul(m).fatt, 0), ulT: ms.reduce((t, m) => t + ul(m).target, 0),
+    const periodo = (ms, Fx = F) => ({ ulF: ms.reduce((t, m) => t + ulDi(Fx, m).fatt, 0), ulT: ms.reduce((t, m) => t + ulDi(Fx, m).target, 0),
       pF: ms.reduce((t, m) => t + pers(m).fatt, 0),
       conc: (n => n ? ms.reduce((t, m) => t + pers(m).na, 0) / n * 100 : 0)(ms.reduce((t, m) => t + pers(m).n, 0)),
       tmv: (na => na ? ms.reduce((t, m) => t + pers(m).fatt, 0) / na : 0)(ms.reduce((t, m) => t + pers(m).na, 0)) });
-    const calcola = (r, v) => {
+    const calcola = (r, ms) => {
+      const v = periodo(ms, fDi(r)), altre = fDi(r) !== F;
       const c = r.cond || {}, motivi = [];
-      if (c.ul) { if (!v.ulT) motivi.push('manca il target della sede'); else if (v.ulF < v.ulT * c.ul) motivi.push(`${F.sedi.length > 1 ? 'area' : 'sede'} al ${Math.round(v.ulF / v.ulT * 100)}% (serve ${Math.round(c.ul * 100)}%)`); }
+      if (c.ul) { if (!v.ulT) motivi.push('manca il target della sede'); else if (v.ulF < v.ulT * c.ul) motivi.push(`${altre ? nomiS(r) : F.sedi.length > 1 ? 'area' : 'sede'} al ${Math.round(v.ulF / v.ulT * 100)}% (serve ${Math.round(c.ul * 100)}%)`); }
       if (c.conc && v.conc < c.conc) motivi.push(`concretizzazione ${Math.round(v.conc)}% (serve ${c.conc}%)`);
       if (c.tmv && v.tmv < c.tmv) motivi.push(`TMV € ${Math.round(v.tmv).toLocaleString('it-IT')} (serve € ${c.tmv.toLocaleString('it-IT')})`);
       const base = r.base === 'pers' ? v.pF : v.ulF;
@@ -815,15 +822,14 @@ module.exports = function sp(app, ctx) {
     };
     // bonus del mese (regole mensili + voci a mano) di un mese qualsiasi del trimestre
     const bonusMese = m => {
-      const v = periodo([m]), man = (mt.find(y => y.mese === m)?.manuali) || {};
-      const voci = regole.filter(r => r.tipo === 'perc' && r.periodo === 'mese').map(r => ({ id: r.id, testo: r.testo, regola: spiegaRegola(r), ...calcola(r, v) }))
+      const man = (mt.find(y => y.mese === m)?.manuali) || {};
+      const voci = regole.filter(r => r.tipo === 'perc' && r.periodo === 'mese').map(r => ({ id: r.id, testo: r.testo, regola: spiegaRegola(r) + (fDi(r) !== F ? ` · ${nomiS(r)}` : ''), ...calcola(r, [m]) }))
         .concat(regole.filter(r => r.tipo === 'manuale').map(r => ({ id: r.id, testo: r.testo, regola: 'Importo scritto dall’amministrazione', manuale: true, importo: r2(man[r.id] || 0), ok: true })));
       return { voci, totale: r2(voci.reduce((t, x) => t + x.importo, 0)), malus: !!mt.find(y => y.mese === m)?.malus };
     };
     const bm = bonusMese(mese), malus = !!mm?.malus;
     // trimestre: si paga a fine trimestre; si tolgono i bonus mensili annullati dal malus nei mesi del trimestre
-    const vT = periodo(trim);
-    const vociT = regole.filter(r => r.tipo === 'perc' && r.periodo === 'trim').map(r => ({ id: r.id, testo: r.testo, regola: spiegaRegola(r), ...calcola(r, vT) }));
+    const vociT = regole.filter(r => r.tipo === 'perc' && r.periodo === 'trim').map(r => ({ id: r.id, testo: r.testo, regola: spiegaRegola(r) + (fDi(r) !== F ? ` · ${nomiS(r)}` : ''), ...calcola(r, trim) }));
     const lordoT = r2(vociT.reduce((t, x) => t + x.importo, 0));
     const annullati = r2(trim.reduce((t, m) => { const b = bonusMese(m); return t + (b.malus ? b.totale : 0); }, 0));
     const trimestre = vociT.length ? { voci: vociT, lordo: lordoT, annullati, importo: fineTrim ? r2(Math.max(0, lordoT - annullati)) : 0, maturato: r2(Math.max(0, lordoT - annullati)), fineTrim,
@@ -1817,7 +1823,8 @@ module.exports = function sp(app, ctx) {
       const perc = numOk(r.perc); if (perc == null || perc < 0 || perc > 100) throw Object.assign(new Error(`«${testo || 'incentivo'}»: scrivi la percentuale.`), { status: 400 });
       const c = {}, ul = numOk(r.cond?.ul), co = numOk(r.cond?.conc), tm = numOk(r.cond?.tmv);
       if (ul) c.ul = ul > 5 ? ul / 100 : ul; if (co) c.conc = co; if (tm) c.tmv = tm;
-      return { id: 'r' + (i + 1), tipo, testo: testo || 'Incentivo', perc, base: r.base === 'pers' ? 'pers' : 'ul', periodo: r.periodo === 'trim' ? 'trim' : 'mese', ...(Object.keys(c).length ? { cond: c } : {}) };
+      const sedi = r.base === 'pers' ? [] : (Array.isArray(r.sedi) ? r.sedi : [r.sedi]).map(x => str(x, 64)).filter(Boolean).slice(0, 10);   // vuoto = le sedi della persona
+      return { id: 'r' + (i + 1), tipo, testo: testo || 'Incentivo', perc, base: r.base === 'pers' ? 'pers' : 'ul', periodo: r.periodo === 'trim' ? 'trim' : 'mese', ...(sedi.length ? { sedi } : {}), ...(Object.keys(c).length ? { cond: c } : {}) };
     });
   }
   const testoRegole = rr => (rr || []).map(r => `${r.testo}: ${r.tipo === 'manuale' ? 'a mano' : PX.spiega(r)}`).join('\n');

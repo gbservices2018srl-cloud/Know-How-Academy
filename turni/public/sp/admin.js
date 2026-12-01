@@ -739,17 +739,19 @@ let GMESE = null, GAPERTO = null;
 /* ---------- Piano incentivi: netto (13ª e 14ª incluse) e incentivi lordi per figura; accordi personali ---------- */
 const NOTA_NETTO = '<span class="tag" style="background:#fff4e0;color:#92400e;font-size:11px">netto, 13ª e 14ª incluse</span>';
 const NOTA_LORDO = '<span class="tag" style="background:#fff4e0;color:#92400e;font-size:11px">lordo</span>';
+let SEDI_INC = {};
 let PI = { seg: 'piani', vista: null, sel: null, q: '', sede: '', fig: '', personali: null, nuovo: { nome: '', lega: '' } };
 const eurI = n => n == null ? '—' : Number(n).toLocaleString('it-IT', { minimumFractionDigits: 0, maximumFractionDigits: 2, useGrouping: 'always' }) + ' €';
 // righe di incentivi modificabili (ogni voce: nome, tipo, %, su che fatturato, quando, condizioni)
 function righeIncentivi(rr){
   const pc = v => v != null ? String(Math.round(v * 1000) / 10).replace('.', ',') : '';
-  return `<div class="tw"><table class="t" id="piReg"><thead><tr><th>Incentivo ${NOTA_LORDO}</th><th>Tipo</th><th>%</th><th>Su fatturato</th><th>Quando</th><th>Se sede ≥ % target</th><th></th></tr></thead><tbody>
+  return `<div class="tw"><table class="t" id="piReg"><thead><tr><th>Incentivo ${NOTA_LORDO}</th><th>Tipo</th><th>%</th><th>Su fatturato</th><th>Di quale sede</th><th>Quando</th><th>Se sede ≥ % target</th><th></th></tr></thead><tbody>
     ${rr.map(r => `<tr class="piR" data-extra='${esc(JSON.stringify({ conc: r.cond?.conc ?? null, tmv: r.cond?.tmv ?? null }))}'>
       <td><input class="piT" value="${esc(r.testo || '')}" placeholder="es. Bonus sede" style="min-width:140px"></td>
       <td><select class="piK"><option value="perc" ${r.tipo !== 'manuale' ? 'selected' : ''}>% del fatturato</option><option value="manuale" ${r.tipo === 'manuale' ? 'selected' : ''}>A mano ogni mese</option></select></td>
       <td><input class="piP" inputmode="decimal" value="${r.perc != null ? String(r.perc).replace('.', ',') : ''}" style="width:70px"></td>
       <td><select class="piB"><option value="ul" ${r.base !== 'pers' ? 'selected' : ''}>della sede</option><option value="pers" ${r.base === 'pers' ? 'selected' : ''}>personale</option></select></td>
+      <td><select class="piSd" title="Vale per «della sede»: di base le sedi della persona, oppure un'altra sede"><option value="">le sue sedi</option>${Object.entries(SEDI_INC).map(([id, n]) => `<option value="${id}" ${(r.sedi || [])[0] === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></td>
       <td><select class="piM"><option value="mese" ${r.periodo !== 'trim' ? 'selected' : ''}>ogni mese</option><option value="trim" ${r.periodo === 'trim' ? 'selected' : ''}>ogni trimestre</option></select></td>
       <td><input class="piU" inputmode="decimal" placeholder="—" value="${pc(r.cond?.ul)}" style="width:70px"></td>
       <td><button class="btn small danger" data-pirm>Togli</button></td></tr>`).join('')}</tbody></table></div>
@@ -758,10 +760,11 @@ function righeIncentivi(rr){
 }
 function leggiIncentivi(h){
   return [...h.querySelectorAll('.piR')].map(tr => { const ex = JSON.parse(tr.dataset.extra || '{}'), v = c => tr.querySelector(c).value.trim();
-    return { testo: v('.piT'), tipo: v('.piK'), perc: v('.piP'), base: v('.piB'), periodo: v('.piM'), cond: { ul: v('.piU'), conc: ex.conc, tmv: ex.tmv } }; });
+    return { testo: v('.piT'), tipo: v('.piK'), perc: v('.piP'), base: v('.piB'), sedi: v('.piSd') ? [v('.piSd')] : [], periodo: v('.piM'), cond: { ul: v('.piU'), conc: ex.conc, tmv: ex.tmv } }; });
 }
 async function pianoIncentivi(h){
   let D; try { D = await api('GET', '/api/sp/admin/piano-incentivi'); } catch (e) { h.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`; return; }
+  SEDI_INC = D.sediNomi || {};
   const figDi = id => D.figure.find(f => f.id === id), sn = id => D.sediNomi[id] || '', nomeP = id => D.persone.find(p => p.id === id)?.nome || '';
   const figDiPiano = pi => pi.pianoCrescita ? D.figure.filter(f => f.tipo === 'liv' && f.pianoCrescita === pi.pianoCrescita) : D.figure.filter(f => f.tipo === 'fig' && f.pinc === pi.id);
   const tagP = pi => pi.pianoCrescita ? `<span class="tag ok">🔗 legato a «${esc(pi.pianoCrescitaNome)}»</span>` : '<span class="tag">libero</span>';
@@ -833,7 +836,7 @@ async function pianoIncentivi(h){
       <label class="f" style="max-width:260px">Netto mensile ${NOTA_NETTO}<input id="piNet" inputmode="decimal" value="${p.nettoMan ?? ''}" placeholder="come la figura: ${esc(f.netto != null ? eurI(f.netto) : f.nettoTesto || '—')}"></label>
       <h4 style="margin:16px 0 6px">Incentivi</h4>
       <div class="chips" style="margin-bottom:8px"><button class="chip" data-pipers2="0" aria-pressed="${!PI.personali}">Come la figura</button><button class="chip" data-pipers2="1" aria-pressed="${!!PI.personali}">Accordo personale</button></div>
-      ${PI.personali ? righeIncentivi(p.regoleMan || f.regole) : `<ul class="small" style="margin:0;padding-left:18px">${f.regole.map(r => `<li><b>${esc(r.testo)}</b> ${NOTA_LORDO} — ${esc(r.tipo === 'manuale' ? 'a mano ogni mese' : r.spiega)}</li>`).join('') || '<li class="muted">Nessun incentivo per questa figura.</li>'}</ul>`}
+      ${PI.personali ? righeIncentivi(p.regoleMan || f.regole) : `<ul class="small" style="margin:0;padding-left:18px">${f.regole.map(r => `<li><b>${esc(r.testo)}</b> ${NOTA_LORDO} — ${esc(r.tipo === 'manuale' ? 'a mano ogni mese' : r.spiega + ((r.sedi || []).length ? ' · ' + r.sedi.map(x => SEDI_INC[x] || '').filter(Boolean).join(' + ') : ''))}</li>`).join('') || '<li class="muted">Nessun incentivo per questa figura.</li>'}</ul>`}
       ${p.variabileMan && !p.regoleMan ? `<p class="muted xs" style="margin-top:8px">Accordo scritto prima (in testo): ${esc(p.variabileMan)}</p>` : ''}
       <div class="row" style="margin-top:14px;gap:8px"><button class="btn" data-picome>Torna come la figura</button><span class="grow"></span><button class="btn primary" data-pisavepers>Salva accordo</button></div></div>`;
   };
