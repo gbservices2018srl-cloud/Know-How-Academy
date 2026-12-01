@@ -175,7 +175,18 @@ function genera(st) {
     const h = durata(t);
     const ok = aso.filter(p => p.sedi.includes(t.sede) && !assente(p.id, t.giorno) && resto(p, t.giorno) >= h && minGiorno(p.id, t.giorno) + h <= 480
       && delGiorno(p.id, t.giorno).every(x => x.sede === t.sede && !sovrap(x, t)));
-    if (!ok.length) { if (t.ruolo === 'Igienista') continue; scoperti.push({ giorno: t.giorno, sede: t.sede, ruolo: 'ASO', chi: t.user, da: t.da, a: t.a, motivo: `nessuna ASO libera per ${nomeDi(t.user)}` }); continue; }
+    if (!ok.length && t.ruolo === 'Igienista') {
+      // all'igienista va comunque una ASO libera, anche solo per le ore che le restano (dall'inizio del turno)
+      const parz = aso.filter(p => p.sedi.includes(t.sede) && !assente(p.id, t.giorno) && delGiorno(p.id, t.giorno).every(x => x.sede === t.sede && !sovrap(x, t)))
+        .map(p => ({ p, hh: Math.floor(Math.min(resto(p, t.giorno), 480 - minGiorno(p.id, t.giorno), h) / 30) * 30 })).filter(x => x.hh >= 120).sort((x, y) => y.hh - x.hh)[0];
+      if (parz) {
+        const d0 = min(t.da), pz = parz.hh > 240 ? 60 : 0;
+        turni.push({ user: parz.p.id, giorno: t.giorno, sede: t.sede, da: t.da, a: hm(Math.min(min(t.a), d0 + parz.hh + pz)), pausa: pz, ruolo: 'ASO', riunito: t.riunito, con: t.user });
+        usa(parz.p.id, t.giorno, parz.hh);
+      }
+      continue;
+    }
+    if (!ok.length) { scoperti.push({ giorno: t.giorno, sede: t.sede, ruolo: 'ASO', chi: t.user, da: t.da, a: t.a, motivo: `nessuna ASO libera per ${nomeDi(t.user)}` }); continue; }
     const k = [t.user, t.sede, t.riunito].join('|');
     const punti = p => (ultima.get(k) === p.id ? 1000 : 0) + (delGiorno(p.id, t.giorno).length ? 300 : 0) - p.sedi.length * 50 + resto(p, t.giorno) / 60;
     const p = ok.sort((x, y) => punti(y) - punti(x))[0];
@@ -245,6 +256,13 @@ function genera(st) {
       turni.push({ user: p.id, giorno: g, sede, ...t, ruolo: p.figura });
       usa(p.id, g, durata(t));
     }
+  }
+
+  // igienista ancora senza ASO: si affianca la ASO che a quell'ora è in turno nella stessa sede senza un medico
+  for (const t of turni.filter(t => t.ruolo === 'Igienista')) {
+    if (turni.some(x => x.ruolo === 'ASO' && x.giorno === t.giorno && (x.con === t.user || (x.conAltri || []).includes(t.user)))) continue;
+    const x = turni.find(x => x.ruolo === 'ASO' && !x.con && x.sede === t.sede && x.giorno === t.giorno && sovrap(x, t));
+    if (x) { x.con = t.user; x.riunito = t.riunito; }
   }
 
   /* 5) libere rispetto alle 40 ore (solo da vedere, non sono turni): chi ha meno di 40 ore, sempre a blocchi di 4 ore
