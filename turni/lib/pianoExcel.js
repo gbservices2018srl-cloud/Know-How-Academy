@@ -48,7 +48,6 @@ function spiega(r) {
   const c = r.cond || {}, pz = [];
   const t = (k, n) => k === 1 ? `a target ${n}` : `a overtarget +${Math.round((k - 1) * 100)}% ${n}`;
   if (c.ul) pz.push(t(c.ul, 'della sede'));
-  if (c.pers) pz.push(t(c.pers, 'personale'));
   if (c.conc) pz.push(`concretizzazione ≥ ${c.conc}%`);
   if (c.tmv) pz.push(`TMV ≥ € ${c.tmv.toLocaleString('it-IT')}`);
   return `${String(r.perc).replace('.', ',')}% del fatturato ${r.base === 'pers' ? 'personale' : 'della sede'} ${r.periodo === 'trim' ? 'del trimestre' : 'del mese'}${pz.length ? ' · ' + pz.join(' e ') : ' · sempre'}`;
@@ -91,5 +90,4 @@ async function leggi(buf, nomeFile) {
 }
 
 // per i piani già caricati: la condizione del fisso letta dalle note del piano
-function condFissoDaNote(note, ruolo) { return String(note || '').split('\n').some(r => { const i = r.indexOf(':'); return i > 0 && normRuolo(r.slice(0, i)) === normRuolo(ruolo) && /solo se non si raggiunge il target personale/i.test(r.slice(i)); }) ? 'senza_target_pers' : ''; }
-module.exports = { leggi, regoleDa, spiega, normRuolo, numero, condFissoDaNote };
+module.exports = { leggi, regoleDa, spiega, normRuolo, numero };

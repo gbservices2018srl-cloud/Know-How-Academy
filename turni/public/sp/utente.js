@@ -398,8 +398,7 @@ function vistaGuadagni(mesi){
           ${d.trovata ? `${bar(d.pct)}<div class="xs muted" style="margin-top:3px">Target ${eurU(d.target)}${d.pct != null ? ' · ' + d.pct + '%' : ''}</div>` : ''}</div>`).join('')}</div>` : ''}
 </div>
       ${P ? `<div><span class="xs muted" style="font-weight:800;text-transform:uppercase">Il tuo fatturato personale</span>
-        <div style="font:800 24px var(--f-display);margin-top:2px">${eurU(P.fatt)}</div>${bar(P.pct)}
-        <div class="xs muted" style="margin-top:4px">Target personale ${eurU(P.target)} (${String(P.targetPerc).replace('.', ',')}% del target ${s.area ? 'di area' : 'della sede'})${P.pct != null ? ' · ' + P.pct + '%' : ''}</div>
+        <div style="font:800 24px var(--f-display);margin-top:2px">${eurU(P.fatt)}</div>
         <div class="kv" style="margin-top:8px"><span>Preventivi accettati</span><b>${P.na} di ${P.n}</b></div>
         <div class="kv"><span>Concretizzazione</span><b>${String(P.conc).replace('.', ',')}%</b></div><div class="kv"><span>TMV</span><b>${eurU(P.tmv)}</b></div>
         ${P.errore ? `<p class="xs muted">${esc(P.errore)}</p>` : ''}</div>` : ''}</div></div>

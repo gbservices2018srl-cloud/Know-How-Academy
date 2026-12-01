@@ -646,7 +646,6 @@ function gestionePiani(h, r, ricarica){
               <button class="btn small" data-pesu="${i}" title="Sposta su" ${i ? '' : 'disabled'}>↑</button><button class="btn small danger" data-pevl="${i}" title="Togli il livello">×</button></div>
             <div ${ap ? '' : 'hidden'} style="margin-top:10px;display:grid;gap:8px">
               <label class="f">Fisso<input type="text" class="fisso" value="${esc(l.fisso)}" placeholder="es. 1530"></label>
-              <label class="row small" style="gap:8px"><input type="checkbox" class="fcond" ${l.fissoCond === 'senza_target_pers' ? 'checked' : ''}> Il fisso spetta solo se non raggiunge il target personale</label>
               <label class="f">Variabile <span class="muted xs">· una voce per riga, es. «0,3% sul fatturato mensile a target»</span>${ta('variabile', l.variabile, 'es. 0,25% SUL FATTURATO MENSILE A TARGET', 4)}</label>
               <b class="small">Obiettivi (hard skill)</b>
               ${(l.obiettivi || []).map((o, j) => `<div data-peo="${j}" style="border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--surface);display:grid;gap:6px">
@@ -659,7 +658,7 @@ function gestionePiani(h, r, ricarica){
       const leggi = () => {
         P.nome = h.querySelector('#peNome').value; P.contratto = h.querySelector('#peContr').value;
         h.querySelectorAll('[data-pel]').forEach(el => { const l = P.livelli[+el.dataset.pel], v = c => el.querySelector('.' + c).value;
-          l.ruolo = v('ruolo'); l.fisso = v('fisso'); l.variabile = v('variabile'); l.fissoCond = el.querySelector('.fcond').checked ? 'senza_target_pers' : '';
+          l.ruolo = v('ruolo'); l.fisso = v('fisso'); l.variabile = v('variabile'); l.fissoCond = '';
           el.querySelectorAll('[data-peo]').forEach(oe => { const o = l.obiettivi[+oe.dataset.peo], w = c => oe.querySelector('.' + c).value; o.testo = w('testo'); o.sotto = w('sotto'); o.soft = w('soft'); o.scuola = w('scuola'); }); });
       };
       draw();
@@ -751,7 +750,7 @@ const eurI = n => n == null ? '—' : Number(n).toLocaleString('it-IT', { minimu
 // righe di incentivi modificabili (ogni voce: nome, tipo, %, su che fatturato, quando, condizioni)
 function righeIncentivi(rr){
   const pc = v => v != null ? String(Math.round(v * 1000) / 10).replace('.', ',') : '';
-  return `<div class="tw"><table class="t" id="piReg"><thead><tr><th>Incentivo ${NOTA_LORDO}</th><th>Tipo</th><th>%</th><th>Su fatturato</th><th>Quando</th><th>Se sede ≥ % target</th><th>Se personale ≥ % target</th><th></th></tr></thead><tbody>
+  return `<div class="tw"><table class="t" id="piReg"><thead><tr><th>Incentivo ${NOTA_LORDO}</th><th>Tipo</th><th>%</th><th>Su fatturato</th><th>Quando</th><th>Se sede ≥ % target</th><th></th></tr></thead><tbody>
     ${rr.map(r => `<tr class="piR" data-extra='${esc(JSON.stringify({ conc: r.cond?.conc ?? null, tmv: r.cond?.tmv ?? null }))}'>
       <td><input class="piT" value="${esc(r.testo || '')}" placeholder="es. Bonus sede" style="min-width:140px"></td>
       <td><select class="piK"><option value="perc" ${r.tipo !== 'manuale' ? 'selected' : ''}>% del fatturato</option><option value="manuale" ${r.tipo === 'manuale' ? 'selected' : ''}>A mano ogni mese</option></select></td>
@@ -759,14 +758,13 @@ function righeIncentivi(rr){
       <td><select class="piB"><option value="ul" ${r.base !== 'pers' ? 'selected' : ''}>della sede</option><option value="pers" ${r.base === 'pers' ? 'selected' : ''}>personale</option></select></td>
       <td><select class="piM"><option value="mese" ${r.periodo !== 'trim' ? 'selected' : ''}>ogni mese</option><option value="trim" ${r.periodo === 'trim' ? 'selected' : ''}>ogni trimestre</option></select></td>
       <td><input class="piU" inputmode="decimal" placeholder="—" value="${pc(r.cond?.ul)}" style="width:70px"></td>
-      <td><input class="piQ" inputmode="decimal" placeholder="—" value="${pc(r.cond?.pers)}" style="width:70px"></td>
       <td><button class="btn small danger" data-pirm>Togli</button></td></tr>`).join('')}</tbody></table></div>
     <button class="btn small" data-piadd style="margin-top:8px">+ Aggiungi incentivo</button>
     <p class="muted xs" style="margin:6px 0 0">Condizioni vuote = l'incentivo spetta sempre. 100 = a target, 110 = overtarget +10%.</p>`;
 }
 function leggiIncentivi(h){
   return [...h.querySelectorAll('.piR')].map(tr => { const ex = JSON.parse(tr.dataset.extra || '{}'), v = c => tr.querySelector(c).value.trim();
-    return { testo: v('.piT'), tipo: v('.piK'), perc: v('.piP'), base: v('.piB'), periodo: v('.piM'), cond: { ul: v('.piU'), pers: v('.piQ'), conc: ex.conc, tmv: ex.tmv } }; });
+    return { testo: v('.piT'), tipo: v('.piK'), perc: v('.piP'), base: v('.piB'), periodo: v('.piM'), cond: { ul: v('.piU'), conc: ex.conc, tmv: ex.tmv } }; });
 }
 async function pianoIncentivi(h){
   let D; try { D = await api('GET', '/api/sp/admin/piano-incentivi'); } catch (e) { h.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`; return; }
@@ -787,7 +785,6 @@ async function pianoIncentivi(h){
       h.innerHTML = seg + `<button class="btn small" data-piback style="margin-bottom:10px">← Tutte le figure</button><div class="card"><h3 style="margin:0">${esc(f.ruolo)} <span class="muted small">· ${esc(f.piano)}</span></h3>
         <p class="muted small" style="margin:4px 0 12px">Valori di base: valgono per le ${f.persone} persone con questo ruolo, salvo accordi personali.</p>
         <label class="f" style="max-width:260px">Netto mensile ${NOTA_NETTO}<input id="piNet" inputmode="decimal" value="${f.netto ?? ''}" placeholder="${esc(f.nettoTesto || 'es. 1450')}"></label>
-        ${f.fissoCond === 'senza_target_pers' ? '<p class="muted xs" style="margin:4px 0 0">Il netto spetta solo se il target personale del mese non è raggiunto (dal piano).</p>' : ''}
         <h4 style="margin:16px 0 6px">Incentivi</h4>${righeIncentivi(f.regole)}
         <div class="row" style="margin-top:12px"><span class="grow"></span><button class="btn primary" data-pisavefig>Salva</button></div></div>`;
       return;
@@ -847,7 +844,7 @@ async function guadagniAdmin(h){
     return `<tr><td><b>${esc(x.nome)}</b><br><span class="xs muted">${esc(x.ruolo || '')} · ${esc(x.piano)}</span></td>
       <td class="small">${s.errore ? `<span class="muted xs">${esc(s.errore)}</span>` : `${s.area ? '<b>Area</b> · ' : ''}${esc((s.nomi || []).join(', '))}<br>${eu(s.fatturato)}${s.pct != null ? ` · <b>${s.pct}%</b>` : ''}
         ${(s.dettaglio || []).map(d => `<br><span class="xs muted">${esc(d.nome)}: ${d.trovata ? eu(d.fatturato) + (d.pct != null ? ' · ' + d.pct + '%' : '') : 'non trovata'}</span>`).join('')}`}</td>
-      <td class="small">${x.personale ? `${eu(x.personale.fatt)} · <b>${x.personale.pct ?? '—'}%</b><br><span class="xs muted">target ${String(x.personale.targetPerc).replace('.', ',')}%</span>` : '—'}</td>
+      <td class="small">${x.personale ? eu(x.personale.fatt) : '—'}</td>
       <td style="text-align:right">${eu(x.fisso)}${x.fissoMan != null || x.variabileMan ? '<br><span class="xs muted">accordi modificati</span>' : ''}</td><td style="text-align:right">${eu(x.bonusPagato)}</td>
       <td style="text-align:right">${x.trimestre ? (x.trimestre.fineTrim ? eu(x.trimestre.importo) : `<span class="xs muted">maturato ${eu(x.trimestre.maturato)}</span>`) : '—'}</td>
       <td>${x.malus ? `<span class="tag no" title="${esc(x.malusNota)}">Malus</span>` : '—'}</td><td style="text-align:right;font-weight:800">${eu(x.totale)}</td>
@@ -857,7 +854,6 @@ async function guadagniAdmin(h){
           ${b.manuale ? `<input type="text" inputmode="decimal" data-man="${b.id}" value="${b.importo || ''}" placeholder="€" style="width:110px">` : `<b>${eu(b.importo)}</b>`}</div>`).join('') || '<div class="small muted">Nessun bonus nel ruolo.</div>'}</div>
         <label class="row" style="gap:8px"><input type="checkbox" id="gMal" ${x.malus ? 'checked' : ''}><b class="small">Malus questo mese</b> <span class="xs muted">(annulla i bonus del mese e la stessa cifra si toglie dal trimestre)</span></label>
         <label class="f">Motivo del malus <span class="xs muted">· lo legge la persona</span><textarea id="gMalN" rows="2">${esc(x.malusNota || '')}</textarea></label>
-        ${x.personale ? `<label class="f" style="max-width:260px">Target personale (% del target della sede)<input type="text" inputmode="decimal" id="gTp" value="${x.personale.targetPerc}" placeholder="35"></label>` : ''}
         <div style="border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--surface)"><b class="small">Accordi presi con ${esc(x.nome)}</b> <span class="xs muted">· arrivano dal piano di crescita (${esc(x.ruolo || '')}); se li cambi qui valgono per questa persona, anche nel calcolo dei bonus</span>
           <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-start;margin-top:8px"><label class="f" style="max-width:200px">Netto (€ al mese, 13ª e 14ª incluse)<input type="text" inputmode="decimal" id="gFi" value="${x.fissoMan ?? x.fissoLivello ?? ''}" data-orig="${x.fissoLivello ?? ''}"></label>
             <label class="f grow">Variabile <span class="xs muted">· una voce per riga</span><textarea id="gVa" rows="4" data-orig="${esc(x.variabileLivello || '')}">${esc(x.variabileMan ?? x.variabileLivello ?? '')}</textarea></label></div>
@@ -882,7 +878,7 @@ async function guadagniAdmin(h){
       const uid = sv.dataset.gsalva, man = {}; h.querySelectorAll('[data-man]').forEach(i => { if (i.value.trim()) man[i.dataset.man] = i.value; });
       sv.disabled = true;
       try {
-        await api('PUT', `/api/sp/admin/mese/${uid}`, {mese: GMESE, malus: $('#gMal').checked, malusNota: $('#gMalN').value, targetPerc: $('#gTp')?.value ?? '', manuali: man});
+        await api('PUT', `/api/sp/admin/mese/${uid}`, {mese: GMESE, malus: $('#gMal').checked, malusNota: $('#gMalN').value, manuali: man});
         const fi = $('#gFi'), va = $('#gVa'), norm = v => String(v || '').replace(/\r/g, '').trim(), fN = v => String(v).replace(/\s|€/g, '').replace(',', '.');
         await api('PUT', `/api/sp/admin/perf/${uid}/compenso`, {fisso: fN(fi.value) === fN(fi.dataset.orig) ? '' : fi.value, variabile: norm(va.value) === norm(va.dataset.orig) ? '' : va.value});
         toast('Salvato.'); GAPERTO = null; guadagniAdmin(h);

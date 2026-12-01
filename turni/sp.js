@@ -711,18 +711,12 @@ module.exports = function sp(app, ctx) {
       valore: Math.round(valore * 100) / 100, testo: { fatturato: eur(s.fatturato), target: s.target ? eur(s.target) : '—', valore: eur(valore) } };
   }
 
-  // piani già caricati da Excel: la condizione del fisso si legge dalle note (una volta sola: poi vale quella salvata)
-  setTimeout(async () => { try { await migrate();
-    const { rows } = await q(`select l.id, l.ruolo, p.note from sp_livelli l join sp_piani p on p.id = l.piano_id where l.fisso_cond is null and p.note <> ''`);
-    for (const r of rows) await q('update sp_livelli set fisso_cond = $2 where id = $1', [r.id, require('./lib/pianoExcel').condFissoDaNote(r.note, r.ruolo)]);
-  } catch (e) { console.warn('Condizione del fisso:', e.message); } }, 5000);
 
   /* ---------- guadagni: fisso + bonus del mese e del trimestre, malus, fatturato personale (CRM) ---------- */
   // Regole del livello (dal piano Excel): { tipo: 'perc'|'manuale'|'nota', perc, base: 'ul'|'pers', periodo: 'mese'|'trim', cond: { ul, pers, conc, tmv } }
   // ul/pers in cond = moltiplicatore del target (1 = a target, 1.15 = overtarget +15%). Fatturato della sede: lordo, da Gestione finanziaria.
   // Target personale = % (35 di base, l'amministratore la cambia mese per mese) del target della sede.
   // Malus: azzera i bonus del mese; la stessa cifra si toglie dal bonus del trimestre.
-  const TARGET_PERS = 35;
   const meseOra = () => new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Rome' })).toISOString().slice(0, 7);
   const meseAdd = (m, d) => { const [a, b] = m.split('-').map(Number), x = new Date(Date.UTC(a, b - 1 + d, 15)); return x.toISOString().slice(0, 7); };
   const meseNome = m => new Date(m + '-15').toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
@@ -775,23 +769,20 @@ module.exports = function sp(app, ctx) {
     const { rows: mt } = await q('select * from sp_mese where user_id = $1 and mese = any($2)', [uid, trim]);
     const sedi = persona?.sedi || [];
     const F = await fattSedi(sedi, mesiTrim(mese));
-    const condFisso = livello?.fissoCond === 'senza_target_pers' && perfRow?.fisso_man == null;
-    const usaPers = condFisso || regole.some(r => r.tipo === 'perc' && (r.base === 'pers' || r.cond?.pers || r.cond?.conc || r.cond?.tmv));
+    // niente target personale (tolto): i bonus personali sono % sul fatturato personale, con concretizzazione e TMV se richiesti
+    const usaPers = regole.some(r => r.tipo === 'perc' && (r.base === 'pers' || r.cond?.conc || r.cond?.tmv));
     let P = null, errPers = null;
     if (usaPers) { try { P = await crmPersonale(uid, trim); } catch (e) { errPers = 'CRM Commerciale non raggiungibile: ' + e.message; } }
-    const tPerc = m => { const x = mt.find(y => y.mese === m); return x?.target_perc != null ? Number(x.target_perc) : TARGET_PERS; };
     const ul = m => F.mesi[m] || { fatt: 0, target: 0, dati: false };
     const pers = m => P?.[m] || { fatt: 0, n: 0, na: 0, conc: 0, tmv: 0 };
-    const tPers = m => r2(ul(m).target * tPerc(m) / 100);
     // valori del periodo (mese o trimestre fino a questo mese)
     const periodo = ms => ({ ulF: ms.reduce((t, m) => t + ul(m).fatt, 0), ulT: ms.reduce((t, m) => t + ul(m).target, 0),
-      pF: ms.reduce((t, m) => t + pers(m).fatt, 0), pT: ms.reduce((t, m) => t + tPers(m), 0),
+      pF: ms.reduce((t, m) => t + pers(m).fatt, 0),
       conc: (n => n ? ms.reduce((t, m) => t + pers(m).na, 0) / n * 100 : 0)(ms.reduce((t, m) => t + pers(m).n, 0)),
       tmv: (na => na ? ms.reduce((t, m) => t + pers(m).fatt, 0) / na : 0)(ms.reduce((t, m) => t + pers(m).na, 0)) });
     const calcola = (r, v) => {
       const c = r.cond || {}, motivi = [];
       if (c.ul) { if (!v.ulT) motivi.push('manca il target della sede'); else if (v.ulF < v.ulT * c.ul) motivi.push(`${F.sedi.length > 1 ? 'area' : 'sede'} al ${Math.round(v.ulF / v.ulT * 100)}% (serve ${Math.round(c.ul * 100)}%)`); }
-      if (c.pers) { if (!v.pT) motivi.push('manca il target personale'); else if (v.pF < v.pT * c.pers) motivi.push(`personale al ${Math.round(v.pF / v.pT * 100)}% (serve ${Math.round(c.pers * 100)}%)`); }
       if (c.conc && v.conc < c.conc) motivi.push(`concretizzazione ${Math.round(v.conc)}% (serve ${c.conc}%)`);
       if (c.tmv && v.tmv < c.tmv) motivi.push(`TMV € ${Math.round(v.tmv).toLocaleString('it-IT')} (serve € ${c.tmv.toLocaleString('it-IT')})`);
       const base = r.base === 'pers' ? v.pF : v.ulF;
@@ -814,12 +805,6 @@ module.exports = function sp(app, ctx) {
       mesi: trim, fine: meseNome(mesiTrim(mese)[2]) } : null;
     let fisso = perfRow?.fisso_man != null ? Number(perfRow.fisso_man) : livello?.fissoNum ?? null, fissoNota = '';
     const fissoAccordo = fisso;
-    // es. RAP Step 3: il fisso spetta solo se il target personale del mese NON è raggiunto
-    if (condFisso && fisso != null) {
-      const pf = pers(mese).fatt, pt = tPers(mese);
-      if (pt && pf >= pt) { fissoNota = `Target personale raggiunto: il fisso di ${fisso.toLocaleString('it-IT', { useGrouping: 'always' })} € di questo step non spetta.`; fisso = 0; }
-      else fissoNota = 'Il fisso spetta perché il target personale del mese non è raggiunto.';
-    }
     const u = ul(mese), bonusMeseNetto = malus ? 0 : bm.totale;
     const dati = {
       mese, nomeMese: meseNome(mese), ruolo: livello?.ruolo || '', aggiornato: new Date().toISOString(),
@@ -827,8 +812,8 @@ module.exports = function sp(app, ctx) {
         dettaglio: F.sedi.length > 1 ? F.sedi.map(x => { const v = x.mesi[mese] || { fatt: 0, target: 0 }; return { nome: x.nome, trovata: x.trovata, fatturato: r2(v.fatt), target: r2(v.target), pct: v.target ? Math.round(v.fatt / v.target * 100) : null }; }) : [],
         fatturato: r2(u.fatt), target: r2(u.target), pct: u.target ? Math.round(u.fatt / u.target * 100) : null,
         dati: u.dati, errore: F.errore },
-      personale: usaPers ? { ...pers(mese), target: tPers(mese), targetPerc: tPerc(mese), pct: tPers(mese) ? Math.round(pers(mese).fatt / tPers(mese) * 100) : null, errore: errPers } : null,
-      accordi: { fisso: fissoAccordo, condizione: condFisso ? 'solo se non raggiungi il target personale' : '', fissoTesto: perfRow?.fisso_man != null ? '' : livello?.fisso || '', variabile: accReg ? testoRegole(perfRow.regole_man) : accVar ? perfRow.variabile_man : livello?.variabile || '', modificati: perfRow?.fisso_man != null || accVar },
+      personale: usaPers ? { ...pers(mese), errore: errPers } : null,
+      accordi: { fisso: fissoAccordo, condizione: '', fissoTesto: perfRow?.fisso_man != null ? '' : livello?.fisso || '', variabile: accReg ? testoRegole(perfRow.regole_man) : accVar ? perfRow.variabile_man : livello?.variabile || '', modificati: perfRow?.fisso_man != null || accVar },
       fisso, fissoNota, bonus: bm.voci, bonusTotale: bm.totale, malus, malusNota: mm?.malus_nota || '', bonusPagato: bonusMeseNetto,
       trimestre, note: regole.filter(r => r.tipo === 'nota').map(r => r.testo),
       totale: r2((fisso || 0) + bonusMeseNetto + (trimestre?.importo || 0)),
@@ -888,7 +873,7 @@ module.exports = function sp(app, ctx) {
     const nomiSedi = new Map((await sch.sedi()).map(x => [x.id, x.nome]));
     // la tua situazione: contratto, sede, ore, fisso e variabile (quelli del livello, o quelli scritti dall'amministratore)
     const situazione = { contratto: per?.tipo === 'piva' ? 'Partita IVA' : per?.tipo === 'dip' ? 'CCNL' : '', sedi: (per?.sedi || []).map(x => nomiSedi.get(x)).filter(Boolean), ore: per?.ore ?? null,
-      fisso: rows[0].fisso_man != null ? Number(rows[0].fisso_man) : cur?.fissoNum ?? null, fissoTesto: rows[0].fisso_man != null ? '' : (cur?.fisso || '') + (cur?.fissoCond === 'senza_target_pers' ? ' · solo se non raggiungi il target personale' : ''), fissoMan: rows[0].fisso_man != null,
+      fisso: rows[0].fisso_man != null ? Number(rows[0].fisso_man) : cur?.fissoNum ?? null, fissoTesto: rows[0].fisso_man != null ? '' : (cur?.fisso || ''), fissoMan: rows[0].fisso_man != null,
       variabile: rows[0].variabile_man != null ? rows[0].variabile_man : cur?.variabile || '', variabileMan: rows[0].variabile_man != null };
     const { rows: [ip] } = await q('select valori, il from sp_iprofile where user_id = $1', [uid]);
     return { verificatore: per?.figura === 'RUL' ? 'manager' : 'RUL', iprofile: ip ? { valori: ip.valori, il: ip.il } : null, consigli: require('./lib/consigliIprofile').consigli(ip?.valori), piano: piano.nome, pianoId: piano.id, daExcel, intestazioni: piano.intestazioni, righe, situazione, livello: rows[0].livello_n, ruolo: cur?.ruolo || '', attuale: comp(cur), regole: (await sch.imp('sp_regole')) || '',
@@ -1778,13 +1763,12 @@ module.exports = function sp(app, ctx) {
     const mese = str(req.body.mese, 7), uid = str(req.params.uid, 64); if (!/^\d{4}-\d{2}$/.test(mese)) return bad(res, 400, 'Mese non valido.');
     const b = req.body, malus = !!b.malus, nota = str(b.malusNota, 500);
     if (malus && !nota) return bad(res, 400, 'Scrivi il motivo del malus: lo legge la persona.');
-    const tp = b.targetPerc === '' || b.targetPerc == null ? null : Number(String(b.targetPerc).replace(',', '.'));
-    if (tp != null && !(tp >= 0 && tp <= 100)) return bad(res, 400, 'Target personale: una percentuale da 0 a 100.');
     const man = {}; for (const [k, v] of Object.entries(b.manuali || {})) { const n = Number(String(v ?? '').replace(/\s|€/g, '').replace(',', '.')); if (/^r\d+$/.test(k) && isFinite(n) && n >= 0) man[k] = r2(n); }
     const me = await io(req);
-    await q(`insert into sp_mese (user_id, mese, malus, malus_nota, target_perc, manuali, aggiornato, da) values ($1,$2,$3,$4,$5,$6,now(),$7)
-      on conflict (user_id, mese) do update set malus = excluded.malus, malus_nota = excluded.malus_nota, target_perc = excluded.target_perc, manuali = excluded.manuali, aggiornato = now(), da = excluded.da`,
-      [uid, mese, malus, malus ? nota : '', tp, JSON.stringify(man), me.nome]);
+    // (il vecchio target personale in % resta salvato com'era, ma non si usa più)
+    await q(`insert into sp_mese (user_id, mese, malus, malus_nota, manuali, aggiornato, da) values ($1,$2,$3,$4,$5,now(),$6)
+      on conflict (user_id, mese) do update set malus = excluded.malus, malus_nota = excluded.malus_nota, manuali = excluded.manuali, aggiornato = now(), da = excluded.da`,
+      [uid, mese, malus, malus ? nota : '', JSON.stringify(man), me.nome]);
     if (malus) avvisa([uid], { title: 'Malus del mese', body: `${meseNome(mese)}: ${nota}`.slice(0, 160), url: '/?sez=perf' });
     res.json({ ok: true });
   }));
@@ -1805,8 +1789,8 @@ module.exports = function sp(app, ctx) {
       const testo = str(r.testo, 200), tipo = r.tipo === 'manuale' ? 'manuale' : 'perc';
       if (tipo === 'manuale') return { id: 'r' + (i + 1), tipo, testo: testo || 'Voce a mano' };
       const perc = numOk(r.perc); if (perc == null || perc < 0 || perc > 100) throw Object.assign(new Error(`«${testo || 'incentivo'}»: scrivi la percentuale.`), { status: 400 });
-      const c = {}, ul = numOk(r.cond?.ul), pe = numOk(r.cond?.pers), co = numOk(r.cond?.conc), tm = numOk(r.cond?.tmv);
-      if (ul) c.ul = ul > 5 ? ul / 100 : ul; if (pe) c.pers = pe > 5 ? pe / 100 : pe; if (co) c.conc = co; if (tm) c.tmv = tm;
+      const c = {}, ul = numOk(r.cond?.ul), co = numOk(r.cond?.conc), tm = numOk(r.cond?.tmv);
+      if (ul) c.ul = ul > 5 ? ul / 100 : ul; if (co) c.conc = co; if (tm) c.tmv = tm;
       return { id: 'r' + (i + 1), tipo, testo: testo || 'Incentivo', perc, base: r.base === 'pers' ? 'pers' : 'ul', periodo: r.periodo === 'trim' ? 'trim' : 'mese', ...(Object.keys(c).length ? { cond: c } : {}) };
     });
   }
