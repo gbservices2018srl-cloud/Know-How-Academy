@@ -771,12 +771,14 @@ module.exports = function sp(app, ctx) {
     }
     return out;
   }
-  // fatturato personale dal CRM Commerciale: € piano di cura dei preventivi con esito A (Accettato) del commerciale
+  // fatturato personale dal CRM Commerciale, come la colonna «Incassato» dei venditori nel CRM: il pagato dei preventivi
+  // accettati (esito A) del commerciale; i pagamenti dilazionati non contano (come nei KPI del CRM)
   async function crmPersonale(uid, mesi) {
     const crm = require('../crm/lib/db'), anno = Number(mesi[0].slice(0, 4)), mm = mesi.map(m => Number(m.slice(5)));
     const { rows: al } = await crm.q('select nome from alias_commerciali where user_id = $1', [uid]);
-    const { rows } = await crm.q(`select mese, count(*)::int n, count(*) filter (where esito = 'A')::int na, coalesce(sum(pdc) filter (where esito = 'A'), 0)::float fatt
-      from preventivi where anno = $1 and mese = any($2) and (commerciale_id = $3 or upper(commerciale) = any($4)) group by mese`, [anno, mm, uid, al.map(a => String(a.nome).toUpperCase())]);
+    const { rows } = await crm.q(`select mese, count(*)::int n, count(*) filter (where esito = 'A')::int na, coalesce(sum(pagato) filter (where esito = 'A'), 0)::float fatt
+      from preventivi where anno = $1 and mese = any($2) and upper(trim(tipo_ov)) <> 'PAGAMENTO DILAZIONATO'
+        and (commerciale_id = $3 or upper(commerciale) = any($4)) group by mese`, [anno, mm, uid, al.map(a => String(a.nome).toUpperCase())]);
     const out = {};
     for (const m of mesi) { const r = rows.find(x => x.mese === Number(m.slice(5))) || { n: 0, na: 0, fatt: 0 };
       out[m] = { fatt: r2(r.fatt), n: r.n, na: r.na, conc: r.n ? Math.round(r.na / r.n * 1000) / 10 : 0, tmv: r.na ? r2(r.fatt / r.na) : 0 }; }
