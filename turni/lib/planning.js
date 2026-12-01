@@ -251,15 +251,21 @@ function genera(st) {
         come lo studio: mattina = 4 ore dall'apertura, sera = 4 ore dopo 1 ora di pausa. Solo nei blocchi in cui non è in turno. */
   const libere = [];
   for (const p of tutti.filter(p => p.ore != null && p.ore < 40)) for (const [, gg] of settDi) {
-    let blocchi = Math.floor((40 - p.ore) * gg.length / 5 / 4);
-    for (const vuoti of [true, false]) for (const g of gg) for (const metà of ['M', 'S']) {
-      if (blocchi < 1 || assente(p.id, g)) continue;
+    // prima i blocchi interi di 4 ore, poi quello che avanza (es. 2 ore) in un blocco più corto
+    const tot = Math.round((40 - p.ore) * 60 * gg.length / 5);
+    let blocchi = Math.floor(tot / 240), avanzo = Math.floor((tot % 240) / 30) * 30;
+    for (const fase of [1, 2]) for (const vuoti of [true, false]) for (const g of gg) for (const metà of ['M', 'S']) {
+      const lung = fase === 1 ? 240 : avanzo;
+      if ((fase === 1 ? blocchi < 1 : avanzo < 30) || assente(p.id, g)) continue;
       const ts = delGiorno(p.id, g), sede = ts[0]?.sede || p.sedi.find(x => apertura(x, g)), o = sede && apertura(sede, g);
       if (!o || (vuoti ? ts.length : !ts.length)) continue;
-      const a0 = min(o.da), t = metà === 'M' ? { da: hm(a0), a: hm(a0 + 240), pausa: 0 } : { da: hm(a0 + 300), a: hm(a0 + 540), pausa: 0 };
-      if (min(t.a) > min(o.a) || ts.some(x => sovrap(x, t)) || libere.some(x => x.user === p.id && x.giorno === g && x.da === t.da)) continue;
+      // il blocco corto può stare all'inizio o alla fine della mezza giornata (dove non è in turno)
+      const a0 = min(o.da), b0 = metà === 'M' ? a0 : a0 + 300;
+      const t = [b0, b0 + 240 - lung].map(x => ({ da: hm(x), a: hm(x + lung), pausa: 0 }))
+        .find(t => min(t.a) <= min(o.a) && !ts.some(x => sovrap(x, t)) && !libere.some(x => x.user === p.id && x.giorno === g && sovrap(x, t)));
+      if (!t) continue;
       libere.push({ user: p.id, giorno: g, sede, ...t });
-      blocchi--;
+      if (fase === 1) blocchi--; else avanzo = 0;
     }
   }
 
