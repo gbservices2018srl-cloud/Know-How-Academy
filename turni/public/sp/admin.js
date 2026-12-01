@@ -880,6 +880,7 @@ async function pianoIncentivi(h){
     } catch (er) { toast(er.message); }
   };
 }
+let GQ = '';
 async function guadagniAdmin(h){
   let d, az = null;
   try { d = await api('GET', '/api/sp/admin/guadagni' + (GMESE ? '?mese=' + GMESE : '')); } catch (e) { h.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`; return; }
@@ -912,9 +913,18 @@ async function guadagniAdmin(h){
   h.innerHTML = `<div class="card"><div class="row" style="flex-wrap:wrap;gap:8px;justify-content:space-between"><div><h2 style="margin:0">Guadagni · ${esc(d.nomeMese)}</h2><p class="muted small" style="margin:4px 0 0">Fatturato lordo delle sedi da Gestione finanziaria (target = Budget), fatturato personale dal CRM (€ piano di cura dei preventivi A). Regole dal piano di ogni persona.</p></div>
       <div class="row" style="gap:6px;flex-wrap:wrap">${az ? `<select id="gAz" aria-label="Azienda in Gestione finanziaria"><option value="">Azienda in Gestione finanziaria…</option>${az.aziende.map(a => `<option value="${esc(a.id)}" ${az.scelta === a.id ? 'selected' : ''}>${esc(a.nome)}</option>`).join('')}</select>` : ''}
       <select id="gMese" aria-label="Mese">${d.mesi.map(x => `<option value="${x}" ${x === d.mese ? 'selected' : ''}>${nm(x)}</option>`).join('')}</select></div></div>
+    <input type="search" id="gQ" placeholder="Cerca per nome o cognome" value="${esc(GQ)}" style="margin-top:12px;width:100%;max-width:360px">
     <div class="tw" style="margin-top:12px"><table class="t"><thead><tr><th>Persona</th><th>Sede</th><th>Personale</th><th style="text-align:right">Netto<br><span class="xs muted" style="font-weight:500">13ª e 14ª incl.</span></th><th style="text-align:right">Bonus mese<br><span class="xs muted" style="font-weight:500">lordi</span></th><th style="text-align:right">Trimestre</th><th>Malus</th><th style="text-align:right">Totale</th><th></th></tr></thead>
-      <tbody>${d.righe.map(riga).join('') || '<tr><td colspan="9" class="muted">Nessuna persona in un piano da Excel.</td></tr>'}</tbody>
-      <tfoot><tr><td colspan="7"><b>Totale</b></td><td style="text-align:right;font-weight:800">${eu(d.totale)}</td><td></td></tr></tfoot></table></div></div>`;
+      <tbody id="gBody"></tbody><tfoot><tr><td colspan="7"><b id="gTotL">Totale</b></td><td style="text-align:right;font-weight:800" id="gTot"></td><td></td></tr></tfoot></table></div></div>`;
+  // ricerca per nome o cognome (in qualsiasi ordine): si aggiorna solo la tabella
+  const corpo = () => {
+    const parole = GQ.toLowerCase().split(/\s+/).filter(Boolean), L = d.righe.filter(x => parole.every(w => x.nome.toLowerCase().includes(w)));
+    $('#gBody').innerHTML = L.map(riga).join('') || `<tr><td colspan="9" class="muted">${d.righe.length ? 'Nessuna persona trovata.' : 'Nessuna persona in un piano da Excel.'}</td></tr>`;
+    $('#gTotL').textContent = parole.length ? `Totale (${L.length} ${L.length === 1 ? 'persona' : 'persone'})` : 'Totale';
+    $('#gTot').textContent = eu(parole.length ? L.reduce((t, x) => t + (x.totale || 0), 0) : d.totale);
+  };
+  corpo();
+  $('#gQ').oninput = e => { GQ = e.target.value; corpo(); };
   h.onchange = async e => {
     if (e.target.id === 'gMese') { GMESE = e.target.value; GAPERTO = null; return guadagniAdmin(h); }
     if (e.target.id === 'gAz') { try { await api('PUT', '/api/sp/admin/finanza/azienda', {azienda: e.target.value}); toast('Azienda salvata.'); guadagniAdmin(h); } catch (er) { toast(er.message); } return; }
