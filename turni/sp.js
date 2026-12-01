@@ -1511,7 +1511,31 @@ module.exports = function sp(app, ctx) {
     if (user && !(await mediciPl()).some(m => m.id === user)) return bad(res, 400, 'Medico non trovato.');
     if (req.body.auto) await q('delete from sp_plan_alias where nome = $1', [nome]); // torna al collegamento automatico (è solo un'impostazione)
     else await q('insert into sp_plan_alias (nome, user_id) values ($1,$2) on conflict (nome) do update set user_id = excluded.user_id, il = now()', [nome, user || null]);
-    res.json(await riepilogoPl());
+    // i turni creati col solo cognome passano alla persona; se il mese è già pubblicato si aggiungono nei suoi giorni liberi
+    let passati = 0;
+    if (user) {
+      const { rows: bz } = await q('select mese, dati, pubblicata from sp_plan_bozza');
+      const nomi = new Map((await mediciPl()).map(m => [m.id, m.nome])), id = 'nome:' + nome;
+      for (const b of bz) {
+        const miei = b.dati.turni.filter(t => t.user === id);
+        if (!miei.length && !b.dati.turni.some(t => t.con === id)) continue;
+        await db.tx(async tq => {
+          if (b.pubblicata && miei.length) {
+            const { rows: occ } = await tq('select giorno from sp_turni where user_id = $1 and giorno = any($2)', [user, miei.map(t => t.giorno)]);
+            const pieni = new Set(occ.map(r => r.giorno));
+            for (const t of miei) {
+              if (pieni.has(t.giorno)) continue;
+              await tq(`insert into sp_turni (id, user_id, giorno, sede_id, da, a, pausa, nota) values ($1,$2,$3,$4,$5,$6,$7,$8)`, [db.newId(), user, t.giorno, t.sede, t.da, t.a, t.pausa || 0, `Riunito ${t.riunito}`]);
+              passati++;
+            }
+          }
+          for (const t of b.dati.turni) { if (t.user === id) t.user = user; if (t.con === id) t.con = user; }
+          if (b.pubblicata) await tq(`update sp_turni set nota = replace(nota, $3, $4) where giorno::text like $1 and nota like $2`, [b.mese + '%', `Con ${nome} ·%`, `Con ${nome} ·`, `Con ${nomi.get(user) || nome} ·`]);
+          await tq('update sp_plan_bozza set dati = $2 where mese = $1', [b.mese, JSON.stringify(b.dati)]);
+        });
+      }
+    }
+    res.json({ ...(await riepilogoPl()), passati });
   }));
   // numero della settimana del mese, come scritto in Calendario eventi (a sinistra del calendario)
   async function settimaneCal(dal, al) {
@@ -1554,8 +1578,9 @@ module.exports = function sp(app, ctx) {
     await db.tx(async tq => {
       if (modo === 'sostituisci') for (const k of conflitti) { const [u, gg] = k.split('|'); await tq('delete from sp_turni where user_id = $1 and giorno = $2', [u, gg]); }
       for (const t of ts) {
+        if (PL.inAttesa(t.user)) continue; // medico non ancora nella app: va quando lo colleghi
         if (modo !== 'sostituisci' && occ.has(t.user + '|' + t.giorno)) continue;
-        const nota = t.ruolo === 'ASO' ? `Con ${nomi.get(t.con) || 'medico'} · riunito ${t.riunito}` : t.riunito ? `Riunito ${t.riunito}` : '';
+        const nota = t.ruolo === 'ASO' ? `Con ${nomi.get(t.con) || (PL.inAttesa(t.con) ? t.con.slice(5) : 'medico')} · riunito ${t.riunito}` : t.riunito ? `Riunito ${t.riunito}` : '';
         await tq(`insert into sp_turni (id, user_id, giorno, sede_id, da, a, pausa, nota) values ($1,$2,$3,$4,$5,$6,$7,$8)`, [db.newId(), t.user, t.giorno, t.sede, t.da, t.a, t.pausa || 0, nota.slice(0, 120)]);
         n++;
       }

@@ -350,8 +350,8 @@ async function aPlanning(m){
   PLN.mese = PLN.mese || meseAdd(oggiG().slice(0, 7), 1);
   const [r, b] = await Promise.all([api('GET', '/api/sp/admin/planning'), api('GET', `/api/sp/admin/planning/bozza?mese=${PLN.mese}`)]);
   const sedi = (AD.persone || (AD.persone = await api('GET', '/api/sp/admin/persone'))).sedi, sn = new Map(sedi.map(s => [s.id, s.nome]));
-  const bz = b.bozza, nome = id => bz?.nomi[id] || r.medici?.find(x => x.id === id)?.nome || '';
-  const cogn = id => { const n = nome(id).split(' '); return n.length > 1 ? n.slice(1).join(' ') : n[0]; };
+  const bz = b.bozza, nome = id => String(id).startsWith('nome:') ? id.slice(5).toLowerCase().replace(/\b\w/g, l => l.toUpperCase()) + ' (da collegare)' : bz?.nomi[id] || r.medici?.find(x => x.id === id)?.nome || '';
+  const cogn = id => { if (String(id).startsWith('nome:')) return id.slice(5) + ' ⏳'; const n = nome(id).split(' '); return n.length > 1 ? n.slice(1).join(' ') : n[0]; };
   const tabs = [[1, '1 · Carica e allinea'], [2, '2 · Turni della settimana'], [3, '3 · Ore per persona']];
   let h = `<div class="row"><button class="btn small" id="plIndietro">‹ Turni di lavoro</button><h1 class="grow" style="margin:0">Turni dal planning</h1></div>
     <div class="chips" style="margin:12px 0">${tabs.map(([k, t]) => `<button class="chip" data-pltab="${k}" aria-pressed="${PLN.tab === k}">${t}</button>`).join('')}</div>`;
@@ -365,10 +365,10 @@ async function aPlanning(m){
     if (r.piano) h += `<div class="card"><h2>Cognomi trovati nel file</h2><p class="muted small" style="margin-top:-4px">Stesso cognome = collegato da solo. Se ce ne sono due uguali o nessuno, scegli tu. I numeri vicino al cognome sono le settimane del mese (come in Calendario eventi); gli orari tra parentesi diventano l'orario del turno.</p>
       <div class="tw"><table class="t plt"><thead><tr><th>Nel file</th><th>Medico o igienista</th><th class="nasc">Dove</th></tr></thead><tbody>
       ${r.righe.map(x => { const cand = r.medici.filter(md => x.candidati.includes(md.id)), altri = r.medici.filter(md => !x.candidati.includes(md.id)), opt = md => `<option value="${md.id}" ${x.user === md.id ? 'selected' : ''}>${esc(md.nome)}${md.igienista ? ' (igienista)' : ''}</option>`;
-        return `<tr><td><b>${esc(x.nome)}</b><div>${x.user ? `<span class="tag ok">${x.manuale ? 'collegato a mano' : 'collegato'}</span>` : x.manuale ? '<span class="tag">si salta</span>' : `<span class="tag no">${x.piu ? `${cand.length} con questo cognome: scegli` : 'non trovato: scegli'}</span>`}</div>${x.testi.some(t => t.toUpperCase() !== x.nome) ? `<div class="muted xs">${x.testi.map(esc).join(' · ')}</div>` : ''}</td>
+        return `<tr><td><b>${esc(x.nome)}</b><div>${x.user ? `<span class="tag ok">${x.manuale ? 'collegato a mano' : 'collegato'}</span>` : x.manuale ? '<span class="tag">si salta</span>' : `<span class="tag ${x.piu ? 'no' : ''}">${x.piu ? `${cand.length} con questo cognome: scegli` : 'non ancora nella app'}</span>`}</div>${x.testi.some(t => t.toUpperCase() !== x.nome) ? `<div class="muted xs">${x.testi.map(esc).join(' · ')}</div>` : ''}</td>
         <td><select data-alias="${esc(x.nome)}" style="max-width:100%"><option value="">— scegli —</option>${cand.length ? `<optgroup label="Stesso cognome">${cand.map(opt).join('')}</optgroup><optgroup label="Tutti">${altri.map(opt).join('')}</optgroup>` : r.medici.map(opt).join('')}</select></td>
         <td class="muted small nasc">${x.sedi.map(esc).join(', ')}</td></tr>`; }).join('')}</tbody></table></div>
-      ${daColl ? `<p class="small" style="color:var(--warn)">${daColl} cognom${daColl === 1 ? 'e' : 'i'} da collegare: finché non li colleghi, quei turni non vengono creati.</p>` : ''}
+      ${daColl ? `<p class="small muted">Chi non è ancora nella app va nei turni col cognome del file (con la sua ASO). Quando lo colleghi qui, i turni passano a lui.</p>` : ''}
       <div class="row" style="justify-content:flex-end;margin-top:10px"><label class="f">Mese<input type="month" id="plMese" value="${PLN.mese}"></label><button class="btn primary" id="plGenera">${bz ? 'Ricrea' : 'Crea'} i turni del mese</button></div></div>`;
   } else if (!bz) {
     h += `<div class="card"><p>Non ci sono ancora i turni di ${meseLbl(PLN.mese)}.</p><div class="row"><label class="f">Mese<input type="month" id="plMese" value="${PLN.mese}"></label><button class="btn primary" id="plGenera">Crea i turni del mese</button></div></div>`;
@@ -410,7 +410,7 @@ async function aPlanning(m){
     try {
       if (t.id === 'plFile' && t.files[0]) { const fd = new FormData(); fd.append('file', t.files[0]); toast('Leggo il planning…'); await api('POST', '/api/sp/admin/planning', undefined, fd); return aPlanning(m); }
       if (t.id === 'plFoglio') { await api('PUT', '/api/sp/admin/planning/foglio', {foglio: t.value}); return aPlanning(m); }
-      if (t.dataset.alias !== undefined) { await api('PUT', '/api/sp/admin/planning/alias', t.value ? {nome: t.dataset.alias, user: t.value} : {nome: t.dataset.alias, auto: true}); toast('Salvato.'); return aPlanning(m); }
+      if (t.dataset.alias !== undefined) { const x = await api('PUT', '/api/sp/admin/planning/alias', t.value ? {nome: t.dataset.alias, user: t.value} : {nome: t.dataset.alias, auto: true}); toast(x.passati ? `Collegato: ${x.passati} turni passati a lui.` : 'Salvato.'); return aPlanning(m); }
       if (t.id === 'plMese') { PLN.mese = t.value; return aPlanning(m); }
       if (t.id === 'plSede') { PLN.sede = t.value; return aPlanning(m); }
       if (t.id === 'plSett') { PLN.sett = t.value; return aPlanning(m); }

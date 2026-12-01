@@ -120,7 +120,7 @@ function genera(st) {
   const lunedi = g => addG(g, -((dow(g) + 6) % 7));
   const numSett = g => { const l = st.settimane[lunedi(g)]; return l ? (String(l).startsWith('4') ? 4 : +l) : null; };
   const pers = new Map(st.persone.map(p => [p.id, p]));
-  const nomeDi = id => pers.get(id)?.nome || st.medici.find(m => m.id === id)?.nome || '';
+  const nomeDi = id => String(id).startsWith('nome:') ? id.slice(5) : pers.get(id)?.nome || st.medici.find(m => m.id === id)?.nome || '';
 
   // settimane senza numero in Calendario eventi
   const senzaNum = [...new Set(giorni.filter(g => dow(g) >= 1 && dow(g) <= 5 && !fest.has(g) && numSett(g) == null).map(lunedi))];
@@ -134,7 +134,9 @@ function genera(st) {
     for (const c of st.celle.filter(c => c.g === d)) {
       if (c.settimane.length && (n == null || !c.settimane.includes(n))) continue;
       const o = apertura(c.sede, g); if (!o) continue;
-      const u = collega(c.nome, st.medici, st.alias).user; if (!u) continue;
+      const l = collega(c.nome, st.medici, st.alias);
+      // non ancora nella app: il turno si crea lo stesso col cognome del file e passa alla persona quando la colleghi
+      const u = l.user || (l.manuale ? null : 'nome:' + c.nome); if (!u) continue;
       if (assente(u, g)) { scoperti.push({ giorno: g, sede: c.sede, ruolo: 'Medico', chi: u, motivo: `${nomeDi(u)} è assente` }); continue; }
       const a0 = min(o.da);
       const seg = c.da ? { da: c.da, a: c.a } : c.turno === 'M' ? { da: o.da, a: hm(Math.min(a0 + 240, min(o.a))) } : { da: hm(Math.min(a0 + 300, min(o.a) - 60)), a: hm(Math.min(a0 + 540, Math.max(min(o.a), a0 + 300))) };
@@ -241,4 +243,5 @@ function genera(st) {
   return { turni, scoperti, avvisi, ore, sedeNome: Object.fromEntries(sedeNome) };
 }
 
-module.exports = { leggi, cella, collega, genera, festivi, norm, durata };
+const inAttesa = id => String(id || '').startsWith('nome:');
+module.exports = { inAttesa, leggi, cella, collega, genera, festivi, norm, durata };
