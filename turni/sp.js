@@ -784,7 +784,12 @@ module.exports = function sp(app, ctx) {
       out[m] = { fatt: r2(r.fatt), n: r.n, na: r.na, conc: r.n ? Math.round(r.na / r.n * 1000) / 10 : 0, tmv: r.na ? r2(r.fatt / r.na) : 0 }; }
     return out;
   }
-  const spiegaRegola = r => require('./lib/pianoExcel').spiega(r);
+  // «€ fisso»: un importo fisso (non una %) del mese o del trimestre, anche lui con la condizione sul target della sede
+  const eurTxt = n => '€ ' + Number(n || 0).toLocaleString('it-IT', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  const spiegaRegola = r => r.tipo === 'fisso'
+    ? `${eurTxt(r.importo)} ${r.periodo === 'trim' ? 'a trimestre' : 'al mese'} · ${r.cond?.ul ? `se la sede è almeno al ${Math.round(r.cond.ul * 100)}% del target` : 'sempre'}`
+    : require('./lib/pianoExcel').spiega(r);
+  const calcolato = r => r.tipo === 'perc' || r.tipo === 'fisso';
   // calcolo di un mese per una persona (senza scrivere nulla tranne l'archivio)
   async function guadagni(uid, mese, persona, livello, perfRow) {
     // accordi presi con la persona: quelli del piano di crescita, oppure quelli cambiati dall'amministratore (valgono anche nel calcolo)
@@ -820,18 +825,19 @@ module.exports = function sp(app, ctx) {
       if (c.conc && v.conc < c.conc) motivi.push(`concretizzazione ${Math.round(v.conc)}% (serve ${c.conc}%)`);
       if (c.tmv && v.tmv < c.tmv) motivi.push(`TMV € ${Math.round(v.tmv).toLocaleString('it-IT')} (serve € ${c.tmv.toLocaleString('it-IT')})`);
       const base = r.base === 'pers' ? v.pF : v.ulF;
-      return { importo: motivi.length ? 0 : r2(base * r.perc / 100), base: r2(base), ok: !motivi.length, motivo: motivi.join(' · ') };
+      const importo = r.tipo === 'fisso' ? Number(r.importo) || 0 : base * r.perc / 100;
+      return { importo: motivi.length ? 0 : r2(importo), base: r2(base), ok: !motivi.length, motivo: motivi.join(' · ') };
     };
     // bonus del mese (regole mensili + voci a mano) di un mese qualsiasi del trimestre
     const bonusMese = m => {
       const man = (mt.find(y => y.mese === m)?.manuali) || {};
-      const voci = regole.filter(r => r.tipo === 'perc' && r.periodo === 'mese').map(r => ({ id: r.id, testo: r.testo, regola: spiegaRegola(r) + (fDi(r) !== F ? ` · ${nomiS(r)}` : ''), ...calcola(r, [m]) }))
+      const voci = regole.filter(r => calcolato(r) && r.periodo !== 'trim').map(r => ({ id: r.id, testo: r.testo, regola: spiegaRegola(r) + (fDi(r) !== F ? ` · ${nomiS(r)}` : ''), ...calcola(r, [m]) }))
         .concat(regole.filter(r => r.tipo === 'manuale').map(r => ({ id: r.id, testo: r.testo, regola: 'Importo scritto dall’amministrazione', manuale: true, importo: r2(man[r.id] || 0), ok: true })));
       return { voci, totale: r2(voci.reduce((t, x) => t + x.importo, 0)), malus: !!mt.find(y => y.mese === m)?.malus };
     };
     const bm = bonusMese(mese), malus = !!mm?.malus;
     // trimestre: si paga a fine trimestre; si tolgono i bonus mensili annullati dal malus nei mesi del trimestre
-    const vociT = regole.filter(r => r.tipo === 'perc' && r.periodo === 'trim').map(r => ({ id: r.id, testo: r.testo, regola: spiegaRegola(r) + (fDi(r) !== F ? ` · ${nomiS(r)}` : ''), ...calcola(r, trim) }));
+    const vociT = regole.filter(r => calcolato(r) && r.periodo === 'trim').map(r => ({ id: r.id, testo: r.testo, regola: spiegaRegola(r) + (fDi(r) !== F ? ` · ${nomiS(r)}` : ''), ...calcola(r, trim) }));
     const lordoT = r2(vociT.reduce((t, x) => t + x.importo, 0));
     const annullati = r2(trim.reduce((t, m) => { const b = bonusMese(m); return t + (b.malus ? b.totale : 0); }, 0));
     const trimestre = vociT.length ? { voci: vociT, lordo: lordoT, annullati, importo: fineTrim ? r2(Math.max(0, lordoT - annullati)) : 0, maturato: r2(Math.max(0, lordoT - annullati)), fineTrim,
@@ -1678,7 +1684,7 @@ module.exports = function sp(app, ctx) {
     // proposta: se c'è già un piano dello stesso contratto (o con lo stesso nome) lo sostituisce, altrimenti si aggiunge
     let modi = {}; try { modi = JSON.parse(req.body.modi || 'null') || {}; } catch {}
     for (const p of piani) if (!modi[p.file]) { const e = esistenti.find(x => (p.contratto && x.contratto === p.contratto) || x.nome.trim().toLowerCase() === p.nome.toLowerCase()); modi[p.file] = e ? e.id : 'nuovo'; }
-    res.json({ piani: piani.map(p => ({ ...p, livelli: p.livelli.map(l => ({ ...l, regole: l.regole.map(r => ({ ...r, spiega: PX.spiega(r) })) })) })), modi,
+    res.json({ piani: piani.map(p => ({ ...p, livelli: p.livelli.map(l => ({ ...l, regole: l.regole.map(r => ({ ...r, spiega: spiegaRegola(r) })) })) })), modi,
       esistenti: esistenti.map(x => ({ id: x.id, nome: x.nome || 'Senza nome', contratto: x.contratto })), persone: await mappaPersone(piani, modi) });
   }));
   // conferma: i piani di adesso si archiviano (le prove già inviate restano), si creano quelli del file e si assegnano le persone
@@ -1778,7 +1784,7 @@ module.exports = function sp(app, ctx) {
       const e = await economia(uid, as.find(a => a.user_id === uid), piani); if (!e) continue;
       const l = e.l, a = e.row;
       let d = null; try { d = await guadagni(p.id, mese, p, l, a); } catch (er) { d = { errore: er.message }; }
-      righe.push({ id: p.id, nome: p.nome, piano: e.libero ? l.ruolo : e.piano.nome, libero: e.libero, regole: (l?.regole || []).map(r => ({ ...r, spiega: PX.spiega(r) })),
+      righe.push({ id: p.id, nome: p.nome, piano: e.libero ? l.ruolo : e.piano.nome, libero: e.libero, regole: (l?.regole || []).map(r => ({ ...r, spiega: spiegaRegola(r) })),
         fissoLivello: l?.fissoNum ?? null, fissoTestoLivello: l?.fisso || '', variabileLivello: l?.variabile || '', fissoMan: a.fisso_man != null ? Number(a.fisso_man) : null, variabileMan: a.variabile_man, ...d });
     }
     righe.sort((x, y) => x.nome.localeCompare(y.nome, 'it'));
@@ -1820,8 +1826,13 @@ module.exports = function sp(app, ctx) {
   const numOk = v => { const n = Number(String(v ?? '').replace(/\s|€|%/g, '').replace(',', '.')); return v === '' || v == null || !isFinite(n) ? null : n; };
   function pulisciRegole(lista) {
     return (Array.isArray(lista) ? lista : []).slice(0, 30).map((r, i) => {
-      const testo = str(r.testo, 200), tipo = r.tipo === 'manuale' ? 'manuale' : 'perc';
+      const testo = str(r.testo, 200), tipo = ['manuale', 'fisso'].includes(r.tipo) ? r.tipo : 'perc';
       if (tipo === 'manuale') return { id: 'r' + (i + 1), tipo, testo: testo || 'Voce a mano' };
+      if (tipo === 'fisso') {
+        const importo = numOk(r.perc ?? r.importo); if (importo == null || importo < 0) throw Object.assign(new Error(`«${testo || 'incentivo'}»: scrivi l'importo in euro.`), { status: 400 });
+        const ul = numOk(r.cond?.ul), sedi = (Array.isArray(r.sedi) ? r.sedi : [r.sedi]).map(x => str(x, 64)).filter(Boolean).slice(0, 10);
+        return { id: 'r' + (i + 1), tipo, testo: testo || 'Importo fisso', importo, base: 'ul', periodo: r.periodo === 'trim' ? 'trim' : 'mese', ...(sedi.length ? { sedi } : {}), ...(ul ? { cond: { ul: ul > 5 ? ul / 100 : ul } } : {}) };
+      }
       const perc = numOk(r.perc); if (perc == null || perc < 0 || perc > 100) throw Object.assign(new Error(`«${testo || 'incentivo'}»: scrivi la percentuale.`), { status: 400 });
       const c = {}, ul = numOk(r.cond?.ul), co = numOk(r.cond?.conc), tm = numOk(r.cond?.tmv);
       if (ul) c.ul = ul > 5 ? ul / 100 : ul; if (co) c.conc = co; if (tm) c.tmv = tm;
@@ -1829,8 +1840,8 @@ module.exports = function sp(app, ctx) {
       return { id: 'r' + (i + 1), tipo, testo: testo || 'Incentivo', perc, base: r.base === 'pers' ? 'pers' : 'ul', periodo: r.periodo === 'trim' ? 'trim' : 'mese', ...(sedi.length ? { sedi } : {}), ...(Object.keys(c).length ? { cond: c } : {}) };
     });
   }
-  const testoRegole = rr => (rr || []).map(r => `${r.testo}: ${r.tipo === 'manuale' ? 'a mano' : PX.spiega(r)}`).join('\n');
-  const conSpiega = rr => (Array.isArray(rr) ? rr : []).map(r => ({ ...r, spiega: r.tipo === 'perc' ? PX.spiega(r) : '' }));
+  const testoRegole = rr => (rr || []).map(r => `${r.testo}: ${r.tipo === 'manuale' ? 'a mano' : spiegaRegola(r)}`).join('\n');
+  const conSpiega = rr => (Array.isArray(rr) ? rr : []).map(r => ({ ...r, spiega: calcolato(r) ? spiegaRegola(r) : '' }));
   app.get('/api/sp/admin/piano-incentivi', needAd, wrap(async (req, res) => {
     const piani = await struttura(), pp = await persone(), { rows: as } = await q('select * from sp_perf');
     const [{ rows: pinc }, { rows: figL }, { rows: lib }] = await Promise.all([q('select * from sp_pinc order by ordine, nome'),

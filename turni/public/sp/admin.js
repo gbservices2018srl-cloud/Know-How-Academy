@@ -745,18 +745,18 @@ const eurI = n => n == null ? '—' : Number(n).toLocaleString('it-IT', { minimu
 // righe di incentivi modificabili (ogni voce: nome, tipo, %, su che fatturato, quando, condizioni)
 function righeIncentivi(rr){
   const pc = v => v != null ? String(Math.round(v * 1000) / 10).replace('.', ',') : '';
-  return `<div class="tw"><table class="t" id="piReg"><thead><tr><th>Incentivo ${NOTA_LORDO}</th><th>Tipo</th><th>%</th><th>Su fatturato</th><th>Di quale sede</th><th>Quando</th><th>Se sede ≥ % target</th><th></th></tr></thead><tbody>
+  return `<div class="tw"><table class="t" id="piReg"><thead><tr><th>Incentivo ${NOTA_LORDO}</th><th>Tipo</th><th>% o €</th><th>Su fatturato</th><th>Di quale sede</th><th>Quando</th><th>Se sede ≥ % target</th><th></th></tr></thead><tbody>
     ${rr.map(r => `<tr class="piR" data-extra='${esc(JSON.stringify({ conc: r.cond?.conc ?? null, tmv: r.cond?.tmv ?? null }))}'>
       <td><input class="piT" value="${esc(r.testo || '')}" placeholder="es. Bonus sede" style="min-width:140px"></td>
-      <td><select class="piK"><option value="perc" ${r.tipo !== 'manuale' ? 'selected' : ''}>% del fatturato</option><option value="manuale" ${r.tipo === 'manuale' ? 'selected' : ''}>A mano ogni mese</option></select></td>
-      <td><input class="piP" inputmode="decimal" value="${r.perc != null ? String(r.perc).replace('.', ',') : ''}" style="width:70px"></td>
+      <td><select class="piK"><option value="perc" ${!['manuale', 'fisso'].includes(r.tipo) ? 'selected' : ''}>% del fatturato</option><option value="fisso" ${r.tipo === 'fisso' ? 'selected' : ''}>€ fisso</option><option value="manuale" ${r.tipo === 'manuale' ? 'selected' : ''}>A mano ogni mese</option></select></td>
+      <td><input class="piP" inputmode="decimal" value="${(v => v != null ? String(v).replace('.', ',') : '')(r.tipo === 'fisso' ? r.importo : r.perc)}" style="width:80px" placeholder="${r.tipo === 'fisso' ? '€' : r.tipo === 'manuale' ? '—' : '%'}"></td>
       <td><select class="piB"><option value="ul" ${r.base !== 'pers' ? 'selected' : ''}>della sede</option><option value="pers" ${r.base === 'pers' ? 'selected' : ''}>personale</option></select></td>
       <td><select class="piSd" title="Vale per «della sede»: di base le sedi della persona, oppure un'altra sede"><option value="">le sue sedi</option>${Object.entries(SEDI_INC).map(([id, n]) => `<option value="${id}" ${(r.sedi || [])[0] === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></td>
       <td><select class="piM"><option value="mese" ${r.periodo !== 'trim' ? 'selected' : ''}>ogni mese</option><option value="trim" ${r.periodo === 'trim' ? 'selected' : ''}>ogni trimestre</option></select></td>
       <td><input class="piU" inputmode="decimal" placeholder="—" value="${pc(r.cond?.ul)}" style="width:70px"></td>
       <td><button class="btn small danger" data-pirm>Togli</button></td></tr>`).join('')}</tbody></table></div>
     <button class="btn small" data-piadd style="margin-top:8px">+ Aggiungi incentivo</button>
-    <p class="muted xs" style="margin:6px 0 0">Condizioni vuote = l'incentivo spetta sempre. 100 = a target, 110 = overtarget +10%.</p>`;
+    <p class="muted xs" style="margin:6px 0 0">«% del fatturato»: percentuale · «€ fisso»: importo in euro che si aggiunge da solo (al mese o a trimestre) · «A mano ogni mese»: l'importo lo scrivi in Guadagni del mese. Condizioni vuote = spetta sempre; 100 = a target, 110 = overtarget +10%.</p>`;
 }
 function leggiIncentivi(h){
   return [...h.querySelectorAll('.piR')].map(tr => { const ex = JSON.parse(tr.dataset.extra || '{}'), v = c => tr.querySelector(c).value.trim();
