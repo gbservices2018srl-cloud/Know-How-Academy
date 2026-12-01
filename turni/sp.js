@@ -150,6 +150,12 @@ module.exports = function sp(app, ctx) {
       alter table sp_perf add column if not exists regole_man jsonb;
       -- testo del variabile come arrivato dall'Excel, conservato quando gli incentivi si cambiano voce per voce
       alter table sp_livelli add column if not exists variabile_excel text;
+      -- piani incentivi: legati a un piano di crescita (figure = i suoi ruoli) o liberi (figure e persone scelte a mano)
+      create table if not exists sp_pinc (id text primary key, nome text not null, piano_id text, ordine int not null default 0, creato timestamptz not null default now());
+      create table if not exists sp_pinc_fig (id text primary key, pinc_id text not null, nome text not null, netto numeric, regole jsonb not null default '[]', ordine int not null default 0, archiviato boolean not null default false);
+      -- persone nei piani liberi (una sola figura a testa); accordo personale come in sp_perf. Togliere la persona = figura_id null (l'accordo resta)
+      create table if not exists sp_pinc_pers (user_id text primary key, figura_id text, fisso_man numeric, regole_man jsonb, dal timestamptz not null default now());
+      create table if not exists sp_pinc_avvio (k text primary key);
       -- guadagni: accordi presi per sede e mese (cifra tolta dal fatturato per il netto), dati del mese per persona, archivio
       create table if not exists sp_accordi (sede_id text not null, mese text not null, importo numeric not null default 0, nota text not null default '',
         aggiornato timestamptz not null default now(), primary key (sede_id, mese));
@@ -712,6 +718,23 @@ module.exports = function sp(app, ctx) {
   }
 
 
+  // la prima volta: un piano incentivi legato a ogni piano di crescita (netto e incentivi restano quelli già scritti)
+  setTimeout(async () => { try { await migrate();
+    if (!(await q(`insert into sp_pinc_avvio (k) values ('avvio') on conflict do nothing`)).rowCount) return;
+    const { rows } = await q(`select id, nome, ordine from sp_piani where not archiviato and coalesce(fonte, '') <> ''`);
+    for (const r of rows) await q(`insert into sp_pinc (id, nome, piano_id, ordine) values ($1,$2,$3,$4) on conflict do nothing`, ['pi-' + r.id, 'Incentivi ' + r.nome, r.id, r.ordine]);
+    console.log(`Piani incentivi creati: ${rows.length}`);
+  } catch (e) { console.warn('Piani incentivi:', e.message); } }, 5000);
+  // parte economica di una persona: figura di un piano libero (se ce l'ha) oppure il suo livello del piano di crescita
+  async function economia(uid, a, piani) {
+    const { rows: [fp] } = await q(`select pp.*, f.nome, f.netto, f.regole, f.id as fid from sp_pinc_pers pp join sp_pinc_fig f on f.id = pp.figura_id and not f.archiviato where pp.user_id = $1`, [uid]);
+    if (fp) return { libero: true, l: { id: fp.fid, ruolo: fp.nome, fisso: '', fissoNum: fp.netto != null ? Number(fp.netto) : null, fissoCond: '', regole: Array.isArray(fp.regole) ? fp.regole : [], variabile: '' },
+      row: { fisso_man: fp.fisso_man, regole_man: fp.regole_man, variabile_man: null } };
+    if (!a) return null;
+    const pi = (piani || await struttura()).find(x => x.id === a.piano_id); if (!pi?.fonte) return null;
+    return { libero: false, l: pi.livelli.find(x => x.n === a.livello_n), row: a, piano: pi };
+  }
+
   /* ---------- guadagni: fisso + bonus del mese e del trimestre, malus, fatturato personale (CRM) ---------- */
   // Regole del livello (dal piano Excel): { tipo: 'perc'|'manuale'|'nota', perc, base: 'ul'|'pers', periodo: 'mese'|'trim', cond: { ul, pers, conc, tmv } }
   // ul/pers in cond = moltiplicatore del target (1 = a target, 1.15 = overtarget +15%). Fatturato della sede: lordo, da Gestione finanziaria.
@@ -884,10 +907,9 @@ module.exports = function sp(app, ctx) {
   }
   // i miei guadagni: mese in corso + i 2 mesi prima (solo piani da Excel)
   async function guadagniDi(uid, persona) {
-    const { rows: [a] } = await q('select * from sp_perf where user_id = $1', [uid]); if (!a) return null;
-    const pi = (await struttura()).find(x => x.id === a.piano_id); if (!pi?.fonte) return null;
-    const l = pi.livelli.find(x => x.n === a.livello_n);
-    return guadagniPersona(uid, persona || await personaDi(uid), l, a);
+    const { rows: [a] } = await q('select * from sp_perf where user_id = $1', [uid]);
+    const e = await economia(uid, a); if (!e) return null;
+    return guadagniPersona(uid, persona || await personaDi(uid), e.l, e.row);
   }
   app.get('/api/sp/perf/guadagni', needSp, wrap(async (req, res) => res.json({ mesi: (await guadagniDi(req.user.sso_id)) || [] })));
 
@@ -1738,12 +1760,14 @@ module.exports = function sp(app, ctx) {
   app.get('/api/sp/admin/guadagni', needAd, wrap(async (req, res) => {
     const mese = /^\d{4}-\d{2}$/.test(req.query.mese || '') ? req.query.mese : meseOra();
     const pp = await persone(), piani = await struttura(), { rows: as } = await q('select * from sp_perf');
+    const { rows: lib } = await q('select user_id from sp_pinc_pers where figura_id is not null');
     const righe = [];
-    for (const a of as) {
-      const p = pp.find(x => x.id === a.user_id), pi = piani.find(x => x.id === a.piano_id); if (!p || !pi?.fonte) continue;
-      const l = pi.livelli.find(x => x.n === a.livello_n);
-      let d = null; try { d = await guadagni(p.id, mese, p, l, a); } catch (e) { d = { errore: e.message }; }
-      righe.push({ id: p.id, nome: p.nome, piano: pi.nome, regole: (l?.regole || []).map(r => ({ ...r, spiega: PX.spiega(r) })),
+    for (const uid of [...new Set([...as.map(a => a.user_id), ...lib.map(x => x.user_id)])]) {
+      const p = pp.find(x => x.id === uid); if (!p) continue;
+      const e = await economia(uid, as.find(a => a.user_id === uid), piani); if (!e) continue;
+      const l = e.l, a = e.row;
+      let d = null; try { d = await guadagni(p.id, mese, p, l, a); } catch (er) { d = { errore: er.message }; }
+      righe.push({ id: p.id, nome: p.nome, piano: e.libero ? l.ruolo : e.piano.nome, libero: e.libero, regole: (l?.regole || []).map(r => ({ ...r, spiega: PX.spiega(r) })),
         fissoLivello: l?.fissoNum ?? null, fissoTestoLivello: l?.fisso || '', variabileLivello: l?.variabile || '', fissoMan: a.fisso_man != null ? Number(a.fisso_man) : null, variabileMan: a.variabile_man, ...d });
     }
     righe.sort((x, y) => x.nome.localeCompare(y.nome, 'it'));
@@ -1794,35 +1818,122 @@ module.exports = function sp(app, ctx) {
     });
   }
   const testoRegole = rr => (rr || []).map(r => `${r.testo}: ${r.tipo === 'manuale' ? 'a mano' : PX.spiega(r)}`).join('\n');
+  const conSpiega = rr => (Array.isArray(rr) ? rr : []).map(r => ({ ...r, spiega: r.tipo === 'perc' ? PX.spiega(r) : '' }));
   app.get('/api/sp/admin/piano-incentivi', needAd, wrap(async (req, res) => {
     const piani = await struttura(), pp = await persone(), { rows: as } = await q('select * from sp_perf');
-    const figure = piani.flatMap(pi => pi.livelli.map(l => ({ id: l.id, piano: pi.nome, contratto: pi.contratto, ruolo: l.ruolo, n: l.n, netto: l.fissoNum, nettoTesto: l.fisso, fissoCond: l.fissoCond,
-      regole: l.regole.map(r => ({ ...r, spiega: r.tipo === 'perc' ? PX.spiega(r) : '' })), variabile: l.variabile,
-      persone: as.filter(a => a.piano_id === pi.id && a.livello_n === l.n && pp.some(p => p.id === a.user_id)).length })));
-    const persone_ = as.map(a => { const p = pp.find(x => x.id === a.user_id), f = figure.find(x => piani.find(pi => pi.id === a.piano_id)?.livelli.some(l => l.id === x.id && l.n === a.livello_n));
-      return p && f ? { id: p.id, nome: p.nome, sedi: p.sedi, figura: f.id, nettoMan: a.fisso_man != null ? Number(a.fisso_man) : null,
-        regoleMan: Array.isArray(a.regole_man) ? a.regole_man.map(r => ({ ...r, spiega: r.tipo === 'perc' ? PX.spiega(r) : '' })) : null, variabileMan: a.variabile_man } : null; }).filter(Boolean)
-      .sort((x, y) => x.nome.localeCompare(y.nome, 'it'));
-    res.json({ figure, persone: persone_, sediNomi: Object.fromEntries((await sch.sedi()).map(x => [x.id, x.nome])) });
+    const [{ rows: pinc }, { rows: figL }, { rows: lib }] = await Promise.all([q('select * from sp_pinc order by ordine, nome'),
+      q('select * from sp_pinc_fig where not archiviato order by ordine, nome'), q('select * from sp_pinc_pers')]);
+    const libDi = new Map(lib.filter(x => x.figura_id).map(x => [x.user_id, x]));
+    // figure: i ruoli dei piani di crescita (tutti, anche senza piano incentivi legato) e le figure dei piani liberi
+    const figure = [
+      ...piani.flatMap(pi => pi.livelli.map(l => ({ id: l.id, tipo: 'liv', pianoCrescita: pi.id, pinc: pinc.find(x => x.piano_id === pi.id)?.id || null, piano: pi.nome, ruolo: l.ruolo, n: l.n,
+        netto: l.fissoNum, nettoTesto: l.fisso, regole: conSpiega(l.regole),
+        persone: as.filter(a => a.piano_id === pi.id && a.livello_n === l.n && pp.some(p => p.id === a.user_id) && !libDi.has(a.user_id)).map(a => a.user_id) }))),
+      ...figL.map(f => ({ id: f.id, tipo: 'fig', pinc: f.pinc_id, piano: pinc.find(x => x.id === f.pinc_id)?.nome || '', ruolo: f.nome, netto: f.netto != null ? Number(f.netto) : null, nettoTesto: '',
+        regole: conSpiega(f.regole), persone: lib.filter(x => x.figura_id === f.id && pp.some(p => p.id === x.user_id)).map(x => x.user_id) })),
+    ];
+    const persone_ = pp.filter(p => !p.medico).map(p => {
+      const l = libDi.get(p.id), a = as.find(x => x.user_id === p.id);
+      const f = l ? figure.find(x => x.id === l.figura_id) : a ? figure.find(x => x.tipo === 'liv' && x.pianoCrescita === a.piano_id && x.n === a.livello_n) : null;
+      const row = l || a;
+      return { id: p.id, nome: p.nome, sedi: p.sedi, figura: f?.id || null, libero: !!l, nettoMan: row?.fisso_man != null ? Number(row.fisso_man) : null,
+        regoleMan: Array.isArray(row?.regole_man) ? conSpiega(row.regole_man) : null, variabileMan: l ? null : a?.variabile_man || null };
+    }).sort((x, y) => x.nome.localeCompare(y.nome, 'it'));
+    res.json({ piani: pinc.map(x => ({ id: x.id, nome: x.nome, pianoCrescita: x.piano_id, pianoCrescitaNome: piani.find(pi => pi.id === x.piano_id)?.nome || '' })),
+      pianiCrescita: piani.filter(pi => pi.fonte).map(pi => ({ id: pi.id, nome: pi.nome })), figure, persone: persone_, sediNomi: Object.fromEntries((await sch.sedi()).map(x => [x.id, x.nome])) });
+  }));
+  // nuovo piano incentivi, o nome / legame da cambiare. Un piano di crescita ha al massimo un piano incentivi legato.
+  async function legame(pianoId, escluso) {
+    if (!pianoId) return null;
+    if (!(await q('select 1 from sp_piani where id = $1 and not archiviato', [pianoId])).rowCount) throw Object.assign(new Error('Piano di crescita non trovato.'), { status: 400 });
+    const { rows: [g] } = await q('select nome from sp_pinc where piano_id = $1 and id <> $2', [pianoId, escluso || '']);
+    if (g) throw Object.assign(new Error(`Quel piano di crescita è già legato a «${g.nome}».`), { status: 400 });
+    return pianoId;
+  }
+  const errOk = (res, e) => { if (e.status) return bad(res, e.status, e.message); throw e; };
+  app.post('/api/sp/admin/pinc', needAd, wrap(async (req, res) => {
+    const nome = str(req.body.nome, 80); if (!nome) return bad(res, 400, 'Scrivi il nome del piano incentivi.');
+    let pid; try { pid = await legame(str(req.body.pianoCrescita, 64)); } catch (e) { return errOk(res, e); }
+    const id = db.newId();
+    await q(`insert into sp_pinc (id, nome, piano_id, ordine) values ($1,$2,$3,(select coalesce(max(ordine),0)+1 from sp_pinc))`, [id, nome, pid]);
+    res.json({ ok: true, id });
+  }));
+  app.put('/api/sp/admin/pinc/:id', needAd, wrap(async (req, res) => {
+    const id = str(req.params.id, 64), { rows: [x] } = await q('select * from sp_pinc where id = $1', [id]); if (!x) return bad(res, 404, 'Piano non trovato.');
+    const nome = req.body.nome !== undefined ? str(req.body.nome, 80) : x.nome; if (!nome) return bad(res, 400, 'Scrivi il nome.');
+    let pid = x.piano_id;
+    if (req.body.pianoCrescita !== undefined) {
+      const nuovo = str(req.body.pianoCrescita, 64) || null;
+      if (nuovo !== x.piano_id) {
+        if (nuovo) {
+          // legare un piano libero: solo se non ha persone (le figure libere restano conservate, nascoste)
+          const { rowCount } = await q(`select 1 from sp_pinc_pers pp join sp_pinc_fig f on f.id = pp.figura_id where f.pinc_id = $1 and not f.archiviato`, [id]);
+          if (rowCount) return bad(res, 400, 'Prima togli le persone dalle figure di questo piano.');
+          try { pid = await legame(nuovo, id); } catch (e) { return errOk(res, e); }
+          await q('update sp_pinc_fig set archiviato = true where pinc_id = $1', [id]);
+        } else if (x.piano_id) {
+          // «Rendi libero»: le figure diventano copie dei ruoli, con le stesse persone (e i loro accordi personali)
+          const pi = (await struttura()).find(p => p.id === x.piano_id), { rows: as } = await q('select * from sp_perf where piano_id = $1', [x.piano_id]);
+          await db.tx(async tq => {
+            for (const l of pi?.livelli || []) {
+              const fid = db.newId();
+              await tq('insert into sp_pinc_fig (id, pinc_id, nome, netto, regole, ordine) values ($1,$2,$3,$4,$5,$6)', [fid, id, l.ruolo, l.fissoNum, JSON.stringify(l.regole || []), l.n]);
+              for (const a of as.filter(a => a.livello_n === l.n))
+                await tq(`insert into sp_pinc_pers (user_id, figura_id, fisso_man, regole_man) values ($1,$2,$3,$4) on conflict (user_id) do update set figura_id = excluded.figura_id,
+                  fisso_man = coalesce(excluded.fisso_man, sp_pinc_pers.fisso_man), regole_man = coalesce(excluded.regole_man, sp_pinc_pers.regole_man) where sp_pinc_pers.figura_id is null`,
+                  [a.user_id, fid, a.fisso_man, Array.isArray(a.regole_man) ? JSON.stringify(a.regole_man) : null]);
+            }
+          });
+          pid = null;
+        }
+      }
+    }
+    await q('update sp_pinc set nome = $2, piano_id = $3 where id = $1', [id, nome, pid]);
+    res.json({ ok: true });
+  }));
+  app.post('/api/sp/admin/pinc/:id/figura', needAd, wrap(async (req, res) => {
+    const id = str(req.params.id, 64), nome = str(req.body.nome, 80); if (!nome) return bad(res, 400, 'Scrivi il nome della figura.');
+    const { rows: [x] } = await q('select piano_id from sp_pinc where id = $1', [id]); if (!x) return bad(res, 404, 'Piano non trovato.');
+    if (x.piano_id) return bad(res, 400, 'In un piano legato le figure sono i ruoli del piano di crescita.');
+    const fid = db.newId();
+    await q(`insert into sp_pinc_fig (id, pinc_id, nome, ordine) values ($1,$2,$3,(select coalesce(max(ordine),0)+1 from sp_pinc_fig where pinc_id = $2))`, [fid, id, nome]);
+    res.json({ ok: true, id: fid });
   }));
   app.put('/api/sp/admin/piano-incentivi/figura/:id', needAd, wrap(async (req, res) => {
     const id = str(req.params.id, 64), netto = numOk(req.body.netto);
     if (netto != null && netto < 0) return bad(res, 400, 'Netto non valido.');
-    const regole = pulisciRegole(req.body.regole);
-    // il testo del variabile dell'Excel resta conservato la prima volta
+    let regole; try { regole = pulisciRegole(req.body.regole); } catch (e) { return errOk(res, e); }
+    // figura di un piano libero
+    const nomeF = str(req.body.nome, 80);
+    const r1 = await q(`update sp_pinc_fig set netto = $2, regole = $3, nome = coalesce(nullif($4, ''), nome) where id = $1`, [id, netto, JSON.stringify(regole), nomeF]);
+    if (r1.rowCount) return res.json({ ok: true });
+    // ruolo di un piano di crescita: il testo del variabile dell'Excel resta conservato la prima volta
     const { rowCount } = await q(`update sp_livelli set fisso_num = $2, regole = $3, variabile_excel = coalesce(variabile_excel, variabile), variabile = $4 where id = $1`,
       [id, netto, JSON.stringify(regole), testoRegole(regole)]);
     if (!rowCount) return bad(res, 404, 'Figura non trovata.');
+    res.json({ ok: true });
+  }));
+  // persone di una figura di un piano libero: mettere (anche spostando da un'altra figura libera) o togliere
+  app.put('/api/sp/admin/pinc/figura/:id/persone', needAd, wrap(async (req, res) => {
+    const fid = str(req.params.id, 64);
+    if (!(await q('select 1 from sp_pinc_fig where id = $1 and not archiviato', [fid])).rowCount) return bad(res, 404, 'Figura non trovata.');
+    const pp = await persone(), ok = new Set(pp.map(p => p.id));
+    for (const uid of (Array.isArray(req.body.aggiungi) ? req.body.aggiungi : []).slice(0, 200).map(x => str(x, 64)).filter(x => ok.has(x)))
+      await q(`insert into sp_pinc_pers (user_id, figura_id) values ($1,$2) on conflict (user_id) do update set figura_id = excluded.figura_id, dal = now()`, [uid, fid]);
+    for (const uid of (Array.isArray(req.body.togli) ? req.body.togli : []).slice(0, 200).map(x => str(x, 64)))
+      await q('update sp_pinc_pers set figura_id = null where user_id = $1 and figura_id = $2', [uid, fid]);  // l'accordo personale resta salvato
     res.json({ ok: true });
   }));
   // accordo personale: netto e/o incentivi diversi dalla figura (null = come la figura)
   app.put('/api/sp/admin/piano-incentivi/persona/:uid', needAd, wrap(async (req, res) => {
     const uid = str(req.params.uid, 64), netto = numOk(req.body.netto);
     if (netto != null && netto < 0) return bad(res, 400, 'Netto non valido.');
-    const regole = req.body.regole == null ? null : pulisciRegole(req.body.regole);
+    let regole; try { regole = req.body.regole == null ? null : pulisciRegole(req.body.regole); } catch (e) { return errOk(res, e); }
+    const come = !!req.body.comeFigura, n = come ? null : netto, rr = come ? null : regole ? JSON.stringify(regole) : null;
+    const lib = await q('update sp_pinc_pers set fisso_man = $2, regole_man = $3 where user_id = $1 and figura_id is not null', [uid, n, rr]);
+    if (lib.rowCount) return res.json({ ok: true });
     // «Torna come la figura» (comeFigura): l'accordo si toglie del tutto, anche il vecchio testo del variabile
-    const { rowCount } = await q(`update sp_perf set fisso_man = $2, regole_man = $3, variabile_man = case when $4 then null else variabile_man end where user_id = $1`,
-      [uid, req.body.comeFigura ? null : netto, req.body.comeFigura ? null : regole ? JSON.stringify(regole) : null, !!req.body.comeFigura]);
+    const { rowCount } = await q(`update sp_perf set fisso_man = $2, regole_man = $3, variabile_man = case when $4 then null else variabile_man end where user_id = $1`, [uid, n, rr, come]);
     if (!rowCount) return bad(res, 400, 'La persona non è in un piano.');
     res.json({ ok: true });
   }));

@@ -741,7 +741,7 @@ let GMESE = null, GAPERTO = null;
 /* ---------- Piano incentivi: netto (13ª e 14ª incluse) e incentivi lordi per figura; accordi personali ---------- */
 const NOTA_NETTO = '<span class="tag" style="background:#fff4e0;color:#92400e;font-size:11px">netto, 13ª e 14ª incluse</span>';
 const NOTA_LORDO = '<span class="tag" style="background:#fff4e0;color:#92400e;font-size:11px">lordo</span>';
-let PI = { seg: 'fig', sel: null, q: '', sede: '', fig: '', personali: null };
+let PI = { seg: 'piani', vista: null, sel: null, q: '', sede: '', fig: '', personali: null, nuovo: { nome: '', lega: '' } };
 const eurI = n => n == null ? '—' : Number(n).toLocaleString('it-IT', { minimumFractionDigits: 0, maximumFractionDigits: 2, useGrouping: 'always' }) + ' €';
 // righe di incentivi modificabili (ogni voce: nome, tipo, %, su che fatturato, quando, condizioni)
 function righeIncentivi(rr){
@@ -764,22 +764,52 @@ function leggiIncentivi(h){
 }
 async function pianoIncentivi(h){
   let D; try { D = await api('GET', '/api/sp/admin/piano-incentivi'); } catch (e) { h.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`; return; }
-  const figDi = id => D.figure.find(f => f.id === id), sn = id => D.sediNomi[id] || '';
+  const figDi = id => D.figure.find(f => f.id === id), sn = id => D.sediNomi[id] || '', nomeP = id => D.persone.find(p => p.id === id)?.nome || '';
+  const figDiPiano = pi => pi.pianoCrescita ? D.figure.filter(f => f.tipo === 'liv' && f.pianoCrescita === pi.pianoCrescita) : D.figure.filter(f => f.tipo === 'fig' && f.pinc === pi.id);
+  const tagP = pi => pi.pianoCrescita ? `<span class="tag ok">🔗 legato a «${esc(pi.pianoCrescitaNome)}»</span>` : '<span class="tag">libero</span>';
+  const liberi = D.pianiCrescita.filter(g => !D.piani.some(x => x.pianoCrescita === g.id));
   const draw = () => {
-    const seg = `<div class="chips" style="margin-bottom:12px"><button class="chip" data-piseg="fig" aria-pressed="${PI.seg === 'fig'}">Per figura</button><button class="chip" data-piseg="pers" aria-pressed="${PI.seg === 'pers'}">Accordi personali</button></div>`;
-    if (PI.seg === 'fig' && !PI.sel) {
-      const piani = [...new Set(D.figure.map(f => f.piano))];
-      h.innerHTML = seg + piani.map(pn => `<div class="card"><h3 style="margin:0 0 4px">${esc(pn)}</h3><p class="muted xs" style="margin:0 0 10px">Il ruolo di ogni persona viene dal piano di crescita: qui solo la parte economica.</p>
-        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px">${D.figure.filter(f => f.piano === pn).map(f => `<button class="card" data-pifig="${f.id}" style="text-align:left;margin:0;cursor:pointer;border:1px solid var(--line)">
-          <b>${esc(f.ruolo)}</b><span class="muted xs" style="display:block">${f.persone} ${f.persone === 1 ? 'persona' : 'persone'}</span>
-          <span style="display:block;font-size:20px;font-weight:700;margin-top:6px">${f.netto != null ? eurI(f.netto) : esc(f.nettoTesto || '—')}</span>${NOTA_NETTO}
-          <span class="muted xs" style="display:block;margin-top:4px">${f.regole.length} ${f.regole.length === 1 ? 'incentivo' : 'incentivi'}</span></button>`).join('')}</div></div>`).join('');
+    const seg = `<div class="chips" style="margin-bottom:12px"><button class="chip" data-piseg="piani" aria-pressed="${PI.seg === 'piani'}">Piani incentivi</button><button class="chip" data-piseg="pers" aria-pressed="${PI.seg === 'pers'}">Accordi personali</button></div>`;
+    if (PI.seg === 'piani' && !PI.vista) {
+      h.innerHTML = seg + `<div class="card"><div class="row" style="gap:10px;flex-wrap:wrap"><div class="grow"><h3 style="margin:0">I piani incentivi</h3><p class="muted small" style="margin:4px 0 0">Legati a un piano di crescita (le figure sono i suoi ruoli) oppure liberi (figure e persone le scegli tu).</p></div><button class="btn primary" data-pinuovo>+ Nuovo piano incentivi</button></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin-top:12px">${D.piani.map(pi => { const ff = figDiPiano(pi);
+          return `<button class="card" data-pipiano="${pi.id}" style="text-align:left;margin:0;cursor:pointer;border:1px solid var(--line)"><b style="font-size:16px">${esc(pi.nome)}</b><div style="margin:6px 0">${tagP(pi)}</div>
+          <span class="muted xs">${ff.length} figure · ${ff.reduce((t, f) => t + f.persone.length, 0)} persone</span></button>`; }).join('') || '<p class="muted small">Nessun piano incentivi.</p>'}</div></div>`;
       return;
     }
-    if (PI.seg === 'fig') {
-      const f = figDi(PI.sel); if (!f) { PI.sel = null; return draw(); }
-      h.innerHTML = seg + `<button class="btn small" data-piback style="margin-bottom:10px">← Tutte le figure</button><div class="card"><h3 style="margin:0">${esc(f.ruolo)} <span class="muted small">· ${esc(f.piano)}</span></h3>
-        <p class="muted small" style="margin:4px 0 12px">Valori di base: valgono per le ${f.persone} persone con questo ruolo, salvo accordi personali.</p>
+    if (PI.vista === 'nuovo') {
+      const n = PI.nuovo;
+      h.innerHTML = seg + `<button class="btn small" data-piback style="margin-bottom:10px">← Piani incentivi</button><div class="card"><h3 style="margin:0 0 10px">Nuovo piano incentivi</h3>
+        <label class="f" style="max-width:420px">Nome<input id="piNome" value="${esc(n.nome)}" placeholder="es. Incentivi CCNL 2027"></label>
+        <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:10px">
+          <label class="card" style="flex:1;min-width:230px;margin:0;cursor:pointer;border:1px solid ${n.lega ? 'var(--accent)' : 'var(--line)'}"><input type="radio" name="piL" value="lega" ${n.lega ? 'checked' : ''} ${liberi.length ? '' : 'disabled'}> <b>🔗 Legato a un piano di crescita</b>
+            <div class="muted xs">Le figure sono i ruoli del piano; le persone entrano da sole in base al loro livello.</div>
+            ${liberi.length ? `<select id="piLega" style="margin-top:8px;width:100%">${liberi.map(g => `<option value="${g.id}" ${n.lega === g.id ? 'selected' : ''}>${esc(g.nome)}</option>`).join('')}</select>` : '<div class="xs muted" style="margin-top:6px">Tutti i piani di crescita hanno già un piano incentivi legato.</div>'}</label>
+          <label class="card" style="flex:1;min-width:230px;margin:0;cursor:pointer;border:1px solid ${n.lega ? 'var(--line)' : 'var(--accent)'}"><input type="radio" name="piL" value="libero" ${n.lega ? '' : 'checked'}> <b>Libero</b>
+            <div class="muted xs">Crei tu le figure (es. «Segreteria 20 ore») e scegli tu chi ne fa parte.</div></label></div>
+        <div class="row" style="margin-top:12px"><span class="grow"></span><button class="btn primary" data-picrea>Crea</button></div></div>`;
+      return;
+    }
+    if (PI.vista === 'piano') {
+      const pi = D.piani.find(x => x.id === PI.sel); if (!pi) { PI.vista = null; return draw(); }
+      const ff = figDiPiano(pi), opz = pi.pianoCrescita ? [['', 'Rendi libero']] : liberi.map(g => [g.id, `Lega a «${g.nome}»`]);
+            h.innerHTML = seg + `<button class="btn small" data-piback style="margin-bottom:10px">← Piani incentivi</button><div class="card">
+        <div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end"><label class="f grow" style="min-width:220px">Nome del piano<input id="piNome" value="${esc(pi.nome)}"></label><button class="btn small" data-pirinomina>Salva nome</button></div>
+        <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:8px">${tagP(pi)}<span class="muted xs grow">${pi.pianoCrescita ? 'Le persone seguono il loro livello del piano di crescita.' : 'Figure e persone le scegli tu.'}</span>
+          ${opz.length ? `<select id="piLegame"><option value="__">Cambia legame…</option>${opz.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('')}</select>` : ''}</div>
+        <div style="margin-top:14px">${ff.map(f => `<div class="card" style="margin:0 0 8px;border:1px solid var(--line);box-shadow:none"><div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-start">
+          <div class="grow" style="min-width:200px"><b>${esc(f.ruolo)}</b><div class="muted xs">${f.regole.length} ${f.regole.length === 1 ? 'incentivo' : 'incentivi'} ${NOTA_LORDO}</div>
+            <div class="chips" style="margin-top:6px">${f.persone.map(u => `<span class="chip">${esc(nomeP(u))}${pi.pianoCrescita ? '' : ` <button class="btn small" data-pitogli="${f.id}|${u}" title="Togli" style="padding:0 6px;min-height:0">✕</button>`}</span>`).join('') || '<span class="muted xs">nessuno</span>'}</div>
+            ${pi.pianoCrescita ? '' : `<div class="row" style="gap:6px;margin-top:8px"><select data-piaddsel="${f.id}" style="max-width:260px"><option value="">+ Aggiungi persona…</option>${D.persone.filter(p => !f.persone.includes(p.id)).map(p => `<option value="${p.id}">${esc(p.nome)}${p.libero ? ' (sposta da ' + esc(figDi(p.figura)?.ruolo || '') + ')' : ''}</option>`).join('')}</select></div>`}</div>
+          <div style="text-align:right"><b style="font-size:18px">${f.netto != null ? eurI(f.netto) : esc(f.nettoTesto || '—')}</b><br>${NOTA_NETTO}<br><button class="btn small" data-pifig="${f.id}" style="margin-top:6px">Modifica</button></div></div></div>`).join('') || '<p class="muted small">Nessuna figura.</p>'}
+          ${pi.pianoCrescita ? '<p class="muted xs">Le figure arrivano dai ruoli del piano di crescita: se aggiungi un ruolo lì, compare anche qui.</p>' : `<div class="row" style="gap:8px;margin-top:6px"><input id="piNuovaF" placeholder="Nome nuova figura (es. Segreteria 20 ore)" style="max-width:320px"><button class="btn small" data-pinuovaf>+ Nuova figura</button></div>`}</div></div>`;
+      return;
+    }
+    if (PI.vista === 'figura') {
+      const f = figDi(PI.sel); if (!f) { PI.vista = null; return draw(); }
+      h.innerHTML = seg + `<button class="btn small" data-pibackp style="margin-bottom:10px">← ${esc(f.piano || 'Piano')}</button><div class="card">
+        ${f.tipo === 'fig' ? `<label class="f" style="max-width:320px">Nome della figura<input id="piFN" value="${esc(f.ruolo)}"></label>` : `<h3 style="margin:0">${esc(f.ruolo)} <span class="muted small">· ${esc(f.piano)}</span></h3>`}
+        <p class="muted small" style="margin:4px 0 12px">Valori di base: valgono per le ${f.persone.length} persone di questa figura, salvo accordi personali.</p>
         <label class="f" style="max-width:260px">Netto mensile ${NOTA_NETTO}<input id="piNet" inputmode="decimal" value="${f.netto ?? ''}" placeholder="${esc(f.nettoTesto || 'es. 1450')}"></label>
         <h4 style="margin:16px 0 6px">Incentivi</h4>${righeIncentivi(f.regole)}
         <div class="row" style="margin-top:12px"><span class="grow"></span><button class="btn primary" data-pisavefig>Salva</button></div></div>`;
@@ -787,13 +817,13 @@ async function pianoIncentivi(h){
     }
     if (!PI.sel) {
       const parole = PI.q.toLowerCase().split(/\s+/).filter(Boolean);
-      const L = D.persone.filter(p => parole.every(w => p.nome.toLowerCase().includes(w)) && (!PI.sede || p.sedi.includes(PI.sede)) && (!PI.fig || p.figura === PI.fig));
+      const L = D.persone.filter(p => p.figura && parole.every(w => p.nome.toLowerCase().includes(w)) && (!PI.sede || p.sedi.includes(PI.sede)) && (!PI.fig || p.figura === PI.fig));
       h.innerHTML = seg + `<div class="card"><div class="row" style="gap:8px;flex-wrap:wrap"><input type="search" id="piQ" placeholder="Cerca per nome o cognome" value="${esc(PI.q)}" style="flex:2;min-width:180px">
         <select id="piS" style="flex:1;min-width:130px"><option value="">Tutte le sedi</option>${Object.entries(D.sediNomi).map(([id, n]) => `<option value="${id}" ${PI.sede === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
         <select id="piF" style="flex:1;min-width:130px"><option value="">Tutte le figure</option>${D.figure.map(f => `<option value="${f.id}" ${PI.fig === f.id ? 'selected' : ''}>${esc(f.ruolo)} · ${esc(f.piano)}</option>`).join('')}</select></div>
         <div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th>Persona</th><th>Figura</th><th>Netto ${NOTA_NETTO}</th><th>Incentivi</th><th></th></tr></thead><tbody>
         ${L.map(p => { const f = figDi(p.figura), acc = p.nettoMan != null || p.regoleMan || p.variabileMan; return `<tr data-pipers="${p.id}" style="cursor:pointer"><td><b>${esc(p.nome)}</b><div class="muted xs">${esc(p.sedi.map(sn).filter(Boolean).join(', '))}</div></td>
-          <td>${esc(f?.ruolo || '')}</td><td>${eurI(p.nettoMan ?? f?.netto)}</td><td>${(p.regoleMan || f?.regole || []).length}</td>
+          <td>${esc(f?.ruolo || '')}<div class="muted xs">${esc(f?.piano || '')}</div></td><td>${eurI(p.nettoMan ?? f?.netto)}</td><td>${(p.regoleMan || f?.regole || []).length}</td>
           <td>${acc ? '<span class="tag warn">accordo personale</span>' : '<span class="muted xs">come la figura</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">Nessuna persona trovata.</td></tr>'}</tbody></table></div></div>`;
       const q = h.querySelector('#piQ'); q.oninput = () => { PI.q = q.value; const pos = q.selectionStart; draw(); const n = h.querySelector('#piQ'); n.focus(); n.setSelectionRange(pos, pos); };
       return;
@@ -810,20 +840,42 @@ async function pianoIncentivi(h){
       <div class="row" style="margin-top:14px;gap:8px"><button class="btn" data-picome>Torna come la figura</button><span class="grow"></span><button class="btn primary" data-pisavepers>Salva accordo</button></div></div>`;
   };
   draw();
-  h.onchange = e => { const t = e.target; if (t.id === 'piS') { PI.sede = t.value; draw(); } if (t.id === 'piF') { PI.fig = t.value; draw(); } };
+  const ricarica = () => pianoIncentivi(h);
+  h.onchange = async e => { const t = e.target;
+    if (t.id === 'piS') { PI.sede = t.value; return draw(); } if (t.id === 'piF') { PI.fig = t.value; return draw(); }
+    if (t.name === 'piL') { PI.nuovo.nome = h.querySelector('#piNome').value; PI.nuovo.lega = t.value === 'lega' ? (liberi[0]?.id || '') : ''; return draw(); }
+    if (t.id === 'piLega') { PI.nuovo.lega = t.value; return; }
+    try {
+      if (t.id === 'piLegame' && t.value !== '__') {
+        const txt = t.value ? 'Legare questo piano? Le sue figure libere restano conservate ma nascoste; le figure diventano i ruoli del piano di crescita.' : 'Rendere libero questo piano? Ogni ruolo diventa una figura libera, con le stesse persone e i loro accordi.';
+        if (!confirm(txt)) { t.value = '__'; return; }
+        await api('PUT', '/api/sp/admin/pinc/' + PI.sel, { pianoCrescita: t.value }); toast('Fatto.'); return ricarica();
+      }
+      if (t.dataset.piaddsel && t.value) { await api('PUT', `/api/sp/admin/pinc/figura/${t.dataset.piaddsel}/persone`, { aggiungi: [t.value] }); toast('Persona aggiunta.'); return ricarica(); }
+    } catch (er) { toast(er.message); t.value = '__'; }
+  };
   h.onclick = async e => {
     const b = e.target.closest('button,[data-pipers]'); if (!b) return;
-    if (b.dataset.piseg) { PI.seg = b.dataset.piseg; PI.sel = null; PI.personali = null; return draw(); }
-    if (b.dataset.pifig) { PI.sel = b.dataset.pifig; return draw(); }
+    if (b.dataset.piseg) { PI.seg = b.dataset.piseg; PI.vista = null; PI.sel = null; PI.personali = null; return draw(); }
+    if (b.dataset.pinuovo !== undefined) { PI.vista = 'nuovo'; PI.nuovo = { nome: '', lega: '' }; return draw(); }
+    if (b.dataset.pipiano) { PI.vista = 'piano'; PI.sel = b.dataset.pipiano; return draw(); }
+    if (b.dataset.pifig) { PI.pianoSel = PI.sel; PI.vista = 'figura'; PI.sel = b.dataset.pifig; return draw(); }
+    if (b.dataset.pibackp !== undefined) { PI.vista = 'piano'; PI.sel = PI.pianoSel; return draw(); }
     if (b.dataset.pipers) { PI.sel = b.dataset.pipers; PI.personali = null; return draw(); }
-    if (b.dataset.piback !== undefined) { PI.sel = null; PI.personali = null; return draw(); }
+    if (b.dataset.piback !== undefined) { PI.vista = null; PI.sel = null; PI.personali = null; return draw(); }
     if (b.dataset.pipers2) { PI.personali = b.dataset.pipers2 === '1'; return draw(); }
     if (b.dataset.pirm !== undefined) { b.closest('tr').remove(); return; }
     if (b.dataset.piadd !== undefined) { h.querySelector('#piReg tbody').insertAdjacentHTML('beforeend', righeIncentivi([{ testo: '', tipo: 'perc', base: 'ul', periodo: 'mese' }]).match(/<tr class="piR"[\s\S]*?<\/tr>/)[0]); return; }
     try {
-      if (b.dataset.pisavefig !== undefined) { await api('PUT', '/api/sp/admin/piano-incentivi/figura/' + PI.sel, { netto: h.querySelector('#piNet').value, regole: leggiIncentivi(h) }); toast('Figura salvata.'); return pianoIncentivi(h); }
-      if (b.dataset.pisavepers !== undefined) { await api('PUT', '/api/sp/admin/piano-incentivi/persona/' + PI.sel, { netto: h.querySelector('#piNet').value, regole: PI.personali ? leggiIncentivi(h) : null }); toast('Accordo salvato.'); PI.personali = null; return pianoIncentivi(h); }
-      if (b.dataset.picome !== undefined) { if (!confirm('Togliere l\'accordo personale? Netto e incentivi tornano quelli della figura.')) return; await api('PUT', '/api/sp/admin/piano-incentivi/persona/' + PI.sel, { comeFigura: true }); toast('Ora è come la figura.'); PI.personali = null; return pianoIncentivi(h); }
+      if (b.dataset.picrea !== undefined) { const r = await api('POST', '/api/sp/admin/pinc', { nome: h.querySelector('#piNome').value, pianoCrescita: h.querySelector('input[name=piL]:checked')?.value === 'lega' ? (h.querySelector('#piLega')?.value || '') : '' });
+        toast('Piano creato.'); PI.vista = 'piano'; PI.sel = r.id; return ricarica(); }
+      if (b.dataset.pirinomina !== undefined) { await api('PUT', '/api/sp/admin/pinc/' + PI.sel, { nome: h.querySelector('#piNome').value }); toast('Nome salvato.'); return ricarica(); }
+      if (b.dataset.pinuovaf !== undefined) { await api('POST', `/api/sp/admin/pinc/${PI.sel}/figura`, { nome: h.querySelector('#piNuovaF').value }); toast('Figura creata.'); return ricarica(); }
+      if (b.dataset.pitogli) { const [fid, uid] = b.dataset.pitogli.split('|'); if (!confirm(`Togliere ${nomeP(uid)} da questa figura? Il suo accordo personale resta salvato.`)) return;
+        await api('PUT', `/api/sp/admin/pinc/figura/${fid}/persone`, { togli: [uid] }); toast('Tolta dalla figura.'); return ricarica(); }
+      if (b.dataset.pisavefig !== undefined) { await api('PUT', '/api/sp/admin/piano-incentivi/figura/' + PI.sel, { nome: h.querySelector('#piFN')?.value || '', netto: h.querySelector('#piNet').value, regole: leggiIncentivi(h) }); toast('Figura salvata.'); return ricarica(); }
+      if (b.dataset.pisavepers !== undefined) { await api('PUT', '/api/sp/admin/piano-incentivi/persona/' + PI.sel, { netto: h.querySelector('#piNet').value, regole: PI.personali ? leggiIncentivi(h) : null }); toast('Accordo salvato.'); PI.personali = null; return ricarica(); }
+      if (b.dataset.picome !== undefined) { if (!confirm('Togliere l\'accordo personale? Netto e incentivi tornano quelli della figura.')) return; await api('PUT', '/api/sp/admin/piano-incentivi/persona/' + PI.sel, { comeFigura: true }); toast('Ora è come la figura.'); PI.personali = null; return ricarica(); }
     } catch (er) { toast(er.message); }
   };
 }
