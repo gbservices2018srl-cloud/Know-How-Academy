@@ -152,10 +152,10 @@ async function sceltaSostituto(x, dopo){
   const r = await api('GET', `/api/sp/admin/richieste/${x.id}/sostituti`);
   const sn = new Map(((AD.persone || await api('GET', '/api/sp/admin/persone')).sedi).map(s => [s.id, s.nome]));
   const g = r.giorni;
-  const tutti = g ? [...new Map(g.flatMap(d => d.candidati).map(c => [c.id, c])).values()].map(c => ({ ...c, giorni: g.filter(d => d.candidati.some(y => y.id === c.id)).length })).sort((a, b) => b.giorni - a.giorni || b.libere - a.libere) : [];
+  const tutti = g ? [...new Map(g.flatMap(d => d.candidati).map(c => [c.id, c])).values()].map(c => ({ ...c, giorni: g.filter(d => d.candidati.some(y => y.id === c.id)).length })).sort((a, b) => b.giorni - a.giorni) : [];
   const d = finestra(`<h2>Sostituto per ${esc(x.nome)}</h2><p class="muted small">${esc(x.desc)}</p>
     ${!g ? '<p>Il sostituto suggerito è per ASO, REC, RUL e RAP.</p>' : !g.length ? '<p>In quei giorni non ha turni.</p>' : `
-    <div class="lista">${g.map(d => `<div class="li"><span class="grow"><span class="t">${fmtG(d.giorno)} · ${d.da}–${d.a}</span><span class="s">${esc(sn.get(d.sede) || '')}</span></span>${d.candidati.length ? `<span class="small">${d.candidati.map(c => esc(c.nome) + ' <span class="muted xs">' + nume(c.libere) + ' h libere</span>').join(', ')}</span>` : '<span class="tag no">⚠️ nessuno libero</span>'}</div>`).join('')}</div>
+    <div class="lista">${g.map(d => `<div class="li"><span class="grow"><span class="t">${fmtG(d.giorno)} · ${d.da}–${d.a}</span><span class="s">${esc(sn.get(d.sede) || '')}</span></span>${d.candidati.length ? `<span class="small">${d.candidati.map(c => esc(c.nome) + ' <span class="muted xs">' + esc(c.come) + '</span>').join(', ')}</span>` : '<span class="tag no">⚠️ nessuno libero</span>'}</div>`).join('')}</div>
     ${tutti.length ? `<h3 style="margin-top:14px">Scegli</h3><div class="lista">${tutti.map(c => `<div class="li"><span class="grow"><b>${esc(c.nome)}</b> <span class="muted small">libera ${c.giorni} giorn${c.giorni === 1 ? 'o' : 'i'} su ${g.length}</span></span><button class="btn small primary" data-scegli="${c.id}">Assegna</button></div>`).join('')}</div>` : '<p class="tag no" style="margin-top:10px">Nessun sostituto disponibile.</p>'}`}
     <div class="acts"><button class="btn" id="chiudi">Chiudi</button></div>`);
   d.querySelector('#chiudi').onclick = chiudi;
@@ -388,13 +388,13 @@ async function aPlanning(m){
       <div class="card tw"><table class="t dense"><thead><tr><th></th>${gg.map(g => `<th>${fmtG(g)}</th>`).join('')}</tr></thead><tbody>
       ${riu.map(n => riga('Riunito ' + n, g => ts.filter(t => t.riunito === n && t.giorno === g && ['Medico', 'Igienista'].includes(t.ruolo)).map(t => {
         if (t.ruolo === 'Igienista') return c('med', esc(cogn(t.user)) + ' <span class="xs">igienista</span> ' + ora(t));
-        const a = ts.find(x => x.ruolo === 'ASO' && !x.libera && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user)) && x.riunito === n) || ts.find(x => x.ruolo === 'ASO' && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user)));
+        const a = ts.find(x => x.ruolo === 'ASO' && x.con && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user)) && x.riunito === n) || ts.find(x => x.ruolo === 'ASO' && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user)));
         return c('med', esc(cogn(t.user)) + ' ' + ora(t)) + (a ? c('aso', esc(cogn(a.user)) + ' ' + ora(a)) : c('no', 'nessuna ASO libera'));
       }).join(''))).join('')}
-      ${riga('Libere', g => ts.filter(t => t.libera && t.giorno === g).map(t => c('no', esc(cogn(t.user)) + ' · libera ' + ora(t))).join(''))}
-      ${riga('Staff sede', g => ts.filter(t => ['REC', 'RUL', 'RAP'].includes(t.ruolo) && t.giorno === g).map(t => c('st', t.ruolo + ' ' + esc(cogn(t.user)) + ' ' + ora(t))).join('') + sc.filter(x => x.giorno === g && ['REC', 'RUL', 'RAP'].includes(x.ruolo)).map(x => c('no', 'manca ' + x.ruolo)).join(''))}
+      ${riga('Libere', g => (bz.libere || []).filter(t => t.sede === PLN.sede && t.giorno === g).map(t => c('no', esc(cogn(t.user)) + ' · libera ' + ora(t))).join(''))}
+      ${riga('Senza medico', g => ts.filter(t => (['REC', 'RUL', 'RAP'].includes(t.ruolo) || (t.ruolo === 'ASO' && !t.con)) && t.giorno === g).map(t => c('st', t.ruolo + ' ' + esc(cogn(t.user)) + ' ' + ora(t))).join('') + sc.filter(x => x.giorno === g && ['REC', 'RUL', 'RAP'].includes(x.ruolo)).map(x => c('no', 'manca ' + x.ruolo)).join(''))}
       </tbody></table>
-      <p class="muted small">Ogni medico ha la sua ASO (al massimo 8 ore al giorno e mai oltre le ore della settimana; se il medico fa meno di 8 ore, la ASO arriva a 8 se ha ancora ore). REC, RUL e RAP coprono l'apertura; chi non ha 40 ore va solo nei giorni con un medico.</p>
+      <p class="muted small">Ogni medico ha la sua ASO (max 8 ore al giorno). Tutte le ore del contratto vanno in turno: prima con i medici, poi «Senza medico». In rosso le ore libere rispetto alle 40.</p>
       <div class="row" style="justify-content:flex-end"><button class="btn" id="plGenera">Ricrea</button><button class="btn primary" id="plPubblica">Pubblica nei turni</button></div></div>`;
   } else {
     const lun = [...new Set(bz.ore.map(o => o.settimana))].sort();

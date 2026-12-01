@@ -204,48 +204,71 @@ function genera(st) {
     usa(p.id, g, nuovo - fatti);
   }
 
-  /* 3) REC, RUL, RAP: uno per sede nei giorni di apertura, poi le ore che restano (chi non ha 40 ore solo con un medico) */
+  /* 3) REC, RUL, RAP: uno per sede nei giorni di apertura (chi non ha 40 ore solo nei giorni con un medico) */
   const sediConMedico = (sede, g) => turni.some(t => ['Medico', 'Igienista'].includes(t.ruolo) && t.sede === sede && t.giorno === g);
   const giornata = (o, resti, metà) => {
     const da = min(o.da), a = min(o.a), span = a - da, pausa = span > 360 ? 60 : 0;
     const piena = Math.min(480, span - pausa);
     if (resti >= piena) return { da: hm(da), a: hm(da + piena + pausa), pausa };
-    if (resti < 180) return null;
     const h = Math.floor(Math.min(resti, 240) / 30) * 30;
+    if (h < 60) return null;
     return metà === 'S' ? { da: hm(a - h), a: hm(a), pausa: 0 } : { da: hm(da), a: hm(da + h), pausa: 0 };
   };
   const metàMedico = (sede, g) => { const ts = turni.filter(t => ['Medico', 'Igienista'].includes(t.ruolo) && t.sede === sede && t.giorno === g); return ts.length && ts.every(t => min(t.da) >= 14 * 60) ? 'S' : 'M'; };
   for (const fig of FIGURE_STAFF) {
     const chi = st.persone.filter(p => p.figura === fig);
-    for (const giro of [1, 2]) for (const g of giorni) for (const s of st.orari) {
+    for (const g of giorni) for (const s of st.orari) {
       const o = apertura(s.id, g); if (!o || dow(g) === 0 || dow(g) === 6) continue;
-      const giàUno = turni.some(t => t.ruolo === fig && t.sede === s.id && t.giorno === g);
-      if (giro === 1 && giàUno) continue;
+      if (turni.some(t => t.ruolo === fig && t.sede === s.id && t.giorno === g)) continue;
       const conMed = sediConMedico(s.id, g);
-      const ok = chi.filter(p => p.sedi.includes(s.id) && !assente(p.id, g) && !delGiorno(p.id, g).length && resto(p, g) >= 180 && ((p.ore ?? 40) >= 40 || conMed));
-      if (!ok.length) { if (giro === 1 && conMed) scoperti.push({ giorno: g, sede: s.id, ruolo: fig, motivo: `nessun ${fig} libero` }); continue; }
-      const lista = giro === 1 ? [ok.sort((x, y) => resto(y, g) / ((y.ore ?? 40) || 1) - resto(x, g) / ((x.ore ?? 40) || 1) || x.sedi.length - y.sedi.length)[0]] : ok;
-      for (const p of lista) {
-        const t = giornata(o, resto(p, g), metàMedico(s.id, g)); if (!t) continue;
-        turni.push({ user: p.id, giorno: g, sede: s.id, ...t, ruolo: fig });
-        usa(p.id, g, durata(t));
-      }
-    }
-  }
-
-  /* 4) ASO con ore ancora da fare: turno «libera» (disponibile per sostituzioni). Chi ha 40 ore in tutti i giorni di apertura,
-        chi ne ha meno solo nei giorni con un medico nella sua sede. Non è con un medico. */
-  for (const g of giorni) {
-    if (dow(g) === 0 || dow(g) === 6) continue;
-    for (const p of aso) {
-      if (delGiorno(p.id, g).length || assente(p.id, g) || resto(p, g) < 180) continue;
-      const sedi = p.sedi.filter(x => apertura(x, g)), conMed = sedi.filter(x => sediConMedico(x, g));
-      const sede = conMed[0] || ((p.ore ?? 40) >= 40 ? sedi[0] : null); if (!sede) continue;
-      const t = giornata(apertura(sede, g), resto(p, g), metàMedico(sede, g)); if (!t) continue;
-      turni.push({ user: p.id, giorno: g, sede, ...t, ruolo: 'ASO', libera: true });
+      const ok = chi.filter(p => p.sedi.includes(s.id) && !assente(p.id, g) && !delGiorno(p.id, g).length && resto(p, g) >= 60 && ((p.ore ?? 40) >= 40 || conMed));
+      if (!ok.length) { if (conMed) scoperti.push({ giorno: g, sede: s.id, ruolo: fig, motivo: `nessun ${fig} libero` }); continue; }
+      const p = ok.sort((x, y) => resto(y, g) / ((y.ore ?? 40) || 1) - resto(x, g) / ((x.ore ?? 40) || 1) || x.sedi.length - y.sedi.length)[0];
+      const t = giornata(o, resto(p, g), metàMedico(s.id, g)); if (!t) continue;
+      turni.push({ user: p.id, giorno: g, sede: s.id, ...t, ruolo: fig });
       usa(p.id, g, durata(t));
     }
   }
+
+  /* 4) tutte le ore del contratto vanno in turno: prima nei giorni con un medico nella sede, poi negli altri giorni di apertura.
+        Questi turni non sono con un medico (in sostituzione si pesca prima da qui). */
+  const tutti = st.persone.filter(p => !p.medico && ['ASO', ...FIGURE_STAFF].includes(p.figura));
+  for (const conMedico of [true, false]) for (const g of giorni) {
+    if (dow(g) === 0 || dow(g) === 6) continue;
+    for (const p of tutti) {
+      if (delGiorno(p.id, g).length || assente(p.id, g) || resto(p, g) < 60) continue;
+      const sedi = p.sedi.filter(x => apertura(x, g)), sede = conMedico ? sedi.find(x => sediConMedico(x, g)) : sedi[0];
+      if (!sede) continue;
+      const t = giornata(apertura(sede, g), resto(p, g), metàMedico(sede, g)); if (!t) continue;
+      turni.push({ user: p.id, giorno: g, sede, ...t, ruolo: p.figura });
+      usa(p.id, g, durata(t));
+    }
+  }
+
+  /* 5) libere rispetto alle 40 ore (solo da vedere, non sono turni): chi ha meno di 40 ore, nei giorni o nelle mezze giornate senza turno */
+  const libere = [];
+  for (const p of tutti.filter(p => p.ore != null && p.ore < 40)) for (const [l, gg] of settDi) {
+    let resti = Math.round((40 - p.ore) * 60 * gg.length / 5);
+    for (const vuoti of [true, false]) for (const g of gg) {
+      if (resti < 60 || assente(p.id, g)) continue;
+      const ts = delGiorno(p.id, g), sede = ts[0]?.sede || p.sedi.find(x => apertura(x, g)), o = sede && apertura(sede, g);
+      if (!o || (vuoti ? ts.length : !ts.length) || libere.some(x => x.user === p.id && x.giorno === g)) continue;
+      let t;
+      if (!ts.length) t = giornata(o, resti, 'M');
+      else {
+        const da = Math.min(...ts.map(x => min(x.da))), a = Math.max(...ts.map(x => min(x.a))), h = Math.min(resti, 480 - minGiorno(p.id, g));
+        const dopo = min(o.a) - a, prima = da - min(o.da);
+        const x = Math.floor(Math.min(h, Math.max(dopo, prima)) / 30) * 30;
+        if (x >= 60) t = dopo >= prima ? { da: hm(a), a: hm(a + x), pausa: 0 } : { da: hm(da - x), a: hm(da), pausa: 0 };
+      }
+      if (!t) continue;
+      libere.push({ user: p.id, giorno: g, sede, ...t });
+      resti -= durata(t);
+    }
+  }
+
+  // tolto dagli scoperti chi alla fine è in turno
+  for (let i = scoperti.length - 1; i >= 0; i--) { const x = scoperti[i]; if (FIGURE_STAFF.includes(x.ruolo) && turni.some(t => t.ruolo === x.ruolo && t.sede === x.sede && t.giorno === x.giorno)) scoperti.splice(i, 1); }
 
   /* ore della settimana per persona */
   const ore = [];
@@ -254,7 +277,7 @@ function genera(st) {
     ore.push({ user: p.id, nome: p.nome, figura: p.figura, settimana: l, fatte, contratto: oreSett(p, l), oreContratto: p.ore });
   }
   turni.sort((x, y) => x.giorno.localeCompare(y.giorno) || min(x.da) - min(y.da));
-  return { turni, scoperti, avvisi, ore, sedeNome: Object.fromEntries(sedeNome) };
+  return { turni, libere, scoperti, avvisi, ore, sedeNome: Object.fromEntries(sedeNome) };
 }
 
 const inAttesa = id => String(id || '').startsWith('nome:');
