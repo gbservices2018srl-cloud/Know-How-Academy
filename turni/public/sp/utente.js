@@ -420,7 +420,12 @@ function vistaGuadagni(mesi){
 async function vistaPerfU(m){
   const p = ME.perf;
   if (p?.daExcel) return vistaPerfExcel(m, p);
-  if (!p) { m.innerHTML = bottoneStaff() + `<div class="card"><h2>Performance</h2><p class="muted">Non sei ancora inserito in un piano di crescita. Quando l'amministrazione ti assegna un ruolo, qui trovi gli obiettivi per crescere e il tuo incentivo.</p></div>`; m.onclick = e => { if (e.target.closest('[data-staff]')) { STAFF_U = null; vistaStaff(m, () => vistaPerfU(m)); } }; return; }
+  if (!p) {
+    // nessun piano di crescita: se è in un piano incentivi libero vede comunque i suoi guadagni
+    let mesi = []; try { mesi = (await api('GET', '/api/sp/perf/guadagni')).mesi || []; } catch {}
+    if (mesi.length) { m.innerHTML = `<h1>Performance</h1>` + bottoneStaff() + vistaGuadagni(mesi); m.onclick = e => { if (e.target.closest('[data-staff]')) { STAFF_U = null; vistaStaff(m, () => vistaPerfU(m)); } }; return; }
+    m.innerHTML = bottoneStaff() + `<div class="card"><h2>Performance</h2><p class="muted">Non sei ancora inserito in un piano di crescita. Quando l'amministrazione ti assegna un ruolo, qui trovi gli obiettivi per crescere e il tuo incentivo.</p></div>`; m.onclick = e => { if (e.target.closest('[data-staff]')) { STAFF_U = null; vistaStaff(m, () => vistaPerfU(m)); } }; return;
+  }
   const tot = p.obiettivi.length, pct = tot ? Math.round(100 * p.pass / tot) : 0;
   const ST = { pass: ['Approvato ✓', 'ok'], verifica: ['In verifica', 'warn'], no: ['Non approvato', 'no'], fare: ['Da fare', 'info'] };
   const T = p.test || {}, prossimo = p.prossimo?.ruolo || '';
