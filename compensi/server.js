@@ -149,6 +149,16 @@ function avvisaPiuTardi(medicoId, anno, mese) {
   avvisiInAttesa.set(medicoId, setTimeout(() => { avvisiInAttesa.delete(medicoId);
     avvisa([medicoId], { title: 'Compenso da approvare', body: `Il tuo compenso di ${MESI[mese - 1]} ${anno} è pronto: controllalo e approvalo.`, url: 'https://appgestione.it/compensi/' }); }, 60e3));
 }
+// annulla l'invio: finché il medico non l'ha accettato o rifiutato, il compenso torna in bozza (si corregge e si rimanda)
+app.post('/api/ritira', needAdmin, wrap(async (req, res) => {
+  const { rows: [r] } = await q(`update compensi set stato = 'bozza', aggiornato_da = $2, aggiornato_il = now() where id = $1 and stato = 'attesa' returning *`, [str(req.body?.id, 60), req.me.id]);
+  if (!r) return bad(res, 409, 'Non si può più annullare: il medico ha già risposto.');
+  log('invio annullato', r.id, req.me.nome, null, { importo: num(r.importo) });
+  const { rows: altri } = await q(`select 1 from compensi where medico_id = $1 and stato = 'attesa' limit 1`, [r.medico_id]);
+  if (avvisiInAttesa.has(r.medico_id)) { if (!altri.length) { clearTimeout(avvisiInAttesa.get(r.medico_id)); avvisiInAttesa.delete(r.medico_id); } } // l'avviso non era ancora partito
+  else avvisa([r.medico_id], { title: 'Compenso ritirato', body: `Il compenso di ${MESI[r.mese - 1]} ${r.anno} (${r.sede_nome}) è stato ritirato per una correzione: ti arriverà di nuovo.`, url: 'https://appgestione.it/compensi/' });
+  res.json({ ok: true });
+}));
 // approvati → da pagare
 app.post('/api/da-pagare', needAdmin, wrap(async (req, res) => {
   const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(x => str(x, 60)).slice(0, 500);
