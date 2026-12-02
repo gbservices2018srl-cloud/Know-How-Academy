@@ -137,4 +137,19 @@ function confronta(leads, prev, oggi) {
   });
 }
 
-module.exports = { ESITI, FISSATO, CAMPI, normTel, normNome, parole, giorni, leggiTabella, suggerisci, preparaImport, confronta, csv };
+// Stato di lavorazione di un lead (colore nella tabella), da contatore e ultima chiamata:
+// chiuso (appuntamento, non interessato, numero errato: non si chiama più) · ok · fermo (rosso: non chiamato da più di 48 ore;
+// se mai chiamato, da quando è entrato nel CRM) · pausa (6 chiamate: si riprende 10 giorni dopo l'ultima) ·
+// settima (rosso: passati i 10 giorni, 7ª chiamata + WhatsApp) · esaurito (viola: 7 chiamate o più)
+const CHIUSI = new Set([FISSATO, 'NON INTERESSATO', 'NUMERO ERRATO']);
+const H48 = 48 * 36e5, G10 = 10 * 864e5;
+function statoLavoro(l, ora = Date.now()) {
+  const n = Number(l.chiamate) || 0, ultima = l.ultima_chiamata ? new Date(l.ultima_chiamata).getTime() : null;
+  if (CHIUSI.has(l.esito)) return { stato: 'chiuso' };
+  if (n >= 7) return { stato: 'esaurito' };
+  if (n === 6) { const rip = (ultima || ora) + G10; return rip > ora ? { stato: 'pausa', riprendi: new Date(rip).toISOString() } : { stato: 'settima' }; }
+  const rif = ultima || (l.creato_il ? new Date(l.creato_il).getTime() : ora);
+  return ora - rif > H48 ? { stato: 'fermo' } : { stato: 'ok' };
+}
+
+module.exports = { statoLavoro, CHIUSI, ESITI, FISSATO, CAMPI, normTel, normNome, parole, giorni, leggiTabella, suggerisci, preparaImport, confronta, csv };

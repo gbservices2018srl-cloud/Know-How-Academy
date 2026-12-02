@@ -561,9 +561,10 @@ app.post('/api/liste/importa/conferma', needUser, need('liste'), wrap(async (req
 /* ============ GESTIONE LEAD (setter) ============ */
 // Nomi, telefoni, info e note dei lead sono dati personali: restano qui (database su Render) e nella sezione, mai nei KPI di vendita, nell'AI o nei log.
 const LEAD_COL = `id, nome, cognome, telefono, info, marketing, note, esito, to_char(data_lead, 'YYYY-MM-DD') as data_lead, to_char(data_fissato, 'YYYY-MM-DD') as data_fissato,
-  to_char(data_app, 'YYYY-MM-DD') as data_app, setter_id, setter_nome, origine`;
+  to_char(data_app, 'YYYY-MM-DD') as data_app, setter_id, setter_nome, origine, chiamate, ultima_chiamata, creato_il`;
+const conLavoro = r => r && ({ ...r, lavoro: LD.statoLavoro(r) });
 const puoCancLead = req => req.me.cancella;
-const leadUno = async id => (await db.q(`select ${LEAD_COL} from leads where id = $1`, [id])).rows[0] || null;
+const leadUno = async id => conLavoro((await db.q(`select ${LEAD_COL} from leads where id = $1`, [id])).rows[0] || null);
 // campi di un lead dal modulo o dalla tabella (solo quelli mandati). r = la riga com'è ora (per la modifica).
 async function campiLead(b, req, r = {}) {
   const set = {}, L = await liste();
@@ -603,7 +604,7 @@ async function campiLead(b, req, r = {}) {
 app.get('/api/lead', needUser, need('lead'), wrap(async (req, res) => {
   const { rows } = await db.q(`select ${LEAD_COL} from leads order by data_lead desc, creato_il desc`);
   res.set('Cache-Control', 'no-store');
-  res.json({ righe: rows, setter: await setterList(), esiti: LD.ESITI, cancella: puoCancLead(req) });
+  res.json({ righe: rows.map(conLavoro), setter: await setterList(), esiti: LD.ESITI, cancella: puoCancLead(req) });
 }));
 app.post('/api/lead', needUser, need('lead'), wrap(async (req, res) => {
   const b = req.body || {};
@@ -628,9 +629,14 @@ app.patch('/api/lead/:id', needUser, need('lead'), wrap(async (req, res) => {
   const set = await campiLead(req.body || {}, req, r);
   if (set.nome !== undefined && set.nome.length < 2) return bad(res, 400, 'Scrivi il nome.');
   if (set.cognome !== undefined && set.cognome.length < 2) return bad(res, 400, 'Scrivi il cognome.');
-  const cols = Object.keys(set).filter(k => set[k] !== r[k]);
+  const cols = Object.keys(set).filter(k => set[k] !== r[k] && !['lavoro', 'chiamate', 'ultima_chiamata', 'creato_il'].includes(k));
   if (cols.length) await db.q(`update leads set ${cols.map((k, i) => `${k} = $${i + 2}`).join(', ')}, aggiornato_da = $${cols.length + 2}, aggiornato_il = now() where id = $1`,
     [id, ...cols.map(k => set[k]), req.me.id]);
+  // chiamata: ogni esito scelto nella tabella (anche uguale al precedente) o il pulsante «Chiamato» → contatore +1 e ora dell'ultima chiamata
+  if (req.body?.chiamata === true) {
+    const { rows: [c] } = await db.q(`update leads set chiamate = chiamate + 1, ultima_chiamata = now() where id = $1 returning chiamate, esito`, [id]);
+    await db.q(`insert into lead_chiamate (lead_id, esito, n, chi_id, chi_nome) values ($1,$2,$3,$4,$5)`, [id, c.esito, c.chiamate, req.me.id, req.me.nome]);
+  }
   res.json({ ok: true, riga: await leadUno(id) });
 }));
 app.delete('/api/lead/:id', needUser, need('lead'), wrap(async (req, res) => {
@@ -693,7 +699,10 @@ app.get('/api/lead/dashboard', needUser, need('lead'), wrap(async (req, res) => 
   if (date.length) prev = (await db.q(`select sede_nome, to_char(data, 'YYYY-MM-DD') as data, paziente, esito, pagato::float, pdc::float, tipo_ov from preventivi where data >= $1`, [LD.giorni(date[0], -7)])).rows;
   const visite = new Map(LD.confronta(fiss, prev, oggi()).map(v => [v.id, v]));
   res.set('Cache-Control', 'no-store');
-  res.json({ oggi: oggi(), setter: await setterList(), righe: leads.map(l => ({ ...l, visita: visite.get(l.id) || null })) });
+  const { rows: lav } = await db.q(`select ${LEAD_COL} from leads`);
+  const { rows: chiamate } = await db.q(`select to_char(quando at time zone 'Europe/Rome', 'YYYY-MM-DD') as data, chi_nome, count(*)::int as n from lead_chiamate group by 1, 2`);
+  const stati = new Map(lav.map(l => [l.id, LD.statoLavoro(l).stato]));
+  res.json({ oggi: oggi(), setter: await setterList(), chiamate, righe: leads.map(l => ({ ...l, lavoro: stati.get(l.id), visita: visite.get(l.id) || null })) });
 }));
 
 /* ============ LEAD DA META (Facebook / Instagram) ============ */
