@@ -311,14 +311,19 @@ async function vTabella() {
     </div>
     ${daColl.length ? `<details class="card pad blocco"><summary style="cursor:pointer;font-weight:700">Medici di AlfaDocs da collegare (${daColl.length})</summary>${daColl.map(o => `<div class="chk"><span class="gr"><b>${esc(o.nome || 'Senza nome')}</b><div class="s">${esc(o.sedeNome)}</div></span><select class="es" data-op="${esc(o.sede + '|' + o.operatore)}"><option value="">— scegli —</option><option value="-">Non è un medico</option>${ops.medici.map(x => `<option value="${esc(x.id)}">${esc(x.nome)}</option>`).join('')}</select></div>`).join('')}</details>` : ''}
     ${!d.medici.length ? '<div class="card empty blocco"><b>Nessun medico registrato</b></div>' : `
+    <div class="bar" style="margin-top:12px"><input id="cerca" type="search" placeholder="Cerca medico per nome o cognome" value="${esc(S.cerca || '')}"></div>
     <div class="card tw blocco"><table class="cm"><thead><tr><th>Medico</th>${d.sedi.map(s => `<th class="n">${esc(s.nome.toUpperCase())}</th>`).join('')}<th class="n">TOTALE</th><th>PAGATO</th></tr></thead>
-      <tbody>${d.medici.map(x => `<tr><td class="nome" title="${esc(x.nome)}">${esc(x.nome)}</td>${d.sedi.map(s => cella(x, s)).join('')}<td class="tot">${totM[x.id] ? fE(totM[x.id]) : ''}</td>${colPag(x)}</tr>`).join('')}</tbody>
+      <tbody>${d.medici.map(x => `<tr data-cerca="${esc(x.nome.toLowerCase())}"><td class="nome" title="${esc(x.nome)}">${esc(x.nome)}</td>${d.sedi.map(s => cella(x, s)).join('')}<td class="tot">${totM[x.id] ? fE(totM[x.id]) : ''}</td>${colPag(x)}</tr>`).join('')}</tbody>
       <tfoot><tr><td></td>${d.sedi.map(() => '<td></td>').join('')}<td>${fE(totale)}</td><td></td></tr></tfoot></table></div>`}
     <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">
       ${daMandare.length ? `<button class="btn" id="b-tutti">Manda tutti i rossi (${daMandare.length})</button>` : ''}
       <span class="legend"><span class="tag ko">da mandare</span> <span class="tag todo">dal medico</span> <span class="tag ok">accettato</span> <span class="tag ko">rifiutato 📝</span></span>
     </div>
     ${errFin.length ? `<div class="err blocco">${errFin.length} ${errFin.length === 1 ? 'pagamento non è arrivato' : 'pagamenti non sono arrivati'} in Analisi finanziaria: ${esc(errFin[0].finErrore)} <button class="btn sm" id="b-rip" style="margin-left:8px">Riprova</button></div>` : ''}`;
+  // ricerca per nome: nasconde le righe degli altri medici (anche «cognome nome»)
+  const filtra = () => { const t = (S.cerca || '').toLowerCase().trim().split(/\s+/).filter(Boolean);
+    $('#main').querySelectorAll('tr[data-cerca]').forEach(tr => { tr.style.display = t.every(p => tr.dataset.cerca.includes(p)) ? '' : 'none'; }); };
+  $('#cerca') && ($('#cerca').oninput = e => { S.cerca = e.target.value; filtra(); }); filtra();
   clearTimeout(pollT); if (cs.inCorso) pollT = setTimeout(() => S.v === 'tabella' && vTabella(), 4000);
   $('#mese').onchange = e => { if (e.target.value) { S.mese = e.target.value; vTabella(); } };
   $('#dal').onchange = e => { S.dal = e.target.value; }; $('#al').onchange = e => { S.al = e.target.value; };
