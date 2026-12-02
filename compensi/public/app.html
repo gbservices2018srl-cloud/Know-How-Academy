@@ -326,7 +326,7 @@ async function vTabella() {
     try { await api('POST', 'api/calcola', { anno: a, mese: m, dal: $('#dal').value, al: $('#al').value, medico: $('#chi').value }); vTabella(); } catch (x) { e.target.disabled = false; toast(x.message); } };
   $('#main').querySelectorAll('[data-op]').forEach(sel => sel.onchange = async () => { const [sede, operatore] = sel.dataset.op.split('|');
     try { await api('PUT', 'api/operatore', { sede, operatore, medico: sel.value }); toast('Collegato. Ricalcola per vederlo.'); vTabella(); } catch (x) { toast(x.message); } });
-  const manda = async ids => { try { const r = await api('POST', 'api/manda', { ids }); toast(r.n ? 'Mandato al medico.' : 'Niente da mandare (importo 0?).'); vTabella(); } catch (x) { toast(x.message); } };
+  const manda = async ids => { if (!confirm(ids.length > 1 ? `Sei sicuro di voler mandare ${ids.length} compensi ai medici?` : 'Sei sicuro di voler mandare il compenso al medico?')) return; try { const r = await api('POST', 'api/manda', { ids }); toast(r.n ? 'Mandato al medico.' : 'Niente da mandare (importo 0?).'); vTabella(); } catch (x) { toast(x.message); } };
   $('#main').querySelectorAll('[data-c]').forEach(b => b.onclick = () => { const c = d.compensi.find(x => x.id === b.dataset.c);
     if (c.stato === 'bozza') { if (!c.importo) return dettaglio(c.id); return manda([c.id]); }
     dettaglio(c.id); });
@@ -351,7 +351,7 @@ function aMano(mid, sid, imp) {
     try { await api('PUT', 'api/compenso', { anno: a, mese: m, medico: mid, sede: sid, importo: parseE($('#imp').value) }); dl.close(); toast('Salvato: clic sul rosso per mandarlo.'); vTabella(); }
     catch (x) { $('#aerr').hidden = false; $('#aerr').textContent = x.message; } };
 }
-const REG = r => !r.tipo ? '<span class="tag todo">non nel listino</span>' : (r.tipo === 'perc' ? `${String(r.valore).replace('.', ',')}%` : 'fisso') + (r.fonte === 'medico' ? ' · medico' : r.fonte.startsWith('perc') ? ' · fuori listino' : '');
+const REG = r => !r.tipo ? '<span class="tag todo">non nel listino</span>' : (r.tipo === 'perc' ? `${String(r.valore).replace('.', ',')}%` : r.denti > 1 ? `fisso × ${r.denti} denti` : 'fisso') + (r.fonte === 'medico' ? ' · medico' : r.fonte.startsWith('perc') ? ' · fuori listino' : '');
 async function dettaglio(id) {
   let r; try { r = await api('GET', 'api/dettaglio/' + encodeURIComponent(id)); } catch (x) { return toast(x.message); }
   const c = r.compenso, admin = S.v !== 'miei', mod = admin && (c.stato === 'bozza' || c.stato === 'rifiutato');
@@ -371,7 +371,7 @@ async function dettaglio(id) {
   dl.querySelectorAll('[data-togli]').forEach(b => b.onclick = async () => {
     try { await api('PUT', `api/dettaglio/${encodeURIComponent(c.id)}/${b.dataset.togli}`, { tolta: b.dataset.t === '1' }); dl.close(); dettaglio(c.id); } catch (x) { toast(x.message); } });
   $('#dman') && ($('#dman').onclick = () => { dl.close(); aMano(c.medico, c.sede, c.importo); });
-  $('#dsend') && ($('#dsend').onclick = async () => { try { const k = await api('POST', 'api/manda', { ids: [c.id] }); dl.close(); toast(k.n ? 'Mandato al medico.' : 'Importo 0: niente da mandare.'); vTabella(); } catch (x) { toast(x.message); } });
+  $('#dsend') && ($('#dsend').onclick = async () => { if (!confirm(`Sei sicuro di voler mandare il compenso di ${c.medicoNome || 'questo medico'} al medico?`)) return; try { const k = await api('POST', 'api/manda', { ids: [c.id] }); dl.close(); toast(k.n ? 'Mandato al medico.' : 'Importo 0: niente da mandare.'); vTabella(); } catch (x) { toast(x.message); } });
 }
 
 /* ---------- tariffari ---------- */

@@ -230,7 +230,10 @@ function regola(T, L, medico, prestazione) {
   if (B['*']) return { tipo: 'perc', valore: B['*'].valore, fonte: 'perc-base', lab };
   return { tipo: '', valore: 0, fonte: '', lab };
 }
-const compensoDi = (tipo, valore, prezzo, lab) => Math.round((tipo === 'euro' ? valore : tipo === 'perc' ? valore / 100 * Math.max(0, prezzo - lab) : 0) * 100) / 100;
+// quanti denti nella stessa riga (es. «34, 32, 42, 44» = 4): il compenso fisso vale per ogni dente.
+// «AI», «general» o un dente solo = 1. La percentuale no: il prezzo della riga è già per tutti i denti.
+const nDenti = el => Math.max(1, new Set(String(el || '').split(/[^0-9]+/).filter(t => /^[1-8][1-8]$/.test(t))).size);
+const compensoDi = (tipo, valore, prezzo, lab, denti = 1) => Math.round((tipo === 'euro' ? valore * denti : tipo === 'perc' ? valore / 100 * Math.max(0, prezzo - lab) : 0) * 100) / 100;
 
 const calcolo = { inCorso: false, sede: '', fase: '', errore: '', esito: null, iniziato: null };
 async function calcolaCompensi({ anno, mese, dal, al, medico }, chi) {
@@ -273,7 +276,7 @@ async function calcolaCompensi({ anno, mese, dal, al, medico }, chi) {
       righe.sort((a, b) => a.data.localeCompare(b.data) || a.paziente.localeCompare(b.paziente, 'it'));
       const det = righe.map((x, i) => { const g = regola(T, L, mid, x.prestazione), mano = lab.has(x.id), l = mano ? lab.get(x.id) : g.lab;
         const man = aMano.has(x.id) ? aMano.get(x.id) : null;
-        return { ...x, n: i + 1, lab: l, mano, tolta: tolte.has(x.id), man, tipo: g.tipo, valore: g.valore, fonte: g.fonte, compenso: tolte.has(x.id) ? 0 : man != null ? man : compensoDi(g.tipo, g.valore, x.prezzo, l) }; });
+        return { ...x, n: i + 1, lab: l, mano, tolta: tolte.has(x.id), man, tipo: g.tipo, valore: g.valore, fonte: g.fonte, compenso: tolte.has(x.id) ? 0 : man != null ? man : compensoDi(g.tipo, g.valore, x.prezzo, l, nDenti(x.elemento)) }; });
       const tot = Math.round(det.reduce((s, x) => s + x.compenso, 0) * 100) / 100;
       const cl = await pool.connect();
       try {
@@ -352,7 +355,7 @@ app.get('/api/dettaglio/:id', needAny, wrap(async (req, res) => {
     from dettaglio d where d.compenso_id = $1 order by d.n`, [c.id, c.medico_id]);
   const admin = !!req.me.admin;
   res.set('Cache-Control', 'no-store').json({ compenso: forma(c), righe: rows.map(d => ({ n: d.n, data: d.data, paziente: d.paziente, prestazione: d.prestazione, elemento: d.elemento,
-    compenso: num(d.compenso), tolta: d.tolta, aMano: d.compenso_mano != null, gia: d.gia ? (() => { const [am, st] = d.gia.split(':'), n = +am; return `${st === 'pagato' ? 'già pagato' : 'già accettato'} · ${MESI[n % 100 - 1]} ${Math.floor(n / 100)}`; })() : '', ...(admin ? { prezzo: num(d.prezzo), lab: num(d.lab), tipo: d.tipo, valore: num(d.valore), fonte: d.fonte } : {}) })) });
+    compenso: num(d.compenso), tolta: d.tolta, aMano: d.compenso_mano != null, gia: d.gia ? (() => { const [am, st] = d.gia.split(':'), n = +am; return `${st === 'pagato' ? 'già pagato' : 'già accettato'} · ${MESI[n % 100 - 1]} ${Math.floor(n / 100)}`; })() : '', ...(admin ? { prezzo: num(d.prezzo), lab: num(d.lab), tipo: d.tipo, valore: num(d.valore), fonte: d.fonte, denti: nDenti(d.elemento) } : {}) })) });
 }));
 // costo di laboratorio (a mano) oppure «togli dal totale / rimetti» su una prestazione: si ricalcola il compenso della riga e il totale
 app.put('/api/dettaglio/:id/:n', needAdmin, wrap(async (req, res) => {
@@ -366,7 +369,7 @@ app.put('/api/dettaglio/:id/:n', needAdmin, wrap(async (req, res) => {
   // compenso della prestazione a mano: un importo; vuoto = torna al calcolo dal listino
   let man = d.compenso_mano == null ? null : num(d.compenso_mano);
   if ('compenso' in (req.body || {})) { const t = String(req.body.compenso ?? '').trim(); man = t === '' ? null : euro(t); if (t !== '' && man == null) return bad(res, 400, 'Importo non valido.'); }
-  const comp = togli ? 0 : man != null ? man : compensoDi(d.tipo, num(d.valore), num(d.prezzo), lab);
+  const comp = togli ? 0 : man != null ? man : compensoDi(d.tipo, num(d.valore), num(d.prezzo), lab, nDenti(d.elemento));
   await q('update dettaglio set lab = $3, compenso = $4, lab_mano = lab_mano or $5, tolta = $6, compenso_mano = $7 where compenso_id = $1 and n = $2', [c.id, d.n, lab, comp, req.body?.lab != null, togli, man]);
   const { rows: [t] } = await q(`update compensi set importo = (select coalesce(sum(compenso), 0) from dettaglio where compenso_id = $1), origine = 'alfadocs', stato = 'bozza', aggiornato_da = $2, aggiornato_il = now() where id = $1 returning *`, [c.id, req.me.id]);
   log(togli !== d.tolta ? (togli ? 'prestazione tolta dal totale' : 'prestazione rimessa nel totale') : 'compenso' in (req.body || {}) ? 'compenso prestazione a mano' : 'costo laboratorio', c.id, req.me.nome,
