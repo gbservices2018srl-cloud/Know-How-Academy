@@ -884,7 +884,7 @@ async function pianoIncentivi(h){
   let D; try { D = await api('GET', '/api/sp/admin/piano-incentivi'); } catch (e) { h.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`; return; }
   SEDI_INC = D.sediNomi || {};
   const figDi = id => D.figure.find(f => f.id === id), sn = id => D.sediNomi[id] || '', nomeP = id => D.persone.find(p => p.id === id)?.nome || '';
-  const figDiPiano = pi => pi.pianoCrescita ? D.figure.filter(f => f.tipo === 'liv' && f.pianoCrescita === pi.pianoCrescita) : D.figure.filter(f => f.tipo === 'fig' && f.pinc === pi.id);
+  const figDiPiano = pi => [...(pi.pianoCrescita ? D.figure.filter(f => f.tipo === 'liv' && f.pianoCrescita === pi.pianoCrescita && (f.persone.length || !pi.nascosti.includes(f.id))) : []), ...D.figure.filter(f => f.tipo === 'fig' && f.pinc === pi.id)];
   const tagP = pi => pi.pianoCrescita ? `<span class="tag ok">🔗 legato a «${esc(pi.pianoCrescitaNome)}»</span>` : '<span class="tag">libero</span>';
   const liberi = D.pianiCrescita.filter(g => !D.piani.some(x => x.pianoCrescita === g.id));
   const draw = () => {
@@ -918,10 +918,10 @@ async function pianoIncentivi(h){
           ${opz.length ? `<select id="piLegame"><option value="__">Cambia legame…</option>${opz.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('')}</select>` : ''}</div>
         <div style="margin-top:14px">${ff.map(f => `<div class="card" style="margin:0 0 8px;border:1px solid var(--line);box-shadow:none"><div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-start">
           <div class="grow" style="min-width:200px"><b>${esc(f.ruolo)}</b><div class="muted xs">${f.regole.length} ${f.regole.length === 1 ? 'incentivo' : 'incentivi'} ${NOTA_LORDO}</div>
-            <div class="chips" style="margin-top:6px">${f.persone.map(u => `<span class="chip">${esc(nomeP(u))}${pi.pianoCrescita ? '' : ` <button class="btn small" data-pitogli="${f.id}|${u}" title="Togli" style="padding:0 6px;min-height:0">✕</button>`}</span>`).join('') || '<span class="muted xs">nessuno</span>'}</div>
-            ${pi.pianoCrescita ? '' : `<div class="row" style="gap:6px;margin-top:8px"><select data-piaddsel="${f.id}" style="max-width:260px"><option value="">+ Aggiungi persona…</option>${D.persone.filter(p => !f.persone.includes(p.id)).map(p => `<option value="${p.id}">${esc(p.nome)}${p.libero ? ' (sposta da ' + esc(figDi(p.figura)?.ruolo || '') + ')' : ''}</option>`).join('')}</select></div>`}</div>
-          <div style="text-align:right"><b style="font-size:18px">${f.netto != null ? eurI(f.netto) : esc(f.nettoTesto || '—')}</b><br>${NOTA_NETTO}<br><button class="btn small" data-pifig="${f.id}" style="margin-top:6px">Modifica</button></div></div></div>`).join('') || '<p class="muted small">Nessuna figura.</p>'}
-          ${pi.pianoCrescita ? '<p class="muted xs">Le figure arrivano dai ruoli del piano di crescita: se aggiungi un ruolo lì, compare anche qui.</p>' : `<div class="row" style="gap:8px;margin-top:6px"><input id="piNuovaF" placeholder="Nome nuova figura (es. Segreteria 20 ore)" style="max-width:320px"><button class="btn small" data-pinuovaf>+ Nuova figura</button></div>`}</div></div>`;
+            <div class="chips" style="margin-top:6px">${f.persone.map(u => `<span class="chip">${esc(nomeP(u))}${f.tipo === 'liv' ? '' : ` <button class="btn small" data-pitogli="${f.id}|${u}" title="Togli" style="padding:0 6px;min-height:0">✕</button>`}</span>`).join('') || '<span class="muted xs">nessuno</span>'}</div>
+            ${f.tipo === 'liv' ? '' : `<div class="row" style="gap:6px;margin-top:8px"><select data-piaddsel="${f.id}" style="max-width:260px"><option value="">+ Aggiungi persona…</option>${D.persone.filter(p => !f.persone.includes(p.id)).map(p => `<option value="${p.id}">${esc(p.nome)}${p.libero ? ' (sposta da ' + esc(figDi(p.figura)?.ruolo || '') + ')' : ''}</option>`).join('')}</select></div>`}</div>
+          <div style="text-align:right"><b style="font-size:18px">${f.netto != null ? eurI(f.netto) : esc(f.nettoTesto || '—')}</b><br>${NOTA_NETTO}<br><button class="btn small" data-pifig="${f.id}" style="margin-top:6px">Modifica</button><br><button class="btn small danger" data-pidelfig="${f.id}" style="margin-top:6px">Elimina</button></div></div></div>`).join('') || '<p class="muted small">Nessuna figura.</p>'}
+          ${pi.pianoCrescita ? '<p class="muted xs">I ruoli del piano di crescita compaiono da soli (le persone seguono il loro livello). Le schede che crei qui sotto hanno le persone che scegli tu.</p>' : ''}<div class="row" style="gap:8px;margin-top:6px"><input id="piNuovaF" placeholder="Nome nuova figura (es. Segreteria 20 ore)" style="max-width:320px"><button class="btn small" data-pinuovaf>+ Nuova figura</button></div></div></div>`;
       return;
     }
     if (PI.vista === 'figura') {
@@ -989,6 +989,10 @@ async function pianoIncentivi(h){
       if (b.dataset.picrea !== undefined) { const r = await api('POST', '/api/sp/admin/pinc', { nome: h.querySelector('#piNome').value, pianoCrescita: h.querySelector('input[name=piL]:checked')?.value === 'lega' ? (h.querySelector('#piLega')?.value || '') : '' });
         toast('Piano creato.'); PI.vista = 'piano'; PI.sel = r.id; return ricarica(); }
       if (b.dataset.pirinomina !== undefined) { await api('PUT', '/api/sp/admin/pinc/' + PI.sel, { nome: h.querySelector('#piNome').value }); toast('Nome salvato.'); return ricarica(); }
+      if (b.dataset.pidelfig) { const f = figDi(b.dataset.pidelfig);
+        if (!confirm(f.tipo === 'liv' ? `Tolgo la scheda «${f.ruolo}» da questo piano incentivi? Il ruolo resta nel piano di crescita.`
+          : `Elimino la scheda «${f.ruolo}»?${f.persone.length ? ` Le ${f.persone.length} persone tornano a seguire il loro livello del piano di crescita (il loro accordo personale resta salvato).` : ''}`)) return;
+        await api('DELETE', `/api/sp/admin/pinc/${PI.sel}/figura/${f.id}`); toast('Scheda tolta.'); return ricarica(); }
       if (b.dataset.pinuovaf !== undefined) { await api('POST', `/api/sp/admin/pinc/${PI.sel}/figura`, { nome: h.querySelector('#piNuovaF').value }); toast('Figura creata.'); return ricarica(); }
       if (b.dataset.pitogli) { const [fid, uid] = b.dataset.pitogli.split('|'); if (!confirm(`Togliere ${nomeP(uid)} da questa figura? Il suo accordo personale resta salvato.`)) return;
         await api('PUT', `/api/sp/admin/pinc/figura/${fid}/persone`, { togli: [uid] }); toast('Tolta dalla figura.'); return ricarica(); }

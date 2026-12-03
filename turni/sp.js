@@ -158,6 +158,7 @@ module.exports = function sp(app, ctx) {
       -- persone nei piani liberi (una sola figura a testa); accordo personale come in sp_perf. Togliere la persona = figura_id null (l'accordo resta)
       create table if not exists sp_pinc_pers (user_id text primary key, figura_id text, fisso_man numeric, regole_man jsonb, dal timestamptz not null default now());
       create table if not exists sp_pinc_avvio (k text primary key);
+      alter table sp_pinc add column if not exists nascosti jsonb not null default '[]';  -- ruoli del piano di crescita tolti da questo piano incentivi (solo se senza persone)
       -- guadagni: accordi presi per sede e mese (cifra tolta dal fatturato per il netto), dati del mese per persona, archivio
       create table if not exists sp_accordi (sede_id text not null, mese text not null, importo numeric not null default 0, nota text not null default '',
         aggiornato timestamptz not null default now(), primary key (sede_id, mese));
@@ -2064,7 +2065,7 @@ module.exports = function sp(app, ctx) {
       return { id: p.id, nome: p.nome, sedi: p.sedi, figura: f?.id || null, libero: !!l, nettoMan: row?.fisso_man != null ? Number(row.fisso_man) : null,
         regoleMan: Array.isArray(row?.regole_man) ? conSpiega(row.regole_man) : null, variabileMan: l ? null : a?.variabile_man || null };
     }).sort((x, y) => x.nome.localeCompare(y.nome, 'it'));
-    res.json({ piani: pinc.map(x => ({ id: x.id, nome: x.nome, pianoCrescita: x.piano_id, pianoCrescitaNome: piani.find(pi => pi.id === x.piano_id)?.nome || '' })),
+    res.json({ piani: pinc.map(x => ({ id: x.id, nome: x.nome, nascosti: Array.isArray(x.nascosti) ? x.nascosti : [], pianoCrescita: x.piano_id, pianoCrescitaNome: piani.find(pi => pi.id === x.piano_id)?.nome || '' })),
       pianiCrescita: piani.filter(pi => pi.fonte).map(pi => ({ id: pi.id, nome: pi.nome })), figure, persone: persone_, sediNomi: Object.fromEntries((await sch.sedi()).map(x => [x.id, x.nome])) });
   }));
   // nuovo piano incentivi, o nome / legame da cambiare. Un piano di crescita ha al massimo un piano incentivi legato.
@@ -2119,10 +2120,29 @@ module.exports = function sp(app, ctx) {
   app.post('/api/sp/admin/pinc/:id/figura', needAd, wrap(async (req, res) => {
     const id = str(req.params.id, 64), nome = str(req.body.nome, 80); if (!nome) return bad(res, 400, 'Scrivi il nome della figura.');
     const { rows: [x] } = await q('select piano_id from sp_pinc where id = $1', [id]); if (!x) return bad(res, 404, 'Piano non trovato.');
-    if (x.piano_id) return bad(res, 400, 'In un piano legato le figure sono i ruoli del piano di crescita.');
     const fid = db.newId();
     await q(`insert into sp_pinc_fig (id, pinc_id, nome, ordine) values ($1,$2,$3,(select coalesce(max(ordine),0)+1 from sp_pinc_fig where pinc_id = $2))`, [fid, id, nome]);
     res.json({ ok: true, id: fid });
+  }));
+  // togli una scheda dal piano incentivi.
+  //  - figura creata qui: va in archivio (non si cancella); le sue persone tornano a seguire il loro livello, il loro accordo personale resta salvato
+  //  - ruolo del piano di crescita: si nasconde da questo piano, solo se non ha persone (il ruolo nel piano di crescita non si tocca)
+  app.delete('/api/sp/admin/pinc/:id/figura/:fid', needAd, wrap(async (req, res) => {
+    const id = str(req.params.id, 64), fid = str(req.params.fid, 64);
+    const { rows: [pi] } = await q('select * from sp_pinc where id = $1', [id]); if (!pi) return bad(res, 404, 'Piano non trovato.');
+    const { rows: [f] } = await q('select id from sp_pinc_fig where id = $1 and pinc_id = $2 and not archiviato', [fid, id]);
+    if (f) {
+      await db.tx(async tq => { await tq('update sp_pinc_fig set archiviato = true where id = $1', [fid]); await tq('update sp_pinc_pers set figura_id = null where figura_id = $1', [fid]); });
+      return res.json({ ok: true });
+    }
+    if (!pi.piano_id) return bad(res, 404, 'Figura non trovata.');
+    const liv = (await struttura()).find(x => x.id === pi.piano_id)?.livelli.find(l => l.id === fid);
+    if (!liv) return bad(res, 404, 'Figura non trovata.');
+    const pp = await persone(), { rows: lib } = await q('select user_id from sp_pinc_pers where figura_id is not null');
+    const { rows: dentro } = await q('select user_id from sp_perf where piano_id = $1 and livello_n = $2', [pi.piano_id, liv.n]);
+    if (dentro.some(a => pp.some(p => p.id === a.user_id) && !lib.some(x => x.user_id === a.user_id))) return bad(res, 400, `In «${liv.ruolo}» ci sono persone: prima spostale (Piano di crescita o Accordi personali).`);
+    await q(`update sp_pinc set nascosti = (select coalesce(jsonb_agg(distinct v), '[]') from jsonb_array_elements_text(nascosti || $2::jsonb) v) where id = $1`, [id, JSON.stringify([fid])]);
+    res.json({ ok: true });
   }));
   app.put('/api/sp/admin/piano-incentivi/figura/:id', needAd, wrap(async (req, res) => {
     const id = str(req.params.id, 64), netto = numOk(req.body.netto);
