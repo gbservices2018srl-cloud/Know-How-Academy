@@ -385,7 +385,7 @@ function vistaGuadagni(mesi){
   if (!mesi?.length) return '<div class="card"><p class="muted" style="margin:0">I guadagni compaiono quando sei in un piano carriera.</p></div>';
   const g = mesi[0], s = g.sede || {}, P = g.personale;
   const bar = (pct) => `<div style="height:8px;border-radius:99px;background:var(--sunken);overflow:hidden;margin-top:6px"><div style="height:100%;width:${Math.min(100, pct || 0)}%;background:${(pct || 0) >= 100 ? 'var(--teal)' : '#E8C93A'}"></div></div>`;
-  const voce = v => `<div class="gv ${v.importo ? '' : 'zero'}"><span>${esc(v.testo.replace(/^[●•+\s]+/, ''))}<span class="why">${esc(v.manuale ? (v.importo ? 'Importo dell\'amministrazione' : 'Lo scrive l\'amministrazione, se dovuto') : v.ok ? v.regola : 'Non maturato: ' + v.motivo)}</span></span><span class="r">${eurU(v.importo)}</span></div>`;
+  const voce = v => `<div class="gv ${v.importo ? '' : 'zero'}"><span>${esc(v.testo.replace(/^[●•+\s]+/, ''))}<span class="why">${esc(v.manuale ? (v.importo ? 'Importo dell\'amministrazione' : 'Lo scrive l\'amministrazione, se dovuto') : v.ok ? v.regola : /^escluso/.test(v.motivo || '') ? 'Non si somma: ' + v.motivo.replace(/^escluso: /, '') : 'Non maturato: ' + v.motivo)}</span></span><span class="r">${eurU(v.importo)}</span></div>`;
   const tr = g.trimestre;
   return `<div class="card"><div class="row" style="justify-content:space-between;align-items:baseline;flex-wrap:wrap"><h2 style="margin:0">${esc(g.nomeMese)}</h2><span class="xs muted">${g.archivio ? 'dall\'archivio' : 'aggiornato oggi · ' + esc(g.ruolo)}</span></div>
     ${s.errore ? `<div class="banner warn" style="margin-top:10px">${esc(s.errore)}</div>` : ''}

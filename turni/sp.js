@@ -846,7 +846,8 @@ module.exports = function sp(app, ctx) {
   }
   // «€ fisso»: un importo fisso (non una %) del mese o del trimestre, anche lui con la condizione sul target della sede
   const eurTxt = n => '€ ' + Number(n || 0).toLocaleString('it-IT', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-  const spiegaRegola = r => r.tipo === 'fisso'
+  const spiegaRegola = r => spiegaBase(r) + (r.scaglione ? ` · scaglione ${r.scaglione} (vale solo il più alto raggiunto)` : '');
+  const spiegaBase = r => r.tipo === 'fisso'
     ? `${eurTxt(r.importo)} ${r.periodo === 'trim' ? 'a trimestre' : 'al mese'} · ${[r.cond?.ul ? `se la sede è almeno al ${Math.round(r.cond.ul * 100)}% del target` : '', r.cond?.conc ? `concretizzazione ≥ ${r.cond.conc}%` : '', r.cond?.tmv ? `TMV ≥ € ${Number(r.cond.tmv).toLocaleString('it-IT')}` : ''].filter(Boolean).join(' e ') || 'sempre'}`
     : require('./lib/pianoExcel').spiega(r);
   const calcolato = r => r.tipo === 'perc' || r.tipo === 'fisso';
@@ -888,16 +889,26 @@ module.exports = function sp(app, ctx) {
       const importo = r.tipo === 'fisso' ? Number(r.importo) || 0 : base * r.perc / 100;
       return { importo: motivi.length ? 0 : r2(importo), base: r2(base), ok: !motivi.length, motivo: motivi.join(' · ') };
     };
+    // scaglioni: tra le voci con lo stesso scaglione (es. 2,3% · 2,5% · 3%) si paga solo quella raggiunta che vale di più
+    const scaglioni = voci => {
+      const gr = new Map();
+      for (const x of voci) { const k = String(regole.find(r => r.id === x.id)?.scaglione || '').trim().toUpperCase(); if (k) (gr.get(k) || gr.set(k, []).get(k)).push(x); }
+      for (const [k, xs] of gr) {
+        const best = xs.filter(x => x.ok && x.importo > 0).sort((a, b) => b.importo - a.importo)[0];
+        for (const x of xs) { x.scaglione = k; if (best && x !== best && x.ok) { x.importo = 0; x.ok = false; x.motivo = `escluso: scaglione ${k}, vale «${best.testo}»`; } }
+      }
+      return voci;
+    };
     // bonus del mese (regole mensili + voci a mano) di un mese qualsiasi del trimestre
     const bonusMese = m => {
       const man = (mt.find(y => y.mese === m)?.manuali) || {};
-      const voci = regole.filter(r => calcolato(r) && r.periodo !== 'trim').map(r => ({ id: r.id, testo: r.testo, regola: spiegaRegola(r) + (fDi(r) !== F ? ` · ${nomiS(r)}` : ''), ...calcola(r, [m]) }))
+      const voci = scaglioni(regole.filter(r => calcolato(r) && r.periodo !== 'trim').map(r => ({ id: r.id, testo: r.testo, regola: spiegaRegola(r) + (fDi(r) !== F ? ` · ${nomiS(r)}` : ''), ...calcola(r, [m]) })))
         .concat(regole.filter(r => r.tipo === 'manuale').map(r => ({ id: r.id, testo: r.testo, regola: 'Importo scritto dall’amministrazione', manuale: true, importo: r2(man[r.id] || 0), ok: true })));
       return { voci, totale: r2(voci.reduce((t, x) => t + x.importo, 0)), malus: !!mt.find(y => y.mese === m)?.malus };
     };
     const bm = bonusMese(mese), malus = !!mm?.malus;
     // trimestre: si paga a fine trimestre; si tolgono i bonus mensili annullati dal malus nei mesi del trimestre
-    const vociT = regole.filter(r => calcolato(r) && r.periodo === 'trim').map(r => ({ id: r.id, testo: r.testo, regola: spiegaRegola(r) + (fDi(r) !== F ? ` · ${nomiS(r)}` : ''), ...calcola(r, trim) }));
+    const vociT = scaglioni(regole.filter(r => calcolato(r) && r.periodo === 'trim').map(r => ({ id: r.id, testo: r.testo, regola: spiegaRegola(r) + (fDi(r) !== F ? ` · ${nomiS(r)}` : ''), ...calcola(r, trim) })));
     const lordoT = r2(vociT.reduce((t, x) => t + x.importo, 0));
     const annullati = r2(trim.reduce((t, m) => { const b = bonusMese(m); return t + (b.malus ? b.totale : 0); }, 0));
     const trimestre = vociT.length ? { voci: vociT, lordo: lordoT, annullati, importo: fineTrim ? r2(Math.max(0, lordoT - annullati)) : 0, maturato: r2(Math.max(0, lordoT - annullati)), fineTrim,
@@ -2042,18 +2053,19 @@ module.exports = function sp(app, ctx) {
   function pulisciRegole(lista) {
     return (Array.isArray(lista) ? lista : []).slice(0, 30).map((r, i) => {
       const testo = str(r.testo, 200), tipo = ['manuale', 'fisso'].includes(r.tipo) ? r.tipo : 'perc';
+      const sca = str(r.scaglione, 20).trim().toUpperCase();
       if (tipo === 'manuale') return { id: 'r' + (i + 1), tipo, testo: testo || 'Voce a mano' };
       if (tipo === 'fisso') {
         const importo = numOk(r.perc ?? r.importo); if (importo == null || importo < 0) throw Object.assign(new Error(`«${testo || 'incentivo'}»: scrivi l'importo in euro.`), { status: 400 });
         const ul = numOk(r.cond?.ul), co = numOk(r.cond?.conc), tm = numOk(r.cond?.tmv), sedi = (Array.isArray(r.sedi) ? r.sedi : [r.sedi]).map(x => str(x, 64)).filter(Boolean).slice(0, 10);
         const c = {}; if (ul) c.ul = ul > 5 ? ul / 100 : ul; if (co) c.conc = co; if (tm) c.tmv = tm;
-        return { id: 'r' + (i + 1), tipo, testo: testo || 'Importo fisso', importo, base: 'ul', periodo: r.periodo === 'trim' ? 'trim' : 'mese', ...(sedi.length ? { sedi } : {}), ...(Object.keys(c).length ? { cond: c } : {}) };
+        return { id: 'r' + (i + 1), tipo, testo: testo || 'Importo fisso', importo, base: 'ul', periodo: r.periodo === 'trim' ? 'trim' : 'mese', ...(sedi.length ? { sedi } : {}), ...(Object.keys(c).length ? { cond: c } : {}), ...(sca ? { scaglione: sca } : {}) };
       }
       const perc = numOk(r.perc); if (perc == null || perc < 0 || perc > 100) throw Object.assign(new Error(`«${testo || 'incentivo'}»: scrivi la percentuale.`), { status: 400 });
       const c = {}, ul = numOk(r.cond?.ul), co = numOk(r.cond?.conc), tm = numOk(r.cond?.tmv);
       if (ul) c.ul = ul > 5 ? ul / 100 : ul; if (co) c.conc = co; if (tm) c.tmv = tm;
       const sedi = r.base === 'pers' ? [] : (Array.isArray(r.sedi) ? r.sedi : [r.sedi]).map(x => str(x, 64)).filter(Boolean).slice(0, 10);   // vuoto = le sedi della persona
-      return { id: 'r' + (i + 1), tipo, testo: testo || 'Incentivo', perc, base: r.base === 'pers' ? 'pers' : 'ul', periodo: r.periodo === 'trim' ? 'trim' : 'mese', ...(sedi.length ? { sedi } : {}), ...(Object.keys(c).length ? { cond: c } : {}) };
+      return { id: 'r' + (i + 1), tipo, testo: testo || 'Incentivo', perc, base: r.base === 'pers' ? 'pers' : 'ul', periodo: r.periodo === 'trim' ? 'trim' : 'mese', ...(sedi.length ? { sedi } : {}), ...(Object.keys(c).length ? { cond: c } : {}), ...(sca ? { scaglione: sca } : {}) };
     });
   }
   const testoRegole = rr => (rr || []).map(r => `${r.testo}: ${r.tipo === 'manuale' ? 'a mano' : spiegaRegola(r)}`).join('\n');

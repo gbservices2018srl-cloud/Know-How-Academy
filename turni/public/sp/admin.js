@@ -861,7 +861,7 @@ const eurI = n => n == null ? '—' : Number(n).toLocaleString('it-IT', { minimu
 // righe di incentivi modificabili (ogni voce: nome, tipo, %, su che fatturato, quando, condizioni)
 function righeIncentivi(rr){
   const pc = v => v != null ? String(Math.round(v * 1000) / 10).replace('.', ',') : '';
-  return `<div class="tw"><table class="t" id="piReg"><thead><tr><th>Incentivo ${NOTA_LORDO}</th><th>Tipo</th><th>% o €</th><th>Su fatturato</th><th>Di quale sede</th><th>Quando</th><th>Se sede ≥ % target</th><th>Se concretizzazione ≥ %</th><th>Se TMV ≥ €</th><th></th></tr></thead><tbody>
+  return `<div class="tw"><table class="t" id="piReg"><thead><tr><th>Incentivo ${NOTA_LORDO}</th><th>Tipo</th><th>% o €</th><th>Su fatturato</th><th>Di quale sede</th><th>Quando</th><th>Se sede ≥ % target</th><th>Se concretizzazione ≥ %</th><th>Se TMV ≥ €</th><th title="Stesso nome (es. A) nelle voci a scalini: si paga solo la più alta raggiunta">Scaglione</th><th></th></tr></thead><tbody>
     ${rr.map(r => `<tr class="piR">
       <td><input class="piT" value="${esc(r.testo || '')}" placeholder="es. Bonus sede" style="min-width:140px"></td>
       <td><select class="piK"><option value="perc" ${!['manuale', 'fisso'].includes(r.tipo) ? 'selected' : ''}>% del fatturato</option><option value="fisso" ${r.tipo === 'fisso' ? 'selected' : ''}>€ fisso</option><option value="manuale" ${r.tipo === 'manuale' ? 'selected' : ''}>A mano ogni mese</option></select></td>
@@ -873,16 +873,17 @@ function righeIncentivi(rr){
       <td><input class="piU" inputmode="decimal" placeholder="—" value="${pc(r.cond?.ul)}" style="width:70px"></td>
       <td><input class="piC" inputmode="decimal" placeholder="—" value="${r.cond?.conc != null ? String(r.cond.conc).replace('.', ',') : ''}" style="width:70px" title="Concretizzazione personale dal CRM: preventivi accettati su presentati, nello stesso periodo dell'incentivo"></td>
       <td><input class="piV" inputmode="decimal" placeholder="—" value="${r.cond?.tmv != null ? String(r.cond.tmv).replace('.', ',') : ''}" style="width:80px" title="TMV personale dal CRM: fatturato dei preventivi accettati diviso il loro numero, nello stesso periodo dell'incentivo"></td>
+      <td><input class="piG" placeholder="—" value="${esc(r.scaglione || '')}" style="width:56px;text-transform:uppercase" title="Stesso nome (es. A) nelle voci a scalini: si paga solo la più alta raggiunta"></td>
       <td><button class="btn small danger" data-pirm>Togli</button></td></tr>`).join('')}</tbody></table></div>
     <button class="btn small" data-piadd style="margin-top:8px">+ Aggiungi incentivo</button>
-    <p class="muted xs" style="margin:6px 0 0">«% del fatturato»: percentuale · «€ fisso»: importo in euro che si aggiunge da solo (al mese o a trimestre) · «A mano ogni mese»: l'importo lo scrivi in Guadagni del mese. Condizioni vuote = spetta sempre; sede: 100 = a target, 110 = overtarget +10%; concretizzazione: es. 60 = dal 60%; TMV: es. 3000 = dal ticket medio di 3.000 € (dal CRM). Se ci sono più condizioni, servono tutte.</p>`;
+    <p class="muted xs" style="margin:6px 0 0">«% del fatturato»: percentuale · «€ fisso»: importo in euro che si aggiunge da solo (al mese o a trimestre) · «A mano ogni mese»: l'importo lo scrivi in Guadagni del mese. Condizioni vuote = spetta sempre; sede: 100 = a target, 110 = overtarget +10%; concretizzazione: es. 60 = dal 60%; TMV: es. 3000 = dal ticket medio di 3.000 € (dal CRM). Se ci sono più condizioni, servono tutte. «Scaglione»: stessa lettera nelle voci a scalini (es. 2,3% · 2,5% · 3%) = si paga solo la più alta raggiunta.</p>`;
 }
 // sedi spuntate: il testo della casella si aggiorna (nessuna = le sue sedi)
 document.addEventListener('change', e => { const d = e.target.closest?.('.piSd'); if (!d) return;
   d.querySelector('summary').textContent = [...d.querySelectorAll('input:checked')].map(x => x.parentNode.textContent.trim()).join(' + ') || 'le sue sedi'; });
 function leggiIncentivi(h){
   return [...h.querySelectorAll('.piR')].map(tr => { const v = c => tr.querySelector(c).value.trim();
-    return { testo: v('.piT'), tipo: v('.piK'), perc: v('.piP'), base: v('.piB'), sedi: [...tr.querySelectorAll('.piSd input:checked')].map(x => x.value), periodo: v('.piM'), cond: { ul: v('.piU'), conc: v('.piC'), tmv: v('.piV') } }; });
+    return { testo: v('.piT'), tipo: v('.piK'), perc: v('.piP'), base: v('.piB'), sedi: [...tr.querySelectorAll('.piSd input:checked')].map(x => x.value), periodo: v('.piM'), cond: { ul: v('.piU'), conc: v('.piC'), tmv: v('.piV') }, scaglione: v('.piG') }; });
 }
 async function pianoIncentivi(h){
   let D; try { D = await api('GET', '/api/sp/admin/piano-incentivi'); } catch (e) { h.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`; return; }
@@ -1036,7 +1037,7 @@ async function guadagniAdmin(h){
       <td style="text-align:right;font-weight:800">${eu(x.totale)}</td>
       <td><button class="btn small" data-gap="${esc(x.id)}">${ap ? 'Chiudi' : 'Modifica'}</button></td></tr>
       ${ap ? `<tr><td colspan="10" style="background:var(--sunken)"><div style="display:grid;gap:10px;max-width:760px">
-        <div><b class="small">Bonus del mese</b>${(x.bonus || []).map(b => `<div class="small" style="display:flex;justify-content:space-between;gap:10px;padding:3px 0"><span>${esc(b.testo)}<br><span class="xs muted">${esc(b.manuale ? 'a mano' : b.ok ? b.regola : 'non maturato: ' + b.motivo)}</span></span>
+        <div><b class="small">Bonus del mese</b>${(x.bonus || []).map(b => `<div class="small" style="display:flex;justify-content:space-between;gap:10px;padding:3px 0"><span>${esc(b.testo)}<br><span class="xs muted">${esc(b.manuale ? 'a mano' : b.ok ? b.regola : (/^escluso/.test(b.motivo || '') ? '' : 'non maturato: ') + b.motivo)}</span></span>
           ${b.manuale ? `<input type="text" inputmode="decimal" data-man="${b.id}" value="${b.importo || ''}" placeholder="€" style="width:110px">` : `<b>${eu(b.importo)}</b>`}</div>`).join('') || '<div class="small muted">Nessun bonus nel ruolo.</div>'}</div>
         <label class="row" style="gap:8px"><input type="checkbox" id="gMal" ${x.malus ? 'checked' : ''}><b class="small">Malus questo mese</b> <span class="xs muted">(annulla i bonus del mese e la stessa cifra si toglie dal trimestre)</span></label>
         <label class="f">Motivo del malus <span class="xs muted">· lo legge la persona</span><textarea id="gMalN" rows="2">${esc(x.malusNota || '')}</textarea></label>
