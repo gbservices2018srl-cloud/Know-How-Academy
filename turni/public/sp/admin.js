@@ -861,8 +861,8 @@ const eurI = n => n == null ? '—' : Number(n).toLocaleString('it-IT', { minimu
 // righe di incentivi modificabili (ogni voce: nome, tipo, %, su che fatturato, quando, condizioni)
 function righeIncentivi(rr){
   const pc = v => v != null ? String(Math.round(v * 1000) / 10).replace('.', ',') : '';
-  return `<div class="tw"><table class="t" id="piReg"><thead><tr><th>Incentivo ${NOTA_LORDO}</th><th>Tipo</th><th>% o €</th><th>Su fatturato</th><th>Di quale sede</th><th>Quando</th><th>Se sede ≥ % target</th><th></th></tr></thead><tbody>
-    ${rr.map(r => `<tr class="piR" data-extra='${esc(JSON.stringify({ conc: r.cond?.conc ?? null, tmv: r.cond?.tmv ?? null }))}'>
+  return `<div class="tw"><table class="t" id="piReg"><thead><tr><th>Incentivo ${NOTA_LORDO}</th><th>Tipo</th><th>% o €</th><th>Su fatturato</th><th>Di quale sede</th><th>Quando</th><th>Se sede ≥ % target</th><th>Se concretizzazione ≥ %</th><th></th></tr></thead><tbody>
+    ${rr.map(r => `<tr class="piR" data-extra='${esc(JSON.stringify({ tmv: r.cond?.tmv ?? null }))}'>
       <td><input class="piT" value="${esc(r.testo || '')}" placeholder="es. Bonus sede" style="min-width:140px"></td>
       <td><select class="piK"><option value="perc" ${!['manuale', 'fisso'].includes(r.tipo) ? 'selected' : ''}>% del fatturato</option><option value="fisso" ${r.tipo === 'fisso' ? 'selected' : ''}>€ fisso</option><option value="manuale" ${r.tipo === 'manuale' ? 'selected' : ''}>A mano ogni mese</option></select></td>
       <td><input class="piP" inputmode="decimal" value="${(v => v != null ? String(v).replace('.', ',') : '')(r.tipo === 'fisso' ? r.importo : r.perc)}" style="width:80px" placeholder="${r.tipo === 'fisso' ? '€' : r.tipo === 'manuale' ? '—' : '%'}"></td>
@@ -870,13 +870,14 @@ function righeIncentivi(rr){
       <td><select class="piSd" title="Vale per «della sede»: di base le sedi della persona, oppure un'altra sede"><option value="">le sue sedi</option>${Object.entries(SEDI_INC).map(([id, n]) => `<option value="${id}" ${(r.sedi || [])[0] === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></td>
       <td><select class="piM"><option value="mese" ${r.periodo !== 'trim' ? 'selected' : ''}>ogni mese</option><option value="trim" ${r.periodo === 'trim' ? 'selected' : ''}>ogni trimestre</option></select></td>
       <td><input class="piU" inputmode="decimal" placeholder="—" value="${pc(r.cond?.ul)}" style="width:70px"></td>
+      <td><input class="piC" inputmode="decimal" placeholder="—" value="${r.cond?.conc != null ? String(r.cond.conc).replace('.', ',') : ''}" style="width:70px" title="Concretizzazione personale dal CRM: preventivi accettati su presentati, nello stesso periodo dell'incentivo"></td>
       <td><button class="btn small danger" data-pirm>Togli</button></td></tr>`).join('')}</tbody></table></div>
     <button class="btn small" data-piadd style="margin-top:8px">+ Aggiungi incentivo</button>
-    <p class="muted xs" style="margin:6px 0 0">«% del fatturato»: percentuale · «€ fisso»: importo in euro che si aggiunge da solo (al mese o a trimestre) · «A mano ogni mese»: l'importo lo scrivi in Guadagni del mese. Condizioni vuote = spetta sempre; 100 = a target, 110 = overtarget +10%.</p>`;
+    <p class="muted xs" style="margin:6px 0 0">«% del fatturato»: percentuale · «€ fisso»: importo in euro che si aggiunge da solo (al mese o a trimestre) · «A mano ogni mese»: l'importo lo scrivi in Guadagni del mese. Condizioni vuote = spetta sempre; sede: 100 = a target, 110 = overtarget +10%; concretizzazione: es. 60 = dal 60% (dal CRM: accettati su presentati). Se ci sono tutte e due, servono tutte e due.</p>`;
 }
 function leggiIncentivi(h){
   return [...h.querySelectorAll('.piR')].map(tr => { const ex = JSON.parse(tr.dataset.extra || '{}'), v = c => tr.querySelector(c).value.trim();
-    return { testo: v('.piT'), tipo: v('.piK'), perc: v('.piP'), base: v('.piB'), sedi: v('.piSd') ? [v('.piSd')] : [], periodo: v('.piM'), cond: { ul: v('.piU'), conc: ex.conc, tmv: ex.tmv } }; });
+    return { testo: v('.piT'), tipo: v('.piK'), perc: v('.piP'), base: v('.piB'), sedi: v('.piSd') ? [v('.piSd')] : [], periodo: v('.piM'), cond: { ul: v('.piU'), conc: v('.piC'), tmv: ex.tmv } }; });
 }
 async function pianoIncentivi(h){
   let D; try { D = await api('GET', '/api/sp/admin/piano-incentivi'); } catch (e) { h.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`; return; }
