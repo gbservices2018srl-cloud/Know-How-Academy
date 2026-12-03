@@ -130,7 +130,13 @@ function monta(app, { wrap, bad, sedi }) {
         // iscritta ai lead? se no, la si iscrive adesso; e quanti moduli ha
         await META.iscrivi(id, tok);
         const moduli = await META.tutti(`${encodeURIComponent(id)}/leadgen_forms?fields=id&limit=100`, tok).catch(() => null);
-        esiti.push({ id, ok: true, nome: p.name || '', moduli: moduli ? moduli.length : null });
+        // si può davvero leggere un lead? (solo il conteggio: nessun dato del lead esce di qui)
+        let lettura = null;
+        for (const fm of (moduli || []).slice(0, 15)) {
+          try { const r = await META.graph(`${encodeURIComponent(fm.id)}/leads?fields=id&limit=1`, tok); if ((r.data || []).length) { lettura = 'ok'; break; } if (!lettura) lettura = 'vuoto'; }
+          catch (e) { lettura = 'bloccata: ' + String(e.message).replace(/^Meta: /, '').slice(0, 160); break; }
+        }
+        esiti.push({ id, ok: true, nome: p.name || '', moduli: moduli ? moduli.length : null, lettura });
       }
       catch (e) { esiti.push({ id, ok: false, errore: String(e.message).slice(0, 200) }); }
     }
