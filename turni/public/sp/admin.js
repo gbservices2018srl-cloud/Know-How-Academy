@@ -1030,9 +1030,12 @@ async function guadagniAdmin(h){
       <td class="small">${x.personale ? eu(x.personale.fatt) : '—'}</td>
       <td style="text-align:right">${eu(x.fisso)}${x.fissoMan != null || x.variabileMan ? '<br><span class="xs muted">accordi modificati</span>' : ''}</td><td style="text-align:right">${eu(x.bonusPagato)}</td>
       <td style="text-align:right">${x.trimestre ? (x.trimestre.fineTrim ? eu(x.trimestre.importo) : `<span class="xs muted">maturato ${eu(x.trimestre.maturato)}</span>`) : '—'}</td>
-      <td>${x.malus ? `<span class="tag no" title="${esc(x.malusNota)}">Malus</span>` : '—'}</td><td style="text-align:right;font-weight:800">${eu(x.totale)}</td>
+      <td>${x.malus ? `<span class="tag no" title="${esc(x.malusNota)}">Malus</span>` : '—'}</td>
+      <td>${man.length ? man.map(r => { const b = (x.bonus || []).find(y => y.id === r.id); return `<input type="text" inputmode="decimal" data-gmi="${esc(x.id)}|${r.id}" value="${b?.importo || ''}" placeholder="€" title="${esc(r.testo)}" style="width:96px;display:block;margin:2px 0">`; }).join('')
+        : '<input type="text" disabled placeholder="🔒" title="Non previsto dal piano incentivi" style="width:96px">'}</td>
+      <td style="text-align:right;font-weight:800">${eu(x.totale)}</td>
       <td><button class="btn small" data-gap="${esc(x.id)}">${ap ? 'Chiudi' : 'Modifica'}</button></td></tr>
-      ${ap ? `<tr><td colspan="9" style="background:var(--sunken)"><div style="display:grid;gap:10px;max-width:760px">
+      ${ap ? `<tr><td colspan="10" style="background:var(--sunken)"><div style="display:grid;gap:10px;max-width:760px">
         <div><b class="small">Bonus del mese</b>${(x.bonus || []).map(b => `<div class="small" style="display:flex;justify-content:space-between;gap:10px;padding:3px 0"><span>${esc(b.testo)}<br><span class="xs muted">${esc(b.manuale ? 'a mano' : b.ok ? b.regola : 'non maturato: ' + b.motivo)}</span></span>
           ${b.manuale ? `<input type="text" inputmode="decimal" data-man="${b.id}" value="${b.importo || ''}" placeholder="€" style="width:110px">` : `<b>${eu(b.importo)}</b>`}</div>`).join('') || '<div class="small muted">Nessun bonus nel ruolo.</div>'}</div>
         <label class="row" style="gap:8px"><input type="checkbox" id="gMal" ${x.malus ? 'checked' : ''}><b class="small">Malus questo mese</b> <span class="xs muted">(annulla i bonus del mese e la stessa cifra si toglie dal trimestre)</span></label>
@@ -1047,12 +1050,12 @@ async function guadagniAdmin(h){
       <div class="row" style="gap:6px;flex-wrap:wrap">${az ? `<select id="gAz" aria-label="Azienda in Gestione finanziaria"><option value="">Azienda in Gestione finanziaria…</option>${az.aziende.map(a => `<option value="${esc(a.id)}" ${az.scelta === a.id ? 'selected' : ''}>${esc(a.nome)}</option>`).join('')}</select>` : ''}
       <select id="gMese" aria-label="Mese">${d.mesi.map(x => `<option value="${x}" ${x === d.mese ? 'selected' : ''}>${nm(x)}</option>`).join('')}</select></div></div>
     <input type="search" id="gQ" placeholder="Cerca per nome o cognome" value="${esc(GQ)}" style="margin-top:12px;width:100%;max-width:360px">
-    <div class="tw" style="margin-top:12px"><table class="t"><thead><tr><th>Persona</th><th>Sede</th><th>Personale</th><th style="text-align:right">Netto<br><span class="xs muted" style="font-weight:500">13ª e 14ª incl.</span></th><th style="text-align:right">Bonus mese<br><span class="xs muted" style="font-weight:500">lordi</span></th><th style="text-align:right">Trimestre</th><th>Malus</th><th style="text-align:right">Totale</th><th></th></tr></thead>
-      <tbody id="gBody"></tbody><tfoot><tr><td colspan="7"><b id="gTotL">Totale</b></td><td style="text-align:right;font-weight:800" id="gTot"></td><td></td></tr></tfoot></table></div></div>`;
+    <div class="tw" style="margin-top:12px"><table class="t"><thead><tr><th>Persona</th><th>Sede</th><th>Personale</th><th style="text-align:right">Netto<br><span class="xs muted" style="font-weight:500">13ª e 14ª incl.</span></th><th style="text-align:right">Bonus mese<br><span class="xs muted" style="font-weight:500">lordi</span></th><th style="text-align:right">Trimestre</th><th>Malus</th><th title="Si scrive solo se il piano incentivi prevede una voce «A mano ogni mese»">A mano<br><span class="xs muted" style="font-weight:500">lordo</span></th><th style="text-align:right">Totale</th><th></th></tr></thead>
+      <tbody id="gBody"></tbody><tfoot><tr><td colspan="8"><b id="gTotL">Totale</b></td><td style="text-align:right;font-weight:800" id="gTot"></td><td></td></tr></tfoot></table></div></div>`;
   // ricerca per nome o cognome (in qualsiasi ordine): si aggiorna solo la tabella
   const corpo = () => {
     const parole = GQ.toLowerCase().split(/\s+/).filter(Boolean), L = d.righe.filter(x => parole.every(w => x.nome.toLowerCase().includes(w)));
-    $('#gBody').innerHTML = L.map(riga).join('') || `<tr><td colspan="9" class="muted">${d.righe.length ? 'Nessuna persona trovata.' : 'Nessuna persona in un piano da Excel.'}</td></tr>`;
+    $('#gBody').innerHTML = L.map(riga).join('') || `<tr><td colspan="10" class="muted">${d.righe.length ? 'Nessuna persona trovata.' : 'Nessuna persona in un piano da Excel.'}</td></tr>`;
     $('#gTotL').textContent = parole.length ? `Totale (${L.length} ${L.length === 1 ? 'persona' : 'persone'})` : 'Totale';
     $('#gTot').textContent = eu(parole.length ? L.reduce((t, x) => t + (x.totale || 0), 0) : d.totale);
   };
@@ -1060,6 +1063,13 @@ async function guadagniAdmin(h){
   $('#gQ').oninput = e => { GQ = e.target.value; corpo(); };
   h.onchange = async e => {
     if (e.target.id === 'gMese') { GMESE = e.target.value; GAPERTO = null; return guadagniAdmin(h); }
+    // importo a mano dalla tabella: si salva subito (malus e nota restano come sono)
+    if (e.target.dataset.gmi) {
+      const uid = e.target.dataset.gmi.split('|')[0], x = d.righe.find(y => y.id === uid), man = {};
+      h.querySelectorAll(`[data-gmi^="${uid}|"]`).forEach(i => { if (i.value.trim()) man[i.dataset.gmi.split('|')[1]] = i.value; });
+      try { await api('PUT', `/api/sp/admin/mese/${uid}`, {mese: GMESE, malus: !!x.malus, malusNota: x.malusNota || '', manuali: man}); toast('Salvato.'); return guadagniAdmin(h); } catch (er) { toast(er.message); }
+      return;
+    }
     if (e.target.id === 'gAz') { try { await api('PUT', '/api/sp/admin/finanza/azienda', {azienda: e.target.value}); toast('Azienda salvata.'); guadagniAdmin(h); } catch (er) { toast(er.message); } return; }
   };
   h.onclick = async e => {
