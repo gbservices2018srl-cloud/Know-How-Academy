@@ -158,6 +158,11 @@ module.exports = function sp(app, ctx) {
       -- persone nei piani liberi (una sola figura a testa); accordo personale come in sp_perf. Togliere la persona = figura_id null (l'accordo resta)
       create table if not exists sp_pinc_pers (user_id text primary key, figura_id text, fisso_man numeric, regole_man jsonb, dal timestamptz not null default now());
       create table if not exists sp_pinc_avvio (k text primary key);
+      -- memoria per ruolo: quando una persona cambia ruolo (piano di crescita) o scheda (piano incentivi) si conserva il suo accordo personale
+      -- e lo stato del test di quel ruolo; se torna a quel ruolo, tutto si rimette com'era. (Prove e sotto-obiettivi restano già legati agli obiettivi del ruolo.)
+      create table if not exists sp_perf_ruoli (user_id text not null, piano_id text not null, livello_n int not null, fisso_man numeric, variabile_man text, regole_man jsonb, test_invio text,
+        salvato timestamptz not null default now(), primary key (user_id, piano_id, livello_n));
+      create table if not exists sp_pinc_pers_ruoli (user_id text not null, figura_id text not null, fisso_man numeric, regole_man jsonb, salvato timestamptz not null default now(), primary key (user_id, figura_id));
       alter table sp_pinc add column if not exists nascosti jsonb not null default '[]';  -- ruoli del piano di crescita tolti da questo piano incentivi (solo se senza persone)
       -- guadagni: accordi presi per sede e mese (cifra tolta dal fatturato per il netto), dati del mese per persona, archivio
       create table if not exists sp_accordi (sede_id text not null, mese text not null, importo numeric not null default 0, nota text not null default '',
@@ -1926,8 +1931,12 @@ module.exports = function sp(app, ctx) {
       for (const [uid, sc] of Object.entries(scelte)) {
         const pid = ids[sc?.file], lv = parseInt(sc?.livello);
         if (!pid || !(lv >= 1)) continue;
+        const { rows: [pr] } = await tq('select piano_id, livello_n from sp_perf where user_id = $1', [str(uid, 64)]);
+        if (pr && pr.piano_id === pid && pr.livello_n === lv) continue;   // stesso ruolo: resta tutto com'è
+        if (pr) await salvaRuolo(str(uid, 64), tq);
         await tq(`insert into sp_perf (user_id, piano_id, livello_n, dal) values ($1,$2,$3,current_date)
           on conflict (user_id) do update set piano_id = excluded.piano_id, livello_n = excluded.livello_n, dal = current_date, test_invio = null, fisso_man = null, variabile_man = null, regole_man = null`, [str(uid, 64), pid, lv]);
+        await rimettiRuolo(str(uid, 64), tq);
       }
     });
     res.json({ ok: true, piani: piani.length });
@@ -2138,7 +2147,10 @@ module.exports = function sp(app, ctx) {
     const { rows: [pi] } = await q('select * from sp_pinc where id = $1', [id]); if (!pi) return bad(res, 404, 'Piano non trovato.');
     const { rows: [f] } = await q('select id from sp_pinc_fig where id = $1 and pinc_id = $2 and not archiviato', [fid, id]);
     if (f) {
-      await db.tx(async tq => { await tq('update sp_pinc_fig set archiviato = true where id = $1', [fid]); await tq('update sp_pinc_pers set figura_id = null where figura_id = $1', [fid]); });
+      await db.tx(async tq => { await tq('update sp_pinc_fig set archiviato = true where id = $1', [fid]);
+        await tq(`insert into sp_pinc_pers_ruoli (user_id, figura_id, fisso_man, regole_man) select user_id, figura_id, fisso_man, regole_man from sp_pinc_pers where figura_id = $1
+          on conflict (user_id, figura_id) do update set fisso_man = excluded.fisso_man, regole_man = excluded.regole_man, salvato = now()`, [fid]);
+        await tq('update sp_pinc_pers set figura_id = null, fisso_man = null, regole_man = null where figura_id = $1', [fid]); });
       return res.json({ ok: true });
     }
     if (!pi.piano_id) return bad(res, 404, 'Figura non trovata.');
@@ -2165,14 +2177,26 @@ module.exports = function sp(app, ctx) {
     res.json({ ok: true });
   }));
   // persone di una figura di un piano libero: mettere (anche spostando da un'altra figura libera) o togliere
+  // cambio di scheda nel piano incentivi: l'accordo personale della scheda di prima si conserva e quello della nuova (se c'era) si rimette
+  async function cambiaScheda(uid, fid) {
+    await db.tx(async tq => {
+      const { rows: [pr] } = await tq('select * from sp_pinc_pers where user_id = $1', [uid]);
+      if (pr?.figura_id === fid) return;
+      if (pr?.figura_id) await tq(`insert into sp_pinc_pers_ruoli (user_id, figura_id, fisso_man, regole_man) values ($1,$2,$3,$4)
+        on conflict (user_id, figura_id) do update set fisso_man = excluded.fisso_man, regole_man = excluded.regole_man, salvato = now()`, [uid, pr.figura_id, pr.fisso_man, pr.regole_man == null ? null : JSON.stringify(pr.regole_man)]);
+      const { rows: [m] } = fid ? await tq('select fisso_man, regole_man from sp_pinc_pers_ruoli where user_id = $1 and figura_id = $2', [uid, fid]) : { rows: [] };
+      await tq(`insert into sp_pinc_pers (user_id, figura_id, fisso_man, regole_man) values ($1,$2,$3,$4) on conflict (user_id) do update set figura_id = excluded.figura_id,
+        fisso_man = excluded.fisso_man, regole_man = excluded.regole_man, dal = now()`, [uid, fid, m?.fisso_man ?? null, m?.regole_man == null ? null : JSON.stringify(m.regole_man)]);
+    });
+  }
   app.put('/api/sp/admin/pinc/figura/:id/persone', needAd, wrap(async (req, res) => {
     const fid = str(req.params.id, 64);
     if (!(await q('select 1 from sp_pinc_fig where id = $1 and not archiviato', [fid])).rowCount) return bad(res, 404, 'Figura non trovata.');
     const pp = await persone(), ok = new Set(pp.map(p => p.id));
     for (const uid of (Array.isArray(req.body.aggiungi) ? req.body.aggiungi : []).slice(0, 200).map(x => str(x, 64)).filter(x => ok.has(x)))
-      await q(`insert into sp_pinc_pers (user_id, figura_id) values ($1,$2) on conflict (user_id) do update set figura_id = excluded.figura_id, dal = now()`, [uid, fid]);
+      await cambiaScheda(uid, fid);
     for (const uid of (Array.isArray(req.body.togli) ? req.body.togli : []).slice(0, 200).map(x => str(x, 64)))
-      await q('update sp_pinc_pers set figura_id = null where user_id = $1 and figura_id = $2', [uid, fid]);  // l'accordo personale resta salvato
+      if ((await q('select 1 from sp_pinc_pers where user_id = $1 and figura_id = $2', [uid, fid])).rowCount) await cambiaScheda(uid, null);  // l'accordo personale resta salvato per quella scheda
     res.json({ ok: true });
   }));
   // scheda della persona scelta dagli accordi personali: una scheda di qualsiasi piano incentivi (anche un ruolo di un altro piano di crescita)
@@ -2180,10 +2204,9 @@ module.exports = function sp(app, ctx) {
   app.put('/api/sp/admin/piano-incentivi/persona/:uid/scheda', needAd, wrap(async (req, res) => {
     const uid = str(req.params.uid, 64), fid = str(req.body.figura, 64);
     if (!(await persone()).some(p => p.id === uid)) return bad(res, 404, 'Persona non trovata.');
-    if (!fid) { await q('update sp_pinc_pers set figura_id = null where user_id = $1', [uid]); return res.json({ ok: true }); }
-    const ok = (await q('select 1 from sp_pinc_fig where id = $1 and not archiviato', [fid])).rowCount || (await struttura()).some(pi => pi.fonte && pi.livelli.some(l => l.id === fid));
-    if (!ok) return bad(res, 404, 'Scheda non trovata.');
-    await q(`insert into sp_pinc_pers (user_id, figura_id) values ($1,$2) on conflict (user_id) do update set figura_id = excluded.figura_id, dal = now()`, [uid, fid]);
+    if (fid) { const ok = (await q('select 1 from sp_pinc_fig where id = $1 and not archiviato', [fid])).rowCount || (await struttura()).some(pi => pi.fonte && pi.livelli.some(l => l.id === fid));
+      if (!ok) return bad(res, 404, 'Scheda non trovata.'); }
+    await cambiaScheda(uid, fid || null);
     res.json({ ok: true });
   }));
   // accordo personale: netto e/o incentivi diversi dalla figura (null = come la figura)
@@ -2241,17 +2264,28 @@ module.exports = function sp(app, ctx) {
     res.json({ ok: true });
   }));
   // assegna (o toglie) il ruolo del piano di crescita: usato qui e da Gestione accessi
+  // conserva accordo personale e test del ruolo attuale (prima di cambiarlo) / li rimette quando la persona torna in quel ruolo
+  async function salvaRuolo(uid, tq = q) {
+    await tq(`insert into sp_perf_ruoli (user_id, piano_id, livello_n, fisso_man, variabile_man, regole_man, test_invio)
+      select user_id, piano_id, livello_n, fisso_man, variabile_man, regole_man, test_invio from sp_perf where user_id = $1
+      on conflict (user_id, piano_id, livello_n) do update set fisso_man = excluded.fisso_man, variabile_man = excluded.variabile_man, regole_man = excluded.regole_man,
+        test_invio = excluded.test_invio, salvato = now()`, [uid]);
+  }
+  async function rimettiRuolo(uid, tq = q) {
+    await tq(`update sp_perf p set fisso_man = r.fisso_man, variabile_man = r.variabile_man, regole_man = r.regole_man, test_invio = r.test_invio
+      from sp_perf_ruoli r where p.user_id = $1 and r.user_id = p.user_id and r.piano_id = p.piano_id and r.livello_n = p.livello_n`, [uid]);
+  }
   async function assegna(uid, pid, livello) {
     await migrate();
-    if (!pid) { await q('delete from sp_perf where user_id = $1', [uid]); return { ok: true }; }
+    if (!pid) { await salvaRuolo(uid); await q('delete from sp_perf where user_id = $1', [uid]); return { ok: true }; }
     const p = (await struttura()).find(x => x.id === pid); if (!p) throw Object.assign(new Error('Piano non trovato.'), { status: 400 });
     const n = p.livelli.some(l => l.n === parseInt(livello)) ? parseInt(livello) : p.livelli[0]?.n || 1;
     const { rows: [prima] } = await q('select piano_id, livello_n from sp_perf where user_id = $1', [uid]);
     if (prima && prima.piano_id === pid && prima.livello_n === n) return { ok: true, ruolo: p.livelli.find(l => l.n === n)?.ruolo };
-    await q(`insert into sp_perf (user_id, piano_id, livello_n, dal) values ($1,$2,$3,current_date) on conflict (user_id) do update set piano_id = excluded.piano_id, livello_n = excluded.livello_n, dal = current_date, test_invio = null,
-      fisso_man = case when sp_perf.piano_id = excluded.piano_id and sp_perf.livello_n = excluded.livello_n then sp_perf.fisso_man end,
-      variabile_man = case when sp_perf.piano_id = excluded.piano_id and sp_perf.livello_n = excluded.livello_n then sp_perf.variabile_man end,
-      regole_man = case when sp_perf.piano_id = excluded.piano_id and sp_perf.livello_n = excluded.livello_n then sp_perf.regole_man end`, [uid, pid, n]);
+    if (prima) await salvaRuolo(uid);
+    await q(`insert into sp_perf (user_id, piano_id, livello_n, dal) values ($1,$2,$3,current_date) on conflict (user_id) do update set piano_id = excluded.piano_id, livello_n = excluded.livello_n, dal = current_date,
+      test_invio = null, fisso_man = null, variabile_man = null, regole_man = null`, [uid, pid, n]);
+    await rimettiRuolo(uid);
     await q(`update sp_passaggi set stato = 'superato' where user_id = $1 and stato = 'attesa'`, [uid]);
     return { ok: true, ruolo: p.livelli.find(l => l.n === n)?.ruolo };
   }
@@ -2276,7 +2310,9 @@ module.exports = function sp(app, ctx) {
     const x = rows[0];
     let ruolo = null;
     if (ok) {
+      await salvaRuolo(x.user_id);
       await q('update sp_perf set livello_n = $2, dal = current_date, test_invio = null, fisso_man = null, variabile_man = null, regole_man = null where user_id = $1', [x.user_id, x.a_n]);
+      await rimettiRuolo(x.user_id);
       ruolo = (await struttura()).find(p => p.id === x.piano_id)?.livelli.find(l => l.n === x.a_n)?.ruolo || null;
       if (ruolo && crescita.hub.accessi) await crescita.hub.accessi.ruoloCambiato(x.user_id, ruolo).catch(e => console.warn('Piano di crescita, figura:', e.message));
     }
