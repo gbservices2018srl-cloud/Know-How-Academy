@@ -692,7 +692,7 @@ app.post('/api/lead/importa/conferma', needUser, need('lead'), wrap(async (req, 
 // dashboard dei setter: chiamate, appuntamenti e, per chi ha l'appuntamento, cosa dice il CRM (cercato per nome e cognome)
 app.get('/api/lead/dashboard', needUser, need('lead'), wrap(async (req, res) => {
   const { rows: leads } = await db.q(`select id, nome, cognome, marketing, esito, to_char(data_lead, 'YYYY-MM-DD') as data_lead, to_char(data_fissato, 'YYYY-MM-DD') as data_fissato,
-    to_char(data_app, 'YYYY-MM-DD') as data_app, setter_id, setter_nome from leads`);
+    to_char(data_app, 'YYYY-MM-DD') as data_app, setter_id, setter_nome, creato_il, to_char(creato_il at time zone 'Europe/Rome', 'YYYY-MM-DD') as caricato from leads`);
   const fiss = leads.filter(l => l.esito === LD.FISSATO);
   const date = fiss.flatMap(l => [l.data_fissato, l.data_app, l.data_lead]).filter(Boolean).sort();
   let prev = [];
@@ -700,9 +700,20 @@ app.get('/api/lead/dashboard', needUser, need('lead'), wrap(async (req, res) => 
   const visite = new Map(LD.confronta(fiss, prev, oggi()).map(v => [v.id, v]));
   res.set('Cache-Control', 'no-store');
   const { rows: lav } = await db.q(`select ${LEAD_COL} from leads`);
-  const { rows: chiamate } = await db.q(`select to_char(quando at time zone 'Europe/Rome', 'YYYY-MM-DD') as data, chi_nome, count(*)::int as n from lead_chiamate group by 1, 2`);
-  const stati = new Map(lav.map(l => [l.id, LD.statoLavoro(l).stato]));
-  res.json({ oggi: oggi(), setter: await setterList(), chiamate, righe: leads.map(l => ({ ...l, lavoro: stati.get(l.id), visita: visite.get(l.id) || null })) });
+  // chiamate per giorno, chi ha chiamato, esito dato in quella chiamata e canale del lead (per esiti, performance setter e profilazione)
+  const { rows: chiamate } = await db.q(`select to_char(c.quando at time zone 'Europe/Rome', 'YYYY-MM-DD') as data, c.chi_nome, c.esito, coalesce(l.marketing, '') as marketing, count(*)::int as n
+    from lead_chiamate c left join leads l on l.id = c.lead_id group by 1, 2, 3, 4`);
+  // lead che hanno risposto almeno una volta (una chiamata con esito appuntamento, da richiamare o non interessato)
+  const { rows: risp } = await db.q(`select distinct lead_id from lead_chiamate where esito = any($1)`, [LD.RISPOSTE]);
+  const risposto = new Set(risp.map(r => r.lead_id));
+  const stati = new Map(lav.map(l => [l.id, { stato: LD.statoLavoro(l).stato, n: l.chiamate }]));
+  // prima chiamata di ogni lead (quando e chi), per il tempo dal caricamento alla prima chiamata.
+  // Le chiamate si contano da quando c'è il contatore: valgono solo i lead caricati da quel momento (inizio_conteggio).
+  const { rows: prime } = await db.q(`select lead_id, min(quando) as prima, (array_agg(chi_nome order by quando))[1] as chi from lead_chiamate group by lead_id`);
+  const prima = new Map(prime.map(p => [p.lead_id, p]));
+  const { rows: [ini] } = await db.q('select min(quando) as t from lead_chiamate');
+  res.json({ oggi: oggi(), ora: new Date().toISOString(), setter: await setterList(), chiamate, risposte: LD.RISPOSTE, inizio_conteggio: ini?.t || null, senza48: LD.CANALI_SENZA_48H,
+    righe: leads.map(l => ({ ...l, senza48: LD.senza48(l.marketing), prima_chiamata: prima.get(l.id)?.prima || null, prima_chi: prima.get(l.id)?.chi || '', lavoro: stati.get(l.id)?.stato, n_chiamate: stati.get(l.id)?.n || 0, risposto: risposto.has(l.id) || LD.RISPOSTE.includes(l.esito), visita: visite.get(l.id) || null })) });
 }));
 
 /* ============ LEAD DA META (Facebook / Instagram) ============ */

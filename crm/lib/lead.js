@@ -106,7 +106,7 @@ function preparaImport(tab, mappa, opz) {
 
 // Lead con appuntamento → visita nel CRM, cercata per nome e cognome (tutte le parole del lead nel nome del paziente, in qualsiasi ordine),
 // tra i preventivi dalla settimana prima dell'appuntamento in poi. prev: righe dei preventivi (nomi dei pazienti: restano sul server).
-// stato: 'trovato' · 'attesa' (appuntamento ancora da venire) · 'non_trovato' (in rosso: come se non si fosse presentato)
+// stato: 'trovato' · 'attesa' (appuntamento ancora da venire) · 'senza_data' (manca la data dell'appuntamento) · 'non_trovato' (in rosso: come se non si fosse presentato)
 function confronta(leads, prev, oggi) {
   const idx = new Map();
   for (const p of prev) {
@@ -124,8 +124,9 @@ function confronta(leads, prev, oggi) {
       trovati = (idx.get(rara) || []).filter(p => pw.every(w => p.pk.has(w)) && (!da || (p.data && p.data >= da)));
     }
     if (!trovati.length) {
-      const attesa = l.data_app && l.data_app >= oggi;
-      return { id: l.id, stato: attesa ? 'attesa' : 'non_trovato', esito: '', preventivi: 0, pdc: 0, incassato: 0, sede: '', data: '' };
+      // senza la data dell'appuntamento non si può dire che non si è presentato
+      const stato = !l.data_app ? 'senza_data' : l.data_app >= oggi ? 'attesa' : 'non_trovato';
+      return { id: l.id, stato, esito: '', preventivi: 0, pdc: 0, incassato: 0, sede: '', data: '' };
     }
     const visite = trovati.filter(p => String(p.tipo_ov || '').toUpperCase() !== 'PAGAMENTO DILAZIONATO');
     const esito = visite.reduce((e, p) => (peso[p.esito] || 0) > (peso[e] || 0) ? p.esito : e, '');
@@ -142,14 +143,21 @@ function confronta(leads, prev, oggi) {
 // se mai chiamato, da quando è entrato nel CRM) · pausa (6 chiamate: si riprende 10 giorni dopo l'ultima) ·
 // settima (rosso: passati i 10 giorni, 7ª chiamata + WhatsApp) · esaurito (viola: 7 chiamate o più)
 const CHIUSI = new Set([FISSATO, 'NON INTERESSATO', 'NUMERO ERRATO']);
+// esiti in cui il lead ha risposto al telefono
+const RISPOSTE = [FISSATO, 'DA RICHIAMARE', 'NON INTERESSATO'];
 const H48 = 48 * 36e5, G10 = 10 * 864e5;
+// canali senza la scadenza di 48 ore per la prima chiamata (database grossi); esclusi anche dal KPI «tempo alla prima chiamata»
+const CANALI_SENZA_48H = ['DORMIENTI', 'VECCHI LEAD ILA', 'CONVENZIONI', 'CONVENZIONE'];
+const senza48 = mk => CANALI_SENZA_48H.includes(String(mk || '').trim().toUpperCase().replace(/\s+/g, ' '));
 function statoLavoro(l, ora = Date.now()) {
   const n = Number(l.chiamate) || 0, ultima = l.ultima_chiamata ? new Date(l.ultima_chiamata).getTime() : null;
   if (CHIUSI.has(l.esito)) return { stato: 'chiuso' };
   if (n >= 7) return { stato: 'esaurito' };
   if (n === 6) { const rip = (ultima || ora) + G10; return rip > ora ? { stato: 'pausa', riprendi: new Date(rip).toISOString() } : { stato: 'settima' }; }
+  // database grossi (DORMIENTI, VECCHI LEAD ILA, CONVENZIONI): niente scadenza di 48 ore dal caricamento alla prima chiamata
+  if (!ultima && senza48(l.marketing)) return { stato: 'ok' };
   const rif = ultima || (l.creato_il ? new Date(l.creato_il).getTime() : ora);
   return ora - rif > H48 ? { stato: 'fermo' } : { stato: 'ok' };
 }
 
-module.exports = { statoLavoro, CHIUSI, ESITI, FISSATO, CAMPI, normTel, normNome, parole, giorni, leggiTabella, suggerisci, preparaImport, confronta, csv };
+module.exports = { statoLavoro, senza48, CANALI_SENZA_48H, CHIUSI, RISPOSTE, ESITI, FISSATO, CAMPI, normTel, normNome, parole, giorni, leggiTabella, suggerisci, preparaImport, confronta, csv };
