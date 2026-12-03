@@ -936,7 +936,7 @@ async function pianoIncentivi(h){
     }
     if (!PI.sel) {
       const parole = PI.q.toLowerCase().split(/\s+/).filter(Boolean);
-      const L = D.persone.filter(p => p.figura && parole.every(w => p.nome.toLowerCase().includes(w)) && (!PI.sede || p.sedi.includes(PI.sede)) && (!PI.fig || p.figura === PI.fig));
+      const L = D.persone.filter(p => parole.every(w => p.nome.toLowerCase().includes(w)) && (!PI.sede || p.sedi.includes(PI.sede)) && (!PI.fig || p.figura === PI.fig));
       h.innerHTML = seg + `<div class="card"><div class="row" style="gap:8px;flex-wrap:wrap"><input type="search" id="piQ" placeholder="Cerca per nome o cognome" value="${esc(PI.q)}" style="flex:2;min-width:180px">
         <select id="piS" style="flex:1;min-width:130px"><option value="">Tutte le sedi</option>${Object.entries(D.sediNomi).map(([id, n]) => `<option value="${id}" ${PI.sede === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
         <select id="piF" style="flex:1;min-width:130px"><option value="">Tutte le figure</option>${D.figure.map(f => `<option value="${f.id}" ${PI.fig === f.id ? 'selected' : ''}>${esc(f.ruolo)} · ${esc(f.piano)}</option>`).join('')}</select></div>
@@ -947,10 +947,16 @@ async function pianoIncentivi(h){
       const q = h.querySelector('#piQ'); q.oninput = () => { PI.q = q.value; const pos = q.selectionStart; draw(); const n = h.querySelector('#piQ'); n.focus(); n.setSelectionRange(pos, pos); };
       return;
     }
-    const p = D.persone.find(x => x.id === PI.sel), f = p && figDi(p.figura); if (!p || !f) { PI.sel = null; return draw(); }
+    const p = D.persone.find(x => x.id === PI.sel), f = p && figDi(p.figura); if (!p) { PI.sel = null; return draw(); }
+    // scheda: il suo livello del piano di crescita oppure una scheda di qualsiasi piano incentivi
+    const pr = p.propria && figDi(p.propria);
+    const selScheda = `<label class="f" style="max-width:520px">Piano e scheda<select id="piScheda">${pr ? `<option value="" ${!p.libero ? 'selected' : ''}>Il suo livello: ${esc(pr.ruolo)} · ${esc(pr.piano)}</option>` : `<option value="" ${!p.libero ? 'selected' : ''}>— nessuna —</option>`}
+      ${D.piani.map(pi => `<optgroup label="${esc(pi.nome)}">${figDiPiano(pi).map(x => `<option value="${x.id}" ${p.libero && p.figura === x.id ? 'selected' : ''}>${esc(x.ruolo)}</option>`).join('')}</optgroup>`).join('')}</select></label>`;
+    if (!f) { h.innerHTML = seg + `<button class="btn small" data-piback style="margin-bottom:10px">← Tutte le persone</button><div class="card"><h3 style="margin:0">${esc(p.nome)}</h3><p class="muted small">Non è in nessun piano: scegli la scheda.</p>${selScheda}</div>`; return; }
     if (PI.personali == null) PI.personali = !!p.regoleMan;
     h.innerHTML = seg + `<button class="btn small" data-piback style="margin-bottom:10px">← Tutte le persone</button><div class="card"><h3 style="margin:0">${esc(p.nome)}</h3>
       <p class="muted small" style="margin:2px 0 12px">${esc(f.ruolo)} · ${esc(f.piano)} — se lasci vuoto vale il valore della figura.</p>
+      ${selScheda}
       <label class="f" style="max-width:260px">Netto mensile ${NOTA_NETTO}<input id="piNet" inputmode="decimal" value="${p.nettoMan ?? ''}" placeholder="come la figura: ${esc(f.netto != null ? eurI(f.netto) : f.nettoTesto || '—')}"></label>
       <h4 style="margin:16px 0 6px">Incentivi</h4>
       <div class="chips" style="margin-bottom:8px"><button class="chip" data-pipers2="0" aria-pressed="${!PI.personali}">Come la figura</button><button class="chip" data-pipers2="1" aria-pressed="${!!PI.personali}">Accordo personale</button></div>
@@ -970,6 +976,7 @@ async function pianoIncentivi(h){
         if (!confirm(txt)) { t.value = '__'; return; }
         await api('PUT', '/api/sp/admin/pinc/' + PI.sel, { pianoCrescita: t.value }); toast('Fatto.'); return ricarica();
       }
+      if (t.id === 'piScheda') { await api('PUT', `/api/sp/admin/piano-incentivi/persona/${PI.sel}/scheda`, { figura: t.value }); toast('Scheda cambiata.'); PI.personali = null; return ricarica(); }
       if (t.dataset.piaddsel && t.value) { await api('PUT', `/api/sp/admin/pinc/figura/${t.dataset.piaddsel}/persone`, { aggiungi: [t.value] }); toast('Persona aggiunta.'); return ricarica(); }
     } catch (er) { toast(er.message); t.value = '__'; }
   };

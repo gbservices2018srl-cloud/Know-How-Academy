@@ -783,6 +783,10 @@ module.exports = function sp(app, ctx) {
     const { rows: [fp] } = await q(`select pp.*, f.nome, f.netto, f.regole, f.id as fid from sp_pinc_pers pp join sp_pinc_fig f on f.id = pp.figura_id and not f.archiviato where pp.user_id = $1`, [uid]);
     if (fp) return { libero: true, l: { id: fp.fid, ruolo: fp.nome, fisso: '', fissoNum: fp.netto != null ? Number(fp.netto) : null, regole: Array.isArray(fp.regole) ? fp.regole : [], variabile: '' },
       row: { fisso_man: fp.fisso_man, regole_man: fp.regole_man, variabile_man: null } };
+    // scheda di un altro piano scelta negli accordi personali: un ruolo di un piano di crescita (il suo livello nel piano di crescita non cambia)
+    const { rows: [pl] } = await q('select * from sp_pinc_pers where user_id = $1 and figura_id is not null', [uid]);
+    if (pl) { for (const pi of (piani || await struttura())) { const l = pi.fonte && pi.livelli.find(x => x.id === pl.figura_id);
+      if (l) return { libero: true, l, row: { fisso_man: pl.fisso_man, regole_man: pl.regole_man, variabile_man: null }, piano: pi }; } }
     if (!a) return null;
     const pi = (piani || await struttura()).find(x => x.id === a.piano_id); if (!pi?.fonte) return null;
     return { libero: false, l: pi.livelli.find(x => x.n === a.livello_n), row: a, piano: pi };
@@ -2054,7 +2058,8 @@ module.exports = function sp(app, ctx) {
     const figure = [
       ...piani.flatMap(pi => pi.livelli.map(l => ({ id: l.id, tipo: 'liv', pianoCrescita: pi.id, pinc: pinc.find(x => x.piano_id === pi.id)?.id || null, piano: pi.nome, ruolo: l.ruolo, n: l.n,
         netto: l.fissoNum, nettoTesto: l.fisso, regole: conSpiega(l.regole),
-        persone: as.filter(a => a.piano_id === pi.id && a.livello_n === l.n && pp.some(p => p.id === a.user_id) && !libDi.has(a.user_id)).map(a => a.user_id) }))),
+        persone: [...as.filter(a => a.piano_id === pi.id && a.livello_n === l.n && pp.some(p => p.id === a.user_id) && !libDi.has(a.user_id)).map(a => a.user_id),
+          ...lib.filter(x => x.figura_id === l.id && pp.some(p => p.id === x.user_id)).map(x => x.user_id)] }))),
       ...figL.map(f => ({ id: f.id, tipo: 'fig', pinc: f.pinc_id, piano: pinc.find(x => x.id === f.pinc_id)?.nome || '', ruolo: f.nome, netto: f.netto != null ? Number(f.netto) : null, nettoTesto: '',
         regole: conSpiega(f.regole), persone: lib.filter(x => x.figura_id === f.id && pp.some(p => p.id === x.user_id)).map(x => x.user_id) })),
     ];
@@ -2062,7 +2067,8 @@ module.exports = function sp(app, ctx) {
       const l = libDi.get(p.id), a = as.find(x => x.user_id === p.id);
       const f = l ? figure.find(x => x.id === l.figura_id) : a ? figure.find(x => x.tipo === 'liv' && x.pianoCrescita === a.piano_id && x.n === a.livello_n) : null;
       const row = l || a;
-      return { id: p.id, nome: p.nome, sedi: p.sedi, figura: f?.id || null, libero: !!l, nettoMan: row?.fisso_man != null ? Number(row.fisso_man) : null,
+      const propria = a ? figure.find(x => x.tipo === 'liv' && x.pianoCrescita === a.piano_id && x.n === a.livello_n) : null;
+      return { id: p.id, nome: p.nome, sedi: p.sedi, figura: f?.id || null, libero: !!l, propria: propria?.id || null, nettoMan: row?.fisso_man != null ? Number(row.fisso_man) : null,
         regoleMan: Array.isArray(row?.regole_man) ? conSpiega(row.regole_man) : null, variabileMan: l ? null : a?.variabile_man || null };
     }).sort((x, y) => x.nome.localeCompare(y.nome, 'it'));
     res.json({ piani: pinc.map(x => ({ id: x.id, nome: x.nome, nascosti: Array.isArray(x.nascosti) ? x.nascosti : [], pianoCrescita: x.piano_id, pianoCrescitaNome: piani.find(pi => pi.id === x.piano_id)?.nome || '' })),
@@ -2167,6 +2173,17 @@ module.exports = function sp(app, ctx) {
       await q(`insert into sp_pinc_pers (user_id, figura_id) values ($1,$2) on conflict (user_id) do update set figura_id = excluded.figura_id, dal = now()`, [uid, fid]);
     for (const uid of (Array.isArray(req.body.togli) ? req.body.togli : []).slice(0, 200).map(x => str(x, 64)))
       await q('update sp_pinc_pers set figura_id = null where user_id = $1 and figura_id = $2', [uid, fid]);  // l'accordo personale resta salvato
+    res.json({ ok: true });
+  }));
+  // scheda della persona scelta dagli accordi personali: una scheda di qualsiasi piano incentivi (anche un ruolo di un altro piano di crescita)
+  // oppure vuoto = torna a seguire il suo livello del piano di crescita. L'accordo personale resta salvato.
+  app.put('/api/sp/admin/piano-incentivi/persona/:uid/scheda', needAd, wrap(async (req, res) => {
+    const uid = str(req.params.uid, 64), fid = str(req.body.figura, 64);
+    if (!(await persone()).some(p => p.id === uid)) return bad(res, 404, 'Persona non trovata.');
+    if (!fid) { await q('update sp_pinc_pers set figura_id = null where user_id = $1', [uid]); return res.json({ ok: true }); }
+    const ok = (await q('select 1 from sp_pinc_fig where id = $1 and not archiviato', [fid])).rowCount || (await struttura()).some(pi => pi.fonte && pi.livelli.some(l => l.id === fid));
+    if (!ok) return bad(res, 404, 'Scheda non trovata.');
+    await q(`insert into sp_pinc_pers (user_id, figura_id) values ($1,$2) on conflict (user_id) do update set figura_id = excluded.figura_id, dal = now()`, [uid, fid]);
     res.json({ ok: true });
   }));
   // accordo personale: netto e/o incentivi diversi dalla figura (null = come la figura)
