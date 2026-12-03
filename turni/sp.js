@@ -837,7 +837,7 @@ module.exports = function sp(app, ctx) {
   // «€ fisso»: un importo fisso (non una %) del mese o del trimestre, anche lui con la condizione sul target della sede
   const eurTxt = n => '€ ' + Number(n || 0).toLocaleString('it-IT', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
   const spiegaRegola = r => r.tipo === 'fisso'
-    ? `${eurTxt(r.importo)} ${r.periodo === 'trim' ? 'a trimestre' : 'al mese'} · ${[r.cond?.ul ? `se la sede è almeno al ${Math.round(r.cond.ul * 100)}% del target` : '', r.cond?.conc ? `concretizzazione ≥ ${r.cond.conc}%` : ''].filter(Boolean).join(' e ') || 'sempre'}`
+    ? `${eurTxt(r.importo)} ${r.periodo === 'trim' ? 'a trimestre' : 'al mese'} · ${[r.cond?.ul ? `se la sede è almeno al ${Math.round(r.cond.ul * 100)}% del target` : '', r.cond?.conc ? `concretizzazione ≥ ${r.cond.conc}%` : '', r.cond?.tmv ? `TMV ≥ € ${Number(r.cond.tmv).toLocaleString('it-IT')}` : ''].filter(Boolean).join(' e ') || 'sempre'}`
     : require('./lib/pianoExcel').spiega(r);
   const calcolato = r => r.tipo === 'perc' || r.tipo === 'fisso';
   // calcolo di un mese per una persona (senza scrivere nulla tranne l'archivio)
@@ -858,7 +858,7 @@ module.exports = function sp(app, ctx) {
     const nomiSede = FR.size ? new Map((await sch.sedi()).map(x => [x.id, x.nome])) : new Map();
     const nomiS = r => (r.sedi || []).map(id => nomiSede.get(id)).filter(Boolean).join(' + ') || 'altra sede';
     // niente target personale (tolto): i bonus personali sono % sul fatturato personale, con concretizzazione e TMV se richiesti
-    const usaPers = regole.some(r => (r.tipo === 'perc' && (r.base === 'pers' || r.cond?.tmv)) || (calcolato(r) && r.cond?.conc));
+    const usaPers = regole.some(r => (r.tipo === 'perc' && (r.base === 'pers' || r.cond?.tmv)) || (calcolato(r) && (r.cond?.conc || r.cond?.tmv)));
     let P = null, errPers = null;
     if (usaPers) { try { P = await crmPersonale(uid, trim); } catch (e) { errPers = 'CRM Commerciale non raggiungibile: ' + e.message; } }
     const ulDi = (Fx, m) => Fx.mesi[m] || { fatt: 0, target: 0, dati: false }, ul = m => ulDi(F, m);
@@ -2031,8 +2031,8 @@ module.exports = function sp(app, ctx) {
       if (tipo === 'manuale') return { id: 'r' + (i + 1), tipo, testo: testo || 'Voce a mano' };
       if (tipo === 'fisso') {
         const importo = numOk(r.perc ?? r.importo); if (importo == null || importo < 0) throw Object.assign(new Error(`«${testo || 'incentivo'}»: scrivi l'importo in euro.`), { status: 400 });
-        const ul = numOk(r.cond?.ul), co = numOk(r.cond?.conc), sedi = (Array.isArray(r.sedi) ? r.sedi : [r.sedi]).map(x => str(x, 64)).filter(Boolean).slice(0, 10);
-        const c = {}; if (ul) c.ul = ul > 5 ? ul / 100 : ul; if (co) c.conc = co;
+        const ul = numOk(r.cond?.ul), co = numOk(r.cond?.conc), tm = numOk(r.cond?.tmv), sedi = (Array.isArray(r.sedi) ? r.sedi : [r.sedi]).map(x => str(x, 64)).filter(Boolean).slice(0, 10);
+        const c = {}; if (ul) c.ul = ul > 5 ? ul / 100 : ul; if (co) c.conc = co; if (tm) c.tmv = tm;
         return { id: 'r' + (i + 1), tipo, testo: testo || 'Importo fisso', importo, base: 'ul', periodo: r.periodo === 'trim' ? 'trim' : 'mese', ...(sedi.length ? { sedi } : {}), ...(Object.keys(c).length ? { cond: c } : {}) };
       }
       const perc = numOk(r.perc); if (perc == null || perc < 0 || perc > 100) throw Object.assign(new Error(`«${testo || 'incentivo'}»: scrivi la percentuale.`), { status: 400 });
