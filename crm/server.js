@@ -764,7 +764,7 @@ async function metaLead(leadgenId, pageId, formId, dato = null) {
     const data = L.created_time ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date(L.created_time)) : oggi();
     const id = db.newId();
     await db.q(`insert into leads (id, nome, cognome, telefono, info, marketing, esito, data_lead, setter_id, setter_nome, origine, creato_da, aggiornato_da)
-      values ($1,$2,$3,$4,$5,'META','DA CHIAMARE',$6,$7,$8,'meta','meta','meta')`,
+      values ($1,$2,$3,$4,$5,'LEAD FACEBOOK','DA CHIAMARE',$6,$7,$8,'meta','meta','meta')`,
       [id, str(f.nome, 80).toUpperCase(), str(f.cognome, 80).toUpperCase(), str(f.telefono, 40), info, data, setter?.user_id || null, setter?.nome || '']);
     await db.q(`update meta_lead set lead_id = $2, esito = 'inserito' where leadgen_id = $1`, [leadgenId, id]);
     console.log('CRM Meta: nuovo lead inserito' + (sede ? ` (${sede.nome})` : ' (sede da scegliere)'));

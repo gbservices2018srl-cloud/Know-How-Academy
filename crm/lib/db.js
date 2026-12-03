@@ -141,6 +141,13 @@ async function migrate() {
   // canale META per i lead che arrivano dalle inserzioni Facebook / Instagram (una volta sola; si aggiunge soltanto)
   if ((await q(`insert into impostazioni (k, v) values ('_seme_meta', 'true') on conflict do nothing`)).rowCount)
     await q(`insert into liste (tipo, valore, attivo) values ('marketing', 'META', true) on conflict do nothing`);
+  // il canale dei lead dalle inserzioni si chiama «LEAD FACEBOOK» (una volta sola: META diventa LEAD FACEBOOK, anche sui lead arrivati da Meta)
+  if ((await q(`insert into impostazioni (k, v) values ('_canale_lead_facebook', 'true') on conflict do nothing`)).rowCount) {
+    if ((await q(`select 1 from liste where tipo = 'marketing' and valore = 'LEAD FACEBOOK'`)).rowCount) await q(`update liste set attivo = true where tipo = 'marketing' and valore = 'LEAD FACEBOOK'`);
+    else if ((await q(`update liste set valore = 'LEAD FACEBOOK', attivo = true where tipo = 'marketing' and valore = 'META'`)).rowCount === 0)
+      await q(`insert into liste (tipo, valore, attivo) values ('marketing', 'LEAD FACEBOOK', true) on conflict do nothing`);
+    await q(`update leads set marketing = 'LEAD FACEBOOK' where marketing = 'META' and origine = 'meta'`);
+  }
   // canali CONVENZIONI ed EVENTO nel modulo (una volta sola): con questi canali il nome del partner / dell'evento è obbligatorio
   if ((await q(`insert into impostazioni (k, v) values ('_seme_convenzioni_eventi', 'true') on conflict do nothing`)).rowCount)
     for (const v of ['CONVENZIONI', 'EVENTO']) await q(`insert into liste (tipo, valore, attivo) values ('marketing', $1, true) on conflict (tipo, valore) do update set attivo = true`, [v]);
