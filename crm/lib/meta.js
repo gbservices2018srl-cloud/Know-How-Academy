@@ -33,6 +33,29 @@ async function graph(path, token) {
   if (!r.ok || j.error) throw new Error(`Meta: ${j.error?.message || 'risposta ' + r.status}`);
   return j;
 }
+// tutte le pagine di un elenco di Meta (segue «paging.next»)
+async function tutti(path, token, max = 50) {
+  const out = []; let j = await graph(path, token);
+  for (let i = 0; i < max; i++) {
+    out.push(...(j.data || []));
+    const next = j.paging?.next; if (!next || !(j.data || []).length) break;
+    const r = await fetch(next, { signal: AbortSignal.timeout(15000) }); j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) throw new Error(`Meta: ${j.error?.message || 'risposta ' + r.status}`);
+  }
+  return out;
+}
+// la pagina deve essere «iscritta» all'app per mandare i lead (webhook leadgen): si fa da qui
+async function iscrivi(pageId, token) {
+  const r = await fetch(`${GRAPH}/${encodeURIComponent(pageId)}/subscribed_apps?subscribed_fields=leadgen&access_token=${encodeURIComponent(token)}`, { method: 'POST', signal: AbortSignal.timeout(15000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(`Meta: ${j.error?.message || 'risposta ' + r.status}`);
+  return true;
+}
+// da un token di utente di sistema (o di utente) si ricava il token della pagina; se è già il token della pagina resta quello
+async function tokenPagina(pageId, token) {
+  try { const p = await graph(`${encodeURIComponent(pageId)}?fields=access_token,name`, token); return { token: p.access_token || token, nome: p.name || '' }; }
+  catch (e) { throw e; }
+}
 const leggiLead = (leadId, token) => graph(`${encodeURIComponent(leadId)}?fields=${CAMPI_LEAD}`, token);
 const nomeModulo = async (formId, token) => { try { return (await graph(`${encodeURIComponent(formId)}?fields=name`, token)).name || ''; } catch { return ''; } };
 
@@ -63,4 +86,4 @@ function sedeDa(sedi, daModulo, testi) {
   return { sede: null, come: '' };
 }
 
-module.exports = { configurato, pagine, chiavePagina, firmaOk, graph, leggiLead, nomeModulo, campi, sedeDa };
+module.exports = { configurato, pagine, chiavePagina, firmaOk, graph, tutti, iscrivi, tokenPagina, leggiLead, nomeModulo, campi, sedeDa };

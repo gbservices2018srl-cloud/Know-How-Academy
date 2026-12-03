@@ -48,7 +48,7 @@ code{background:var(--teal-soft);padding:2px 6px;border-radius:6px;font-size:12.
       <div class="f"><label>3. Le tue pagine Facebook collegate</label><div id="m-pagine"></div></div>
       <div class="two">
         <div class="f"><label for="m-pid">ID della pagina</label><input id="m-pid" inputmode="numeric" autocomplete="off" placeholder="es. 1234567890"></div>
-        <div class="f"><label for="m-tok">Token della pagina</label><input id="m-tok" type="password" autocomplete="off" placeholder="incolla qui"></div>
+        <div class="f"><label for="m-tok">Token (della pagina o dell'utente di sistema)</label><input id="m-tok" type="password" autocomplete="off" placeholder="incolla qui"></div>
       </div>
       <div class="row"><button class="btn pri" type="button" id="m-salva">Salva</button><button class="btn" type="button" id="m-prova">Prova il collegamento</button><button class="btn" type="button" id="m-via">Scollega tutto</button></div>
       <div class="msg" id="m-msg" role="status"></div>
@@ -172,7 +172,7 @@ document.addEventListener('click', async e => {
     b.disabled = true; msg('Provo…', true);
     try { const r = await api('POST', '/api/collegamenti/meta/prova', {});
       if (!r.esiti.length) msg('Aggiungi almeno una pagina con il suo token.');
-      else msg(r.esiti.map(x => x.ok ? `Pagina «${x.nome}»: OK` : `Pagina ${x.id}: ${x.errore}`).join(' · ') + (r.secret ? '' : ' · manca la chiave segreta dell’app'), r.esiti.every(x => x.ok) && r.secret); }
+      else msg(r.esiti.map(x => x.ok ? `Pagina «${x.nome}»: OK, iscritta ai lead${x.moduli != null ? ` (${x.moduli} moduli)` : ''}` : `Pagina ${x.id}: ${x.errore}`).join(' · ') + (r.secret ? '' : ' · manca la chiave segreta dell’app'), r.esiti.every(x => x.ok) && r.secret); }
     catch (x) { msg(x.message); } b.disabled = false;
   }
 });

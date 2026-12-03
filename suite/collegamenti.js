@@ -90,7 +90,12 @@ function monta(app, { wrap, bad, sedi }) {
       if (!id && !tok) continue;
       if (!/^\d{5,25}$/.test(id)) return bad(res, 400, 'L’ID della pagina Facebook è fatto solo di numeri.');
       if (tok.length < 20) return bad(res, 400, 'Il token della pagina sembra incompleto: copialo tutto.');
-      m.pagine[id] = tok;
+      // va bene anche il token dell'utente di sistema: da lì si prende quello della pagina (non scade). Poi la pagina si iscrive ai lead.
+      const META = require('../crm/lib/meta');
+      let tp;
+      try { tp = await META.tokenPagina(id, tok); } catch (e) { return bad(res, 400, `Meta non accetta questo token per la pagina ${id}: ${String(e.message).replace(/^Meta: /, '').slice(0, 160)}`); }
+      try { await META.iscrivi(id, tp.token); } catch (e) { return bad(res, 400, `Pagina trovata${tp.nome ? ' («' + tp.nome + '»)' : ''}, ma non riesco a iscriverla ai lead: ${String(e.message).replace(/^Meta: /, '').slice(0, 160)}`); }
+      m.pagine[id] = tp.token;
     }
     for (const id of Array.isArray(b.togli) ? b.togli : []) delete m.pagine[String(id)];
     if (b.scollega === true) { m.secret = ''; m.pagine = {}; }
@@ -120,7 +125,13 @@ function monta(app, { wrap, bad, sedi }) {
     const m = (await leggi()).dati.meta || {}, META = require('../crm/lib/meta');
     const esiti = [];
     for (const [id, tok] of Object.entries(m.pagine || {})) {
-      try { const p = await META.graph(`${encodeURIComponent(id)}?fields=name`, tok); esiti.push({ id, ok: true, nome: p.name || '' }); }
+      try {
+        const p = await META.graph(`${encodeURIComponent(id)}?fields=name`, tok);
+        // iscritta ai lead? se no, la si iscrive adesso; e quanti moduli ha
+        await META.iscrivi(id, tok);
+        const moduli = await META.tutti(`${encodeURIComponent(id)}/leadgen_forms?fields=id&limit=100`, tok).catch(() => null);
+        esiti.push({ id, ok: true, nome: p.name || '', moduli: moduli ? moduli.length : null });
+      }
       catch (e) { esiti.push({ id, ok: false, errore: String(e.message).slice(0, 200) }); }
     }
     res.json({ esiti, secret: !!m.secret });

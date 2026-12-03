@@ -747,7 +747,12 @@ async function metaLead(leadgenId, pageId, formId, dato = null) {
     if (tel.length >= 6) {
       const { rows } = await db.q(`select id, telefono from leads where right(regexp_replace(telefono, '\\D', '', 'g'), 9) = right($1, 9)`, [tel]);
       const d = rows.find(x => LD.normTel(x.telefono) === tel);
-      if (d) { await db.q(`update meta_lead set lead_id = $2, esito = 'doppione' where leadgen_id = $1`, [leadgenId, d.id]); return 'doppione'; }
+      if (d) {
+        // stessa persona da un'altra campagna: niente doppione, ma sul lead che c'è già si scrive che è tornata (si aggiunge, non si toglie nulla)
+        const nota = `Di nuovo da Meta il ${new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', year: 'numeric' }).format(L.created_time ? new Date(L.created_time) : new Date())}${L.campaign_name ? ' · campagna ' + L.campaign_name : ''}`;
+        await db.q(`update leads set info = left(concat_ws(' · ', nullif(info, ''), $2::text), 4000) where id = $1`, [d.id, nota]);
+        await db.q(`update meta_lead set lead_id = $2, esito = 'doppione' where leadgen_id = $1`, [leadgenId, d.id]); return 'doppione';
+      }
     }
     const perSede = (await imp('meta_setter_sede')) || {};
     const setter = sede && perSede[sede.id] ? (await setterList()).find(x => x.user_id === perSede[sede.id]) : null;
@@ -782,24 +787,37 @@ app.put('/api/meta/setter-sede', needUser, need('liste'), wrap(async (req, res) 
   await impSet('meta_setter_sede', m);
   res.json({ ok: true, setterSede: m });
 }));
-app.post('/api/meta/recupera', needUser, need('liste'), wrap(async (req, res) => {
-  if (!META.configurato()) return bad(res, 400, 'Collegamento con Meta non ancora configurato.');
-  const giorni = Math.min(30, Math.max(1, parseInt(req.body.giorni, 10) || 7)), da = Math.floor(Date.now() / 1000) - giorni * 86400;
+// recupero: tutti i moduli (anche archiviati) di tutte le pagine, tutti i lead dei giorni indicati (pagina per pagina): chi c'è già si salta
+async function recuperaMeta(giorni) {
+  const da = Math.floor(Date.now() / 1000) - giorni * 86400;
   const conta = { inserito: 0, doppione: 0, 'già ricevuto': 0, errori: 0 };
   for (const pageId of META.pagine().length ? META.pagine() : ['']) {
     const token = META.chiavePagina(pageId);
     const pid = pageId || (await META.graph('me?fields=id', token)).id;
-    const forms = (await META.graph(`${pid}/leadgen_forms?fields=id&limit=100`, token)).data || [];
+    const forms = await META.tutti(`${pid}/leadgen_forms?fields=id,status&limit=100`, token);
     for (const fm of forms) {
       const filtro = encodeURIComponent(JSON.stringify([{ field: 'time_created', operator: 'GREATER_THAN', value: da }]));
-      const lst = (await META.graph(`${fm.id}/leads?fields=id,created_time,field_data,ad_name,adset_name,campaign_name,form_id&limit=200&filtering=${filtro}`, token)).data || [];
+      let lst = [];
+      try { lst = await META.tutti(`${fm.id}/leads?fields=id,created_time,field_data,ad_name,adset_name,campaign_name,form_id&limit=200&filtering=${filtro}`, token); }
+      catch (e) { conta.errori++; console.warn('CRM Meta, recupero modulo:', e.message); continue; }
       for (const l of lst) {
         try { conta[await metaLead(String(l.id), pid, fm.id, l)]++; } catch { conta.errori++; }
       }
     }
   }
-  res.json({ ok: true, ...conta });
+  return conta;
+}
+app.post('/api/meta/recupera', needUser, need('liste'), wrap(async (req, res) => {
+  if (!META.configurato()) return bad(res, 400, 'Collegamento con Meta non ancora configurato.');
+  const giorni = Math.min(30, Math.max(1, parseInt(req.body.giorni, 10) || 7));
+  res.json({ ok: true, ...(await recuperaMeta(giorni)) });
 }));
+// rete di sicurezza: ogni ora si ripassano i lead degli ultimi 3 giorni (se un avviso di Meta si è perso, il lead entra lo stesso)
+setInterval(() => {
+  if (!META.configurato()) return;
+  recuperaMeta(3).then(c => { if (c.inserito || c.errori) console.log(`CRM Meta, controllo orario: ${c.inserito} lead recuperati${c.errori ? `, ${c.errori} errori` : ''}`); })
+    .catch(e => console.warn('CRM Meta, controllo orario:', e.message));
+}, 60 * 60000).unref();
 
 /* ---------- pagine ---------- */
 app.get('/', (req, res) => {
