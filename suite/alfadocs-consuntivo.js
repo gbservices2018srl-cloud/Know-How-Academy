@@ -45,7 +45,14 @@ async function aggiornaMese(anno, mese, finoA) {
   const daScrivere = [];
   const errore = (sede, m) => q(`insert into suite.alfadocs_esiti (slug, mese, sede, stato, errore) values ($1,$2,$3,'errore',$4)
     on conflict (slug, mese, sede) do update set stato = 'errore', errore = excluded.errore, aggiornato = now()`, [SLUG, chiaveMese, sede, String(m).slice(0, 300)]);
-  const sito = nome => M[nome] ? fin.sedi.find(s => s.id === M[nome]) : FIN.trova(fin.sedi, nome);
+  // la polispecialistica va SOLO in una sede di Gestione finanziaria che ha «polimed» nel nome (mai nella sede dentale)
+  const sitoPoli = nome => {
+    const sede = FIN.normSede(nome.replace(/^POLIMEDICA /, '')), pol = fin.sedi.filter(s => /polimed/.test(FIN.normSede(s.nome)));
+    const k = s => FIN.normSede(s.nome).replace(/polimedica|polimed/g, '');
+    const c = pol.filter(s => k(s) && (k(s) === sede || sede.startsWith(k(s)) || k(s).startsWith(sede.slice(0, 5))));
+    return c.length === 1 ? c[0] : null;
+  };
+  const sito = nome => M[nome] ? fin.sedi.find(s => s.id === M[nome]) : nome.startsWith('POLIMEDICA ') ? sitoPoli(nome) : FIN.trova(fin.sedi, nome);
   for (const sede of AD.chiavi()) {
     stato.sedeInCorso = sede;
     const site = sito(sede);
