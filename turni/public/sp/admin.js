@@ -867,7 +867,8 @@ function righeIncentivi(rr){
       <td><select class="piK"><option value="perc" ${!['manuale', 'fisso'].includes(r.tipo) ? 'selected' : ''}>% del fatturato</option><option value="fisso" ${r.tipo === 'fisso' ? 'selected' : ''}>€ fisso</option><option value="manuale" ${r.tipo === 'manuale' ? 'selected' : ''}>A mano ogni mese</option></select></td>
       <td><input class="piP" inputmode="decimal" value="${(v => v != null ? String(v).replace('.', ',') : '')(r.tipo === 'fisso' ? r.importo : r.perc)}" style="width:80px" placeholder="${r.tipo === 'fisso' ? '€' : r.tipo === 'manuale' ? '—' : '%'}"></td>
       <td><select class="piB"><option value="ul" ${r.base !== 'pers' ? 'selected' : ''}>della sede</option><option value="pers" ${r.base === 'pers' ? 'selected' : ''}>personale</option></select></td>
-      <td><select class="piSd" title="Vale per «della sede»: di base le sedi della persona, oppure un'altra sede"><option value="">le sue sedi</option>${Object.entries(SEDI_INC).map(([id, n]) => `<option value="${id}" ${(r.sedi || [])[0] === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></td>
+      <td><details class="piSd" title="Vale per «della sede»: di base le sedi della persona; spunta una o più sedi per usare il loro fatturato (sommato)"><summary>${esc((r.sedi || []).map(x => SEDI_INC[x]).filter(Boolean).join(' + ') || 'le sue sedi')}</summary>
+        <div class="piSdL">${Object.entries(SEDI_INC).map(([id, n]) => `<label><input type="checkbox" value="${id}" ${(r.sedi || []).includes(id) ? 'checked' : ''}> ${esc(n)}</label>`).join('')}</div></details></td>
       <td><select class="piM"><option value="mese" ${r.periodo !== 'trim' ? 'selected' : ''}>ogni mese</option><option value="trim" ${r.periodo === 'trim' ? 'selected' : ''}>ogni trimestre</option></select></td>
       <td><input class="piU" inputmode="decimal" placeholder="—" value="${pc(r.cond?.ul)}" style="width:70px"></td>
       <td><input class="piC" inputmode="decimal" placeholder="—" value="${r.cond?.conc != null ? String(r.cond.conc).replace('.', ',') : ''}" style="width:70px" title="Concretizzazione personale dal CRM: preventivi accettati su presentati, nello stesso periodo dell'incentivo"></td>
@@ -876,9 +877,12 @@ function righeIncentivi(rr){
     <button class="btn small" data-piadd style="margin-top:8px">+ Aggiungi incentivo</button>
     <p class="muted xs" style="margin:6px 0 0">«% del fatturato»: percentuale · «€ fisso»: importo in euro che si aggiunge da solo (al mese o a trimestre) · «A mano ogni mese»: l'importo lo scrivi in Guadagni del mese. Condizioni vuote = spetta sempre; sede: 100 = a target, 110 = overtarget +10%; concretizzazione: es. 60 = dal 60%; TMV: es. 3000 = dal ticket medio di 3.000 € (dal CRM). Se ci sono più condizioni, servono tutte.</p>`;
 }
+// sedi spuntate: il testo della casella si aggiorna (nessuna = le sue sedi)
+document.addEventListener('change', e => { const d = e.target.closest?.('.piSd'); if (!d) return;
+  d.querySelector('summary').textContent = [...d.querySelectorAll('input:checked')].map(x => x.parentNode.textContent.trim()).join(' + ') || 'le sue sedi'; });
 function leggiIncentivi(h){
   return [...h.querySelectorAll('.piR')].map(tr => { const v = c => tr.querySelector(c).value.trim();
-    return { testo: v('.piT'), tipo: v('.piK'), perc: v('.piP'), base: v('.piB'), sedi: v('.piSd') ? [v('.piSd')] : [], periodo: v('.piM'), cond: { ul: v('.piU'), conc: v('.piC'), tmv: v('.piV') } }; });
+    return { testo: v('.piT'), tipo: v('.piK'), perc: v('.piP'), base: v('.piB'), sedi: [...tr.querySelectorAll('.piSd input:checked')].map(x => x.value), periodo: v('.piM'), cond: { ul: v('.piU'), conc: v('.piC'), tmv: v('.piV') } }; });
 }
 async function pianoIncentivi(h){
   let D; try { D = await api('GET', '/api/sp/admin/piano-incentivi'); } catch (e) { h.innerHTML = `<div class="banner warn">${esc(e.message)}</div>`; return; }
