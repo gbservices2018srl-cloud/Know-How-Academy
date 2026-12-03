@@ -733,7 +733,10 @@ app.post('/api/meta/webhook', (req, res) => {
 });
 async function metaLead(leadgenId, pageId, formId, dato = null) {
   // una volta sola per lead di Meta
-  const { rowCount } = await db.q(`insert into meta_lead (leadgen_id, pagina, esito) values ($1, $2, 'in corso') on conflict do nothing`, [leadgenId, pageId]);
+  // se l'altra volta era andato in errore (o si era fermato a metà da più di 10 minuti) si riprova: nessun lead resta indietro
+  const { rowCount } = await db.q(`insert into meta_lead (leadgen_id, pagina, esito) values ($1, $2, 'in corso')
+    on conflict (leadgen_id) do update set esito = 'in corso', ricevuto_il = now()
+    where meta_lead.esito like 'errore%' or (meta_lead.esito = 'in corso' and meta_lead.ricevuto_il < now() - interval '10 minutes')`, [leadgenId, pageId]);
   if (!rowCount) return 'già ricevuto';
   try {
     const token = META.chiavePagina(pageId);

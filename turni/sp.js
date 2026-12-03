@@ -798,9 +798,9 @@ module.exports = function sp(app, ctx) {
   }
 
   /* ---------- guadagni: fisso + bonus del mese e del trimestre, malus, fatturato personale (CRM) ---------- */
-  // Regole del livello (dal piano Excel): { tipo: 'perc'|'manuale'|'nota', perc, base: 'ul'|'pers', periodo: 'mese'|'trim', cond: { ul, pers, conc, tmv } }
-  // ul/pers in cond = moltiplicatore del target (1 = a target, 1.15 = overtarget +15%). Fatturato della sede: lordo, da Gestione finanziaria.
-  // Target personale = % (35 di base, l'amministratore la cambia mese per mese) del target della sede.
+  // Regole: { tipo: 'perc'|'fisso'|'manuale', perc | importo, base: 'ul'|'pers', sedi[], periodo: 'mese'|'trim', cond: { ul, conc, tmv }, scaglione }
+  // ul = moltiplicatore del target della sede (1 = a target, 1.15 = overtarget +15%); conc (%) e tmv (€) personali dal CRM.
+  // Stesso scaglione = si paga solo la voce raggiunta più alta. Il netto della figura vale per 40 ore (si riproporziona alle ore del contratto).
   // Malus: azzera i bonus del mese; la stessa cifra si toglie dal bonus del trimestre.
   const meseOra = () => new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Rome' })).toISOString().slice(0, 7);
   const meseAdd = (m, d) => { const [a, b] = m.split('-').map(Number), x = new Date(Date.UTC(a, b - 1 + d, 15)); return x.toISOString().slice(0, 7); };

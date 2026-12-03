@@ -181,8 +181,9 @@ function genera(st) {
         .map(p => ({ p, hh: Math.floor(Math.min(resto(p, t.giorno), 480 - minGiorno(p.id, t.giorno), h) / 30) * 30 })).filter(x => x.hh >= 120).sort((x, y) => y.hh - x.hh)[0];
       if (parz) {
         const d0 = min(t.da), pz = parz.hh > 240 ? 60 : 0;
-        turni.push({ user: parz.p.id, giorno: t.giorno, sede: t.sede, da: t.da, a: hm(Math.min(min(t.a), d0 + parz.hh + pz)), pausa: pz, ruolo: 'ASO', riunito: t.riunito, con: t.user });
-        usa(parz.p.id, t.giorno, parz.hh);
+        const nt = { user: parz.p.id, giorno: t.giorno, sede: t.sede, da: t.da, a: hm(Math.min(min(t.a), d0 + parz.hh + pz)), pausa: pz, ruolo: 'ASO', riunito: t.riunito, con: t.user };
+        turni.push(nt);
+        usa(parz.p.id, t.giorno, durata(nt));
       }
       continue;
     }
