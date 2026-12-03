@@ -15,7 +15,10 @@ const migrate = () => pronto || (pronto = q(`create schema if not exists suite;
   create table if not exists suite.alfadocs_esiti (slug text not null, mese text not null, sede text not null, incassato numeric, produzione numeric,
     prestazioni int, stato text not null default '', errore text not null default '', aggiornato timestamptz not null default now(), primary key (slug, mese, sede));
   create table if not exists suite.alfadocs_differenze (id serial primary key, slug text not null, mese text not null, sede text not null, site_id text not null,
-    campo text not null, prima numeric not null, alfadocs numeric not null, il timestamptz not null default now(), esito text not null default '')`));
+    campo text not null, prima numeric not null, alfadocs numeric not null, il timestamptz not null default now(), esito text not null default '');
+  -- medici della polispecialistica visti nelle fatture «POLIMED…» di una chiave: la loro produzione va alla polispecialistica anche nei mesi senza fatture
+  create table if not exists suite.alfadocs_poli_op (slug text not null, sede text not null, operatore text not null, nome text not null default '', visto timestamptz not null default now(),
+    primary key (slug, sede, operatore))`));
 const SLUG = 'tosmile';
 const roma = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
 const fineMese = (anno, mese) => new Date(Date.UTC(anno, mese, 0)).toISOString().slice(0, 10);
@@ -28,6 +31,10 @@ async function sediFinanza(anno, mese) {
   const c = await FIN.chiama(`/api/_appgestione/consuntivo?azienda=${encodeURIComponent(az)}&anno=${anno}&mese=${mese}`);
   return { azienda: az, anno: c.annoNelGestionale, sedi: (c.sedi || []).map(s => ({ id: s.id, nome: s.nome })) };
 }
+// la polispecialistica dentro la chiave di una sede (es. «POLIMEDICA CABRAS»): riga a parte, va nella sua sede del consuntivo
+const nomePoli = sede => 'POLIMEDICA ' + sede;
+async function righePoli() { await migrate(); return (await q(`select distinct sede from suite.alfadocs_esiti where slug = $1 and sede like 'POLIMEDICA %'
+  union select sede from suite.alfadocs_mappa where slug = $1 and sede like 'POLIMEDICA %'`, [SLUG])).rows.map(r => r.sede); }
 async function mappa() { await migrate(); return Object.fromEntries((await q('select sede, site_id from suite.alfadocs_mappa where slug = $1', [SLUG])).rows.map(r => [r.sede, r.site_id])); }
 
 // aggiorna un mese (anno, mese 1-12) per tutte le sedi con la chiave
@@ -36,20 +43,32 @@ async function aggiornaMese(anno, mese, finoA) {
   const fin = await sediFinanza(anno, mese), M = await mappa();
   if (fin.anno !== anno) throw new Error(`In Gestione finanziaria il consuntivo aperto è del ${fin.anno}: il ${anno} non si aggiorna.`);
   const daScrivere = [];
+  const errore = (sede, m) => q(`insert into suite.alfadocs_esiti (slug, mese, sede, stato, errore) values ($1,$2,$3,'errore',$4)
+    on conflict (slug, mese, sede) do update set stato = 'errore', errore = excluded.errore, aggiornato = now()`, [SLUG, chiaveMese, sede, String(m).slice(0, 300)]);
+  const sito = nome => M[nome] ? fin.sedi.find(s => s.id === M[nome]) : FIN.trova(fin.sedi, nome);
   for (const sede of AD.chiavi()) {
     stato.sedeInCorso = sede;
-    const site = M[sede] ? fin.sedi.find(s => s.id === M[sede]) : FIN.trova(fin.sedi, sede);
+    const site = sito(sede);
     try {
       if (!site) throw new Error('scegli a quale sede del consuntivo va');
+      const noti = (await q('select operatore from suite.alfadocs_poli_op where slug = $1 and sede = $2', [SLUG, sede])).rows.map(r => r.operatore);
       const t0 = Date.now(); console.log(`AlfaDocs → Consuntivo: ${chiaveMese} · ${sede} · inizio`);
-      const r = await AD.calcola(AD.chiaveDi(sede), da, a, f => { stato.fase = f; });
+      const r = await AD.calcola(AD.chiaveDi(sede), da, a, f => { stato.fase = f; }, noti);
       console.log(`AlfaDocs → Consuntivo: ${chiaveMese} · ${sede} · fatto in ${Math.round((Date.now() - t0) / 1000)} s (${r.pazienti} pazienti, ${r.piani} piani di cura, ${r.prestazioni} prestazioni eseguite)`);
-      // nel Consuntivo il «fatturato» è il fatturato NETTO delle fatture (non gli incassi)
+      // nel Consuntivo il «fatturato» è il fatturato NETTO delle fatture (non gli incassi); la polispecialistica è tolta e va nella sua sede
       daScrivere.push({ sede, siteId: site.id, incassato: r.fatturato, produzione: r.produzione, prestazioni: r.prestazioni });
+      for (const o of r.poli.operatori) await q(`insert into suite.alfadocs_poli_op (slug, sede, operatore, nome) values ($1,$2,$3,$4)
+        on conflict (slug, sede, operatore) do update set nome = case when excluded.nome <> '' then excluded.nome else suite.alfadocs_poli_op.nome end, visto = now()`, [SLUG, sede, o.id, o.nome]);
+      if (r.poli.fatturato || r.poli.produzione || r.poli.operatori.length) {
+        const np = nomePoli(sede), sp = sito(np);
+        if (sp) daScrivere.push({ sede: np, siteId: sp.id, incassato: r.poli.fatturato, produzione: r.poli.produzione, prestazioni: r.poli.prestazioni });
+        else await q(`insert into suite.alfadocs_esiti (slug, mese, sede, incassato, produzione, prestazioni, stato, errore) values ($1,$2,$3,$4,$5,$6,'errore',$7)
+          on conflict (slug, mese, sede) do update set incassato = excluded.incassato, produzione = excluded.produzione, prestazioni = excluded.prestazioni, stato = 'errore', errore = excluded.errore, aggiornato = now()`,
+          [SLUG, chiaveMese, np, r.poli.fatturato, r.poli.produzione, r.poli.prestazioni, 'scegli a quale sede del consuntivo va (o creala in Gestione finanziaria)']);
+      }
     } catch (e) {
       console.warn(`AlfaDocs → Consuntivo: ${chiaveMese} · ${sede} · errore: ${e.message}`);
-      await q(`insert into suite.alfadocs_esiti (slug, mese, sede, stato, errore) values ($1,$2,$3,'errore',$4)
-        on conflict (slug, mese, sede) do update set stato = 'errore', errore = excluded.errore, aggiornato = now()`, [SLUG, chiaveMese, sede, String(e.message).slice(0, 300)]);
+      await errore(sede, e.message);
     }
   }
   if (!daScrivere.length) return;
@@ -67,14 +86,14 @@ async function aggiornaMese(anno, mese, finoA) {
   try { await require('../cassa/server').allineaProduzione(anno, true); } catch (e) { console.warn('AlfaDocs → REC produzione:', e.message); }
   console.log(`AlfaDocs → Consuntivo: ${chiaveMese} aggiornato per ${daScrivere.length} sedi${(r.differenze || []).length ? `, ${r.differenze.length} differenze da vedere` : ''}`);
 }
-function aggiorna() {
+function aggiorna(ancheMesePrima = false) {
   if (corsa) return corsa;
   stato.inCorso = true; stato.errore = ''; stato.iniziato = new Date().toISOString();
   corsa = (async () => {
     await migrate();
     const oggi = roma(), anno = +oggi.slice(0, 4), mese = +oggi.slice(5, 7);
     // il giorno 1 (e il 2, se la notte prima non è andata) si chiude il mese appena finito
-    if (+oggi.slice(8, 10) <= 2) { const pa = mese === 1 ? anno - 1 : anno, pm = mese === 1 ? 12 : mese - 1; await aggiornaMese(pa, pm).catch(e => console.error('AlfaDocs → Consuntivo (mese finito):', e.message)); }
+    if (ancheMesePrima || +oggi.slice(8, 10) <= 2) { const pa = mese === 1 ? anno - 1 : anno, pm = mese === 1 ? 12 : mese - 1; await aggiornaMese(pa, pm).catch(e => console.error('AlfaDocs → Consuntivo (mese finito):', e.message)); }
     await aggiornaMese(anno, mese, oggi);
   })().catch(e => { stato.errore = e.message; console.error('AlfaDocs → Consuntivo:', e.message); }).finally(() => { corsa = null; stato.inCorso = false; stato.sedeInCorso = ''; stato.fase = ''; stato.finito = new Date().toISOString(); });
   return corsa;
@@ -90,21 +109,24 @@ function monta(app, { wrap, bad }) {
     try { fin = await sediFinanza(anno, mese); } catch (e) { errFin = FIN.messaggio(e); }
     const M = await mappa();
     const esiti = Object.fromEntries((await q('select * from suite.alfadocs_esiti where slug = $1 and mese = $2', [SLUG, chiaveMese])).rows.map(r => [r.sede, r]));
-    const sedi = AD.chiavi().map(sede => {
+    const poliNomi = new Set(await righePoli());
+    const { rows: ops } = await q('select sede, operatore, nome from suite.alfadocs_poli_op where slug = $1 order by nome', [SLUG]);
+    const sedi = AD.chiavi().flatMap(s => [s, ...(poliNomi.has(nomePoli(s)) ? [nomePoli(s)] : [])]).map(sede => {
       const site = fin ? (M[sede] ? fin.sedi.find(s => s.id === M[sede]) : FIN.trova(fin.sedi, sede)) : null;
       const e = esiti[sede];
       return { sede, siteId: site?.id || '', sceltaAMano: !!M[sede], incassato: e ? Number(e.incassato) : null, produzione: e ? Number(e.produzione) : null,
-        prestazioni: e?.prestazioni ?? null, stato: e?.stato || '', errore: e?.errore || '', aggiornato: e?.aggiornato || null };
+        prestazioni: e?.prestazioni ?? null, stato: e?.stato || '', errore: e?.errore || '', aggiornato: e?.aggiornato || null,
+        mediciPoli: sede.startsWith('POLIMEDICA ') ? ops.filter(o => nomePoli(o.sede) === sede).map(o => o.nome || o.operatore) : [] };
     });
     const { rows: diff } = await q(`select id, mese, sede, campo, prima, alfadocs, il from suite.alfadocs_differenze where slug = $1 and esito = '' order by il`, [SLUG]);
     res.set('Cache-Control', 'no-store').json({ mese: chiaveMese, sedi, sediConsuntivo: fin?.sedi || [], errFin, stato,
       differenze: diff.map(d => ({ ...d, prima: Number(d.prima), alfadocs: Number(d.alfadocs) })) });
   }));
-  app.post('/api/collegamenti/alfadocs/consuntivo/aggiorna', soloTitolare, (req, res) => { aggiorna(); res.json({ ok: true, stato }); });
+  app.post('/api/collegamenti/alfadocs/consuntivo/aggiorna', soloTitolare, (req, res) => { aggiorna(true); res.json({ ok: true, stato }); });  // a mano: anche il mese prima
   app.put('/api/collegamenti/alfadocs/consuntivo/mappa', soloTitolare, wrap(async (req, res) => {
     await migrate();
     const sede = String(req.body?.sede || ''), site = String(req.body?.siteId || '');
-    if (!AD.chiavi().includes(sede)) return bad(res, 400, 'Sede non valida.');
+    if (!AD.chiavi().includes(sede) && !AD.chiavi().some(k => nomePoli(k) === sede)) return bad(res, 400, 'Sede non valida.');
     if (site) await q(`insert into suite.alfadocs_mappa (slug, sede, site_id) values ($1,$2,$3) on conflict (slug, sede) do update set site_id = excluded.site_id`, [SLUG, sede, site]);
     else await q('delete from suite.alfadocs_mappa where slug = $1 and sede = $2', [SLUG, sede]); // torna alla scelta automatica per nome
     res.json({ ok: true });
