@@ -718,7 +718,7 @@ app.get('/api/lead/dashboard', needUser, need('lead'), wrap(async (req, res) => 
 
 /* ============ LEAD DA META (Facebook / Instagram) ============ */
 // Meta chiama questo indirizzo: https://appgestione.it/crm/api/meta/webhook (verifica con META_VERIFY_TOKEN, firma con META_APP_SECRET).
-// Il lead entra in Gestione lead: canale META, sede dal modulo o dalla campagna (scritta nelle info), setter scelto per quella sede in Liste.
+// Il lead entra in Gestione lead: canale LEAD FACEBOOK, sede dal modulo o dalla campagna (scritta nelle info), setter scelto per quella sede in Liste.
 app.get('/api/meta/webhook', (req, res) => {
   const ok = req.query['hub.mode'] === 'subscribe' && process.env.META_VERIFY_TOKEN && req.query['hub.verify_token'] === process.env.META_VERIFY_TOKEN;
   return ok ? res.type('text/plain').send(String(req.query['hub.challenge'] || '')) : res.sendStatus(403);

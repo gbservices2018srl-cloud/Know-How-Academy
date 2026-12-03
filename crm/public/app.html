@@ -1156,7 +1156,7 @@ function metaHtml() {
     <p class="muted" style="margin-top:0;font-size:13px">${m.configurato
       ? `Collegato (${m.pagine} ${m.pagine === 1 ? 'pagina' : 'pagine'}). Ricevuti: ${n('inserito')} nuovi, ${n('doppione')} già presenti${ult ? ' · ultimo il ' + new Date(ult).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' }) : ''}.`
       : 'Non ancora collegato: si configura insieme con l\'accesso Meta.'}
-      I lead entrano da soli in Gestione lead con canale META; la sede si prende dal modulo o dal nome della campagna.</p>
+      I lead entrano da soli in Gestione lead con canale LEAD FACEBOOK; la sede si prende dal modulo o dal nome della campagna.</p>
     <p class="muted" style="font-size:13px;margin:0 0 6px"><b>Setter per sede</b>: a chi va subito il lead di quella sede.</p>
     ${m.sedi.map(s => `<div class="lrow"><span class="nm">${esc(s.nome)}</span><select data-msede="${esc(s.id)}" aria-label="Setter di ${esc(s.nome)}"><option value="">Da assegnare</option>${m.setter.map(x => `<option value="${esc(x.user_id)}" ${m.setterSede[s.id] === x.user_id ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></div>`).join('')}
     ${m.configurato ? '<div class="bar" style="margin-top:10px"><button class="btn sm" type="button" id="meta-rec">Recupera i lead degli ultimi 7 giorni</button></div>' : ''}
