@@ -745,12 +745,13 @@ async function metaLead(leadgenId, pageId, formId, dato = null) {
     const tel = LD.normTel(f.telefono);
     // stesso telefono già in Gestione lead: non si crea un doppione
     if (tel.length >= 6) {
-      const { rows } = await db.q(`select id, telefono from leads where right(regexp_replace(telefono, '\\D', '', 'g'), 9) = right($1, 9)`, [tel]);
+      const { rows } = await db.q(`select id, telefono, origine from leads where right(regexp_replace(telefono, '\\D', '', 'g'), 9) = right($1, 9)`, [tel]);
       const d = rows.find(x => LD.normTel(x.telefono) === tel);
       if (d) {
         // stessa persona da un'altra campagna: niente doppione, ma sul lead che c'è già si scrive che è tornata (si aggiunge, non si toglie nulla)
         const nota = `Di nuovo da Meta il ${new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', year: 'numeric' }).format(L.created_time ? new Date(L.created_time) : new Date())}${L.campaign_name ? ' · campagna ' + L.campaign_name : ''}`;
-        await db.q(`update leads set info = left(concat_ws(' · ', nullif(info, ''), $2::text), 4000) where id = $1`, [d.id, nota]);
+        // solo sui lead arrivati da Meta (chi l'ha inserito a mano dallo stesso modulo non si tocca)
+        if (d.origine === 'meta') await db.q(`update leads set info = left(concat_ws(' · ', nullif(info, ''), $2::text), 4000) where id = $1`, [d.id, nota]);
         await db.q(`update meta_lead set lead_id = $2, esito = 'doppione' where leadgen_id = $1`, [leadgenId, d.id]); return 'doppione';
       }
     }
