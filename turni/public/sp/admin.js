@@ -963,6 +963,7 @@ async function pianoIncentivi(h){
       <p class="muted small" style="margin:2px 0 12px">${esc(f.ruolo)} · ${esc(f.piano)} — se lasci vuoto vale il valore della figura.</p>
       ${selScheda}
       <label class="f" style="max-width:260px">Netto mensile ${NOTA_NETTO}<input id="piNet" inputmode="decimal" value="${p.nettoMan ?? ''}" placeholder="come la figura: ${esc(f.netto != null ? eurI(f.netto) : f.nettoTesto || '—')}"></label>
+      ${f.netto != null && p.ore && p.ore !== 40 && p.nettoMan == null ? `<p class="muted xs" style="margin:-6px 0 8px">Con ${p.ore} ore a settimana prende <b>${eurI(Math.round(f.netto * p.ore / 40 * 100) / 100)}</b> (il netto della figura è per 40 ore). Se scrivi un netto qui, vale quello.</p>` : ''}
       <h4 style="margin:16px 0 6px">Incentivi</h4>
       <div class="chips" style="margin-bottom:8px"><button class="chip" data-pipers2="0" aria-pressed="${!PI.personali}">Come la figura</button><button class="chip" data-pipers2="1" aria-pressed="${!!PI.personali}">Accordo personale</button></div>
       ${PI.personali ? righeIncentivi(p.regoleMan || f.regole) : `<ul class="small" style="margin:0;padding-left:18px">${f.regole.map(r => `<li><b>${esc(r.testo)}</b> ${NOTA_LORDO} — ${esc(r.tipo === 'manuale' ? 'a mano ogni mese' : r.spiega + ((r.sedi || []).length ? ' · ' + r.sedi.map(x => SEDI_INC[x] || '').filter(Boolean).join(' + ') : ''))}</li>`).join('') || '<li class="muted">Nessun incentivo per questa figura.</li>'}</ul>`}

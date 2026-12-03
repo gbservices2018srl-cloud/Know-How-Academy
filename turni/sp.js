@@ -852,6 +852,9 @@ module.exports = function sp(app, ctx) {
     : require('./lib/pianoExcel').spiega(r);
   const calcolato = r => r.tipo === 'perc' || r.tipo === 'fisso';
   // calcolo di un mese per una persona (senza scrivere nulla tranne l'archivio)
+  // il netto scritto nel piano incentivi vale per 40 ore a settimana: chi ha un contratto con meno (o più) ore lo ha in proporzione
+  const oreProp = ore => ore != null && Number(ore) > 0 && Number(ore) !== 40;
+  const nettoOre = (netto, ore) => oreProp(ore) ? r2(Number(netto) * Number(ore) / 40) : netto;
   async function guadagni(uid, mese, persona, livello, perfRow) {
     // accordi presi con la persona: quelli del piano di crescita, oppure quelli cambiati dall'amministratore (valgono anche nel calcolo)
     const accReg = Array.isArray(perfRow?.regole_man);
@@ -914,6 +917,8 @@ module.exports = function sp(app, ctx) {
     const trimestre = vociT.length ? { voci: vociT, lordo: lordoT, annullati, importo: fineTrim ? r2(Math.max(0, lordoT - annullati)) : 0, maturato: r2(Math.max(0, lordoT - annullati)), fineTrim,
       mesi: trim, fine: meseNome(mesiTrim(mese)[2]) } : null;
     let fisso = perfRow?.fisso_man != null ? Number(perfRow.fisso_man) : livello?.fissoNum ?? null, fissoNota = '';
+    // netto della figura = 40 ore: senza accordo personale si riproporziona alle ore del contratto
+    if (perfRow?.fisso_man == null && fisso != null && oreProp(persona?.ore)) { fisso = nettoOre(fisso, persona.ore); fissoNota = `per ${persona.ore} ore a settimana (su 40)`; }
     const fissoAccordo = fisso;
     const u = ul(mese), bonusMeseNetto = malus ? 0 : bm.totale;
     const dati = {
@@ -983,7 +988,7 @@ module.exports = function sp(app, ctx) {
     const nomiSedi = new Map((await sch.sedi()).map(x => [x.id, x.nome]));
     // la tua situazione: contratto, sede, ore, fisso e variabile (quelli del livello, o quelli scritti dall'amministratore)
     const situazione = { contratto: per?.tipo === 'piva' ? 'Partita IVA' : per?.tipo === 'dip' ? 'CCNL' : '', sedi: (per?.sedi || []).map(x => nomiSedi.get(x)).filter(Boolean), ore: per?.ore ?? null,
-      fisso: rows[0].fisso_man != null ? Number(rows[0].fisso_man) : cur?.fissoNum ?? null, fissoTesto: rows[0].fisso_man != null ? '' : (cur?.fisso || ''), fissoMan: rows[0].fisso_man != null,
+      fisso: rows[0].fisso_man != null ? Number(rows[0].fisso_man) : cur?.fissoNum != null ? nettoOre(cur.fissoNum, per?.ore) : null, fissoTesto: rows[0].fisso_man != null ? '' : (cur?.fisso || ''), fissoMan: rows[0].fisso_man != null,
       variabile: rows[0].variabile_man != null ? rows[0].variabile_man : cur?.variabile || '', variabileMan: rows[0].variabile_man != null };
     const { rows: [ip] } = await q('select valori, il from sp_iprofile where user_id = $1', [uid]);
     return { verificatore: per?.figura === 'RUL' ? 'manager' : 'RUL', iprofile: ip ? { valori: ip.valori, il: ip.il } : null, consigli: require('./lib/consigliIprofile').consigli(ip?.valori), piano: piano.nome, pianoId: piano.id, daExcel, intestazioni: piano.intestazioni, righe, situazione, livello: rows[0].livello_n, ruolo: cur?.ruolo || '', attuale: comp(cur), regole: (await sch.imp('sp_regole')) || '',
@@ -2089,7 +2094,7 @@ module.exports = function sp(app, ctx) {
       const f = l ? figure.find(x => x.id === l.figura_id) : a ? figure.find(x => x.tipo === 'liv' && x.pianoCrescita === a.piano_id && x.n === a.livello_n) : null;
       const row = l || a;
       const propria = a ? figure.find(x => x.tipo === 'liv' && x.pianoCrescita === a.piano_id && x.n === a.livello_n) : null;
-      return { id: p.id, nome: p.nome, sedi: p.sedi, figura: f?.id || null, libero: !!l, propria: propria?.id || null, nettoMan: row?.fisso_man != null ? Number(row.fisso_man) : null,
+      return { id: p.id, nome: p.nome, sedi: p.sedi, ore: p.ore ?? null, figura: f?.id || null, libero: !!l, propria: propria?.id || null, nettoMan: row?.fisso_man != null ? Number(row.fisso_man) : null,
         regoleMan: Array.isArray(row?.regole_man) ? conSpiega(row.regole_man) : null, variabileMan: l ? null : a?.variabile_man || null };
     }).sort((x, y) => x.nome.localeCompare(y.nome, 'it'));
     res.json({ piani: pinc.map(x => ({ id: x.id, nome: x.nome, nascosti: Array.isArray(x.nascosti) ? x.nascosti : [], pianoCrescita: x.piano_id, pianoCrescitaNome: piani.find(pi => pi.id === x.piano_id)?.nome || '' })),
