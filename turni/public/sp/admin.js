@@ -520,9 +520,9 @@ async function aInfo(m){
     <div class="card"><h2>Orari delle sedi</h2><p class="muted small" style="margin-top:-4px">Ogni persona vede solo gli orari delle sedi in cui lavora.</p>
       <div class="chips" id="sediOr">${S2.sedi.map((s, i) => `<button class="chip" data-s="${s.id}" aria-pressed="${i === 0}">${esc(s.nome)}</button>`).join('')}</div>
       <div id="orEd" style="margin-top:14px"></div></div>
-    <div class="card"><h2>Linee aziendali (policy, pilastri valoriali e clinici)</h2><p class="muted small" style="margin-top:-4px">Il personale li legge in Info utili, senza poterli scaricare, stampare o modificare.</p>
-      ${LINEE.map(([t, nome]) => { const ds = S2.docs.filter(d => d.tipo === t);
-      return `<div class="row" style="margin-top:14px"><h3 class="grow" style="margin:0">${nome}</h3><button class="btn small primary" data-carica="${t}">+ Carica</button></div>
+    <div class="card"><div class="row"><h2 class="grow" style="margin:0">Linee aziendali</h2><button class="btn small" id="nuovaSez">+ Nuova sezione</button></div><p class="muted small" style="margin:4px 0 0">Il personale li legge in Info utili, senza poterli scaricare, stampare o modificare.</p>
+      ${LINEE().map(([t, nome]) => { const ds = S2.docs.filter(d => d.tipo === t);
+      return `<div class="row" style="margin-top:14px"><h3 class="grow" style="margin:0">${esc(nome)}</h3>${!ds.length && t.startsWith('l_') ? `<button class="btn small danger" data-togsez="${t}">Togli sezione</button>` : ''}<button class="btn small" data-scrivi="${t}">+ Scrivi</button><button class="btn small primary" data-carica="${t}">+ Carica</button></div>
       <div class="lista" style="margin-top:6px">${ds.length ? ds.map(d => `<div class="li"><span class="grow"><span class="t">${esc(d.titolo)}</span><span class="s">Versione ${d.versione} · ${fmtD(d.caricato)}</span></span>
         <button class="btn small" data-apri="${d.id}">Apri</button><button class="btn small" data-mod="${d.id}">Modifica</button><button class="btn small" data-sost="${d.id}" data-tipo="${t}">Sostituisci</button><button class="btn small danger" data-togli="${d.id}">Togli</button></div>`).join('') : '<p class="muted small" style="margin:0">Nessun documento.</p>'}</div>`; }).join('')}</div>
     <div class="card"><div class="row"><h2 class="grow" style="margin:0">Convenzioni per te</h2><a class="btn small" href="https://appgestione.it/admin" target="_blank" rel="noopener">Gestisci in Gestione accessi → Sedi</a></div>
@@ -556,6 +556,12 @@ async function aInfo(m){
   m.onclick = async e => {
     const cc = e.target.closest('[data-carica]'); if (cc) return scegli(cc.dataset.carica);
     const a = e.target.closest('[data-apri]'), s = e.target.closest('[data-sost]'), t = e.target.closest('[data-togli]'), l = e.target.closest('[data-letture]');
+    if (e.target.closest('#nuovaSez')) { const nome = prompt('Nome della nuova sezione (es. Protocolli di sala)'); if (!nome || !nome.trim()) return;
+      try { await api('POST', '/api/scheda/linee', { nome }); toast('Sezione aggiunta.'); aInfo(m); } catch (x) { toast(x.message); } return; }
+    const ts = e.target.closest('[data-togsez]'); if (ts) { if (!confirm('Togliere questa sezione vuota?')) return;
+      try { await api('DELETE', `/api/scheda/linee/${ts.dataset.togsez}`); aInfo(m); } catch (x) { toast(x.message); } return; }
+    const sc = e.target.closest('[data-scrivi]'); if (sc) { const titolo = prompt('Titolo del documento'); if (!titolo || !titolo.trim()) return;
+      return modificaDoc({ tipo: sc.dataset.scrivi, titolo: titolo.trim(), versione: 0, html: '<p><br></p>', nuovo: true }, () => aInfo(m)); }
     const md = e.target.closest('[data-mod]'); if (md) return modificaDoc(S2.docs.find(d => d.id === md.dataset.mod), () => aInfo(m));
     if (a) apriDocInfo(S2.docs.find(d => d.id === a.dataset.apri));
     if (s) scegli(s.dataset.tipo, s.dataset.sost);
@@ -570,7 +576,7 @@ function modificaDoc(d, dopo){
   const reg = d.tipo === 'regolamento';
   const B = [['formatBlock', 'h3', 'Titolo'], ['formatBlock', 'h4', 'Sottotitolo'], ['formatBlock', 'p', 'Testo'], ['bold', '', '<b>G</b>'], ['italic', '', '<i>C</i>'], ['underline', '', '<u>S</u>'], ['insertUnorderedList', '', '• Elenco'], ['insertOrderedList', '', '1. Elenco'], ['undo', '', '↶']];
   apriViewer({ titolo: d.titolo, versione: d.versione, html: ' ', protetto: false,
-    piede: `<span class="grow muted small">${reg ? 'Salvando, tutti dovranno rileggere e accettare il regolamento.' : `La versione ${d.versione} resta archiviata.`}</span><button class="btn" id="edAnn">Annulla</button><button class="btn primary" id="edSalva">Salva come versione ${reg ? 'nuova' : d.versione + 1}</button>` });
+    piede: `<span class="grow muted small">${d.nuovo ? 'Nuovo documento.' : reg ? 'Salvando, tutti dovranno rileggere e accettare il regolamento.' : `La versione ${d.versione} resta archiviata.`}</span><button class="btn" id="edAnn">Annulla</button><button class="btn primary" id="edSalva">${d.nuovo ? 'Pubblica' : `Salva come versione ${reg ? 'nuova' : d.versione + 1}`}</button>` });
   const box = document.querySelector('#viewer .testoh');
   box.insertAdjacentHTML('beforebegin', `<div class="edbar">${B.map(([c, a, t]) => `<button type="button" data-c="${c}" data-a="${a}" title="${t.replace(/<[^>]+>/g, '')}">${t}</button>`).join('')}</div>`);
   box.classList.add('ed'); box.contentEditable = 'true'; box.innerHTML = d.html || `<p>${esc(d.testo || '')}</p>`;
@@ -581,10 +587,10 @@ function modificaDoc(d, dopo){
   $('#edAnn').onclick = () => { if (box.innerHTML === iniziale || confirm('Uscire senza salvare le modifiche?')) chiudiViewer(); };
   $('#vChiudi').onclick = $('#edAnn').onclick;
   $('#edSalva').onclick = async () => {
-    if (box.innerHTML === iniziale) return toast('Nessuna modifica da salvare.');
+    if (box.innerHTML === iniziale) return toast(d.nuovo ? 'Scrivi il testo del documento.' : 'Nessuna modifica da salvare.');
     if (reg && !confirm('Salvare il regolamento? Tutti dovranno rileggerlo e accettarlo di nuovo.')) return;
     $('#edSalva').disabled = true;
-    try { const r = await api('POST', `/api/scheda/doc/${d.id}/modifica`, { html: box.innerHTML }); chiudiViewer(); toast(`Salvato: versione ${r.versione}.`); dopo && dopo(); }
+    try { const r = d.nuovo ? await api('POST', '/api/scheda/doc/nuovo', { tipo: d.tipo, titolo: d.titolo, html: box.innerHTML }) : await api('POST', `/api/scheda/doc/${d.id}/modifica`, { html: box.innerHTML }); chiudiViewer(); toast(d.nuovo ? 'Documento pubblicato.' : `Salvato: versione ${r.versione}.`); dopo && dopo(); }
     catch (e) { $('#edSalva').disabled = false; toast(e.message); }
   };
   box.focus();

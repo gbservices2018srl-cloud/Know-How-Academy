@@ -41,6 +41,9 @@ module.exports = function scheda(app, { db, needUser, needAdmin, wrap, bad, uplo
   const imp = async k => { await migrate(); const { rows } = await db.q('select v from sch_impostazioni where k = $1', [k]); return rows[0] ? rows[0].v : null; };
   const setImp = async (k, v) => { await migrate(); await db.q('insert into sch_impostazioni (k, v) values ($1,$2) on conflict (k) do update set v = excluded.v', [k, JSON.stringify(v)]); };
   const isAdmin = u => u?.role === 'admin';
+  // sezioni delle linee aziendali: le tre di base più quelle aggiunte dall'amministratore
+  const LINEE_BASE = [['policy', 'Policy'], ['valori', 'Pilastri valoriali'], ['clinici', 'Pilastri clinici']];
+  const linee = async () => [...LINEE_BASE, ...((await imp('linee_extra')) || []).map(x => [x.t, x.nome])];
 
   // persona del pannello accessi (nome, figura) a partire dall'utente locale di Turni
   async function persona(u) {
@@ -95,6 +98,7 @@ module.exports = function scheda(app, { db, needUser, needAdmin, wrap, bad, uplo
       convenzioni: (await store.convenzioni(admin ? null : mieSedi, me.contratto).catch(() => [])).map(c => ({ id: c.id, titolo: c.titolo, descrizione: c.descrizione, link: c.link, sedi: c.sedi, per: c.per, qr: c.qr || '' })),
       contatti: (await store.contattiUtili(admin ? null : mieSedi).catch(() => [])).map(c => ({ id: c.id, riferimento: c.riferimento, ruolo: c.ruolo || '', email: c.email, telefono: c.telefono, sedi: c.sedi })),
       attiva: !!(await imp('attiva')),
+      linee: await linee(),
     };
     if (admin) {
       out.tutteSedi = ss.map(s => ({ id: s.id, nome: s.nome, sigla: s.sigla }));
@@ -185,8 +189,8 @@ module.exports = function scheda(app, { db, needUser, needAdmin, wrap, bad, uplo
   }));
   // documenti: policy (anche più di una) e regolamento (una versione attiva per volta)
   app.post('/api/scheda/doc', needAdmin, upload.single('file'), wrap(async (req, res) => {
-    // Linee aziendali: policy, pilastri valoriali, pilastri clinici (più documenti per sezione)
-    const f = req.file, tipo = ['regolamento', 'policy', 'valori', 'clinici'].includes(req.body.tipo) ? req.body.tipo : 'policy';
+    // Linee aziendali: policy, pilastri valoriali, pilastri clinici e le sezioni aggiunte (più documenti per sezione)
+    const f = req.file, tipo = req.body.tipo === 'regolamento' || (await linee()).some(([t]) => t === req.body.tipo) ? req.body.tipo : 'policy';
     if (!f) return bad(res, 400, 'Scegli un file PDF o Word.');
     const nome = f.originalname || 'documento';
     const pdf = /pdf$/i.test(f.mimetype) || /\.pdf$/i.test(nome), docx = /\.docx$/i.test(nome);
@@ -211,6 +215,37 @@ module.exports = function scheda(app, { db, needUser, needAdmin, wrap, bad, uplo
     await db.q(`insert into sch_doc (id, tipo, titolo, versione, mansioni, file, file_nome, file_mime, testo, html, caricato_da) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [id, tipo, titolo, versione, JSON.stringify(mans), f.buffer, nome, pdf ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', testo.slice(0, 500000), html, req.user.sso_id]);
     res.json({ id, versione });
+  }));
+  // nuova sezione delle linee aziendali (es. «Protocolli di sala»)
+  app.post('/api/scheda/linee', needAdmin, wrap(async (req, res) => {
+    const nome = String(req.body.nome || '').trim().slice(0, 80);
+    if (!nome) return bad(res, 400, 'Scrivi il nome della sezione.');
+    const tutte = await linee();
+    if (tutte.some(([, n]) => n.toLowerCase() === nome.toLowerCase())) return bad(res, 400, 'C\'è già una sezione con questo nome.');
+    const extra = (await imp('linee_extra')) || [];
+    extra.push({ t: 'l_' + db.newId().slice(0, 8), nome });
+    await setImp('linee_extra', extra);
+    res.json({ ok: true });
+  }));
+  // togliere una sezione aggiunta: solo se non ha documenti visibili (i documenti non si cancellano mai)
+  app.delete('/api/scheda/linee/:t', needAdmin, wrap(async (req, res) => {
+    const extra = (await imp('linee_extra')) || [];
+    if (!extra.some(x => x.t === req.params.t)) return bad(res, 400, 'Le sezioni di base non si tolgono.');
+    const { rows } = await db.q('select 1 from sch_doc where tipo = $1 and attivo limit 1', [req.params.t]);
+    if (rows.length) return bad(res, 400, 'Prima togli i documenti della sezione.');
+    await setImp('linee_extra', extra.filter(x => x.t !== req.params.t));
+    res.json({ ok: true });
+  }));
+  // documento scritto direttamente nell'app (senza file)
+  app.post('/api/scheda/doc/nuovo', needAdmin, wrap(async (req, res) => {
+    await migrate();
+    if (!(await linee()).some(([t]) => t === req.body.tipo)) return bad(res, 400, 'Sezione non valida.');
+    const titolo = String(req.body.titolo || '').trim().slice(0, 160); if (!titolo) return bad(res, 400, 'Scrivi il titolo.');
+    const html = pulisciHtml(req.body.html), testo = htmlTesto(html);
+    if (!testo.trim()) return bad(res, 400, 'Il documento è vuoto.');
+    const id = db.newId();
+    await db.q(`insert into sch_doc (id, tipo, titolo, versione, testo, html, caricato_da) values ($1,$2,$3,1,$4,$5,$6)`, [id, req.body.tipo, titolo, testo.slice(0, 500000), html, req.user.sso_id]);
+    res.json({ id, versione: 1 });
   }));
   // modifica nell'app: ogni salvataggio è una nuova versione, quella di prima resta archiviata (non si cancella).
   // Regolamento: nuova versione = tutti devono rileggerlo e accettarlo di nuovo.
