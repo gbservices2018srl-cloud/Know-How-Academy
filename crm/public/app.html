@@ -775,10 +775,8 @@ const fDT = iso => { if (!iso) return ''; const d = new Date(iso); return d.toLo
 const lavTag = r => { const l = r.lavoro || {}; if (LAV[l.stato]) return `<span class="lst ${LAV[l.stato][1]}">${LAV[l.stato][2]}</span>`;
   if (l.stato === 'pausa') return `<span class="lst p">6 chiamate: riprendi il ${fD(l.riprendi.slice(0, 10))}</span>`; return ''; };
 const waLink = tel => { let d = String(tel || '').replace(/\D/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.length <= 10) d = '39' + d; return 'https://wa.me/' + d; };
-// nome mostrato del lead: cognome e nome, senza ripetizioni (file Excel con nome e cognome in tutte e due le colonne)
-const nomeLead = r => { let w = `${r.cognome || ''} ${r.nome || ''}`.replace(/^[\s\-–.]+/, '').trim().split(/\s+/).filter(Boolean);
-  const h = w.length / 2; if (w.length > 1 && w.length % 2 === 0 && w.slice(0, h).join(' ') === w.slice(h).join(' ')) w = w.slice(0, h);
-  return w.join(' ') || '(senza nome)'; };
+// nome mostrato del lead: cognome e nome, come sono salvati
+const nomeLead = r => `${r.cognome || ''} ${r.nome || ''}`.trim();
 const nuovoLead = () => ({ nome: '', cognome: '', telefono: '', marketing: '', dataLead: S.st.oggi, info: '' });
 async function vLead() {
   if (!LE.nuovo) LE.nuovo = nuovoLead();
