@@ -703,13 +703,21 @@ function lettiDa(p){
   const letti = pers.filter(u => S.letture.some(l => l.u === u.id && l.p === p.id && new Date(l.t) >= agg));
   return { pers, letti };
 }
+let cmSel = new Set(), cmCart = null;
 function renderContenitore(v){
   const cart = ['Tutte', ...new Set([...S.prot.map(p => p.cartella), ...(S.cartelle || [])])];
   const list = S.prot.filter(p => filtroCart === 'Tutte' || p.cartella === filtroCart);
+  // mansioni della cartella: quelle salvate per la cartella, altrimenti quelle che hanno tutti i suoi protocolli
+  if (cmCart !== filtroCart) { cmCart = filtroCart; const sal = (S.cartMans || {})[filtroCart];
+    cmSel = new Set(sal || (list.length ? (list[0].mansioni || []).filter(m => list.every(p => (p.mansioni || []).includes(m))) : [])); }
   const daRiad = S.prot.filter(p => !p.conforme).length, daAppr = S.prot.filter(p => p.daApprovare).length;
   v.innerHTML = `<div class="page-h"><h2>Contenitore protocolli</h2><button class="btn" data-nuovo>+ Scrivi protocollo</button><label class="btn" style="position:relative">+ Carica cartella<input type="file" webkitdirectory multiple data-file style="position:absolute;inset:0;opacity:0;cursor:pointer"></label><label class="btn primary" style="position:relative">+ Carica file e riadegua<input type="file" multiple accept=".pdf,.docx,.txt,.md" data-file style="position:absolute;inset:0;opacity:0;cursor:pointer"></label></div>
     <p class="sub">Ogni file caricato viene riscritto nel modello che hai impostato in “Modello e guida”: controlli e approvi prima di pubblicarlo.${daAppr ? ` <b>${daAppr} da approvare</b>: aprili con «Modifica», controlla e salva.` : ''}${daRiad ? ` <b>${daRiad} protocolli</b> sono da riadeguare al modello.` : ''}</p>
     <div class="chips">${cart.map(c => `<button class="chip ${filtroCart === c ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+    ${filtroCart !== 'Tutte' ? `<div class="card" style="padding:14px 16px;margin-bottom:12px"><b>Condividi tutta la cartella «${esc(filtroCart)}» con:</b>
+      <div class="chips" id="cmans" style="margin:8px 0">${S.figure.map(f => `<button class="chip ${cmSel.has(f.id) ? 'on' : ''}" data-cm="${esc(f.id)}">${esc(f.id)}</button>`).join('')}</div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn primary small" data-cmsalva>Condividi i ${list.length} protocolli</button>
+      <span class="muted" style="font-size:13px">Vale anche per i protocolli che metterai dopo in questa cartella.${list.some(p => p.daApprovare) ? ' Quelli «Da approvare» si vedono solo dopo averli approvati.' : ''}</span></div></div>` : ''}
     <div class="card scroll" style="padding:4px 0"><table class="tbl"><thead><tr><th>Protocollo</th><th>Cartella</th><th>Mansioni</th><th>Modello</th><th>Aggiornato</th><th>Letto da</th><th></th></tr></thead><tbody>
     ${list.map(p => { const L = lettiDa(p); return `<tr><td><button class="btn small" style="border:0;padding:0;background:none;font-weight:700;text-align:left;white-space:normal" data-apri="${p.id}">${esc(p.titolo)}</button></td><td>${esc(p.cartella)}</td>
       <td style="font-size:13px">${(p.mansioni || []).map(esc).join(', ') || '<span class="muted">nessuna</span>'}</td><td>${p.offline ? '<span class="tag warn">Modificato offline</span>' : p.daApprovare ? '<span class="tag warn">Da approvare</span>' : `<span class="tag ${p.conforme ? 'ok' : 'warn'}">${p.conforme ? 'Conforme' : 'Da riadeguare'}</span>`}</td>
@@ -718,6 +726,12 @@ function renderContenitore(v){
     </tbody></table></div>`;
   v.onclick = async e => {
     const c = e.target.closest('[data-c]'); if (c) { filtroCart = c.dataset.c; render(); return; }
+    const cm = e.target.closest('[data-cm]'); if (cm) { cmSel.has(cm.dataset.cm) ? cmSel.delete(cm.dataset.cm) : cmSel.add(cm.dataset.cm); cm.classList.toggle('on'); return; }
+    const cs = e.target.closest('[data-cmsalva]');
+    if (cs) { cs.disabled = true;
+      try { const j = await api('PUT', '/api/p/cartella/mansioni', { cartella: filtroCart, mansioni: [...cmSel] }); cmCart = null;
+        toast(cmSel.size ? `Cartella condivisa: ${j.n} protocolli visibili a ${[...cmSel].join(', ')}.` : `Cartella non più condivisa (${j.n} protocolli).`); await refresh(); }
+      catch (err) { cs.disabled = false; toast(err.message); } return; }
     if (e.target.closest('[data-nuovo]')) editor(null);
     const a = e.target.closest('[data-apri]'); if (a) apriProt(a.dataset.apri);
     const m = e.target.closest('[data-mod]'); if (m) editor(S.prot.find(p => p.id === m.dataset.mod));
