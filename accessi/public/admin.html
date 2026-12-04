@@ -216,6 +216,7 @@ dialog form{padding:22px;display:flex;flex-direction:column;gap:14px}
     <select id="fruolo" class="search" aria-label="Filtra per ruolo" style="flex:0 1 220px"><option value="">Tutti i ruoli</option></select>
     <input class="search" id="q" type="search" placeholder="Cerca nome o email" aria-label="Cerca">
     <span class="grow"></span>
+    <button class="btn" id="xIban" title="Excel con cognome, nome, etichetta e IBAN delle persone attive">Scarica IBAN</button>
     <button class="btn primary" id="add">+ Nuovo utente</button>
   </div>
   <section id="setupBox" hidden></section>
@@ -374,6 +375,7 @@ function etiSezione() {
     catch (err) { b.disabled = false; toast(err.message); }
   };
 }
+$('#xIban').onclick = () => { if (confirm('Scaricare l\'Excel con gli IBAN di tutte le persone attive? Contiene dati riservati: conservalo con cura.')) location.href = '/api/admin/export/iban'; };
 function render() {
   counts(); etiSezione();
   document.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === filter));

@@ -365,6 +365,33 @@ app.get('/api/admin/users/:id/iban', needAdmin, wrap(async (req, res) => {
   res.json({ iban: u.iban_cifrato ? profilo.decifra(u.iban_cifrato) : '' });
 }));
 
+// amministratore: Excel con nome, cognome, etichetta e IBAN delle persone attive (generato qui, senza passare da altri servizi)
+const xmlEsc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+async function xlsxSemplice(titoli, righe, nomeFoglio) {
+  const JSZip = require('jszip'), z = new JSZip();
+  const col = i => String.fromCharCode(65 + i);
+  const cella = (v, r, c, st) => `<c r="${col(c)}${r}" t="inlineStr"${st ? ' s="1"' : ''}><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
+  const rows = [titoli, ...righe].map((r, i) => `<row r="${i + 1}">${r.map((v, c) => cella(v, i + 1, c, i === 0)).join('')}</row>`).join('');
+  z.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>');
+  z.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+  z.file('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${xmlEsc(nomeFoglio)}" sheetId="1" r:id="rId1"/></sheets></workbook>`);
+  z.file('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+  z.file('xl/styles.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf/><xf fontId="1" applyFont="1"/></cellXfs></styleSheet>');
+  const larg = titoli.map((t, i) => Math.min(45, Math.max(t.length, ...righe.map(r => String(r[i] ?? '').length)) + 2));
+  z.file('xl/worksheets/sheet1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${larg.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows}</sheetData></worksheet>`);
+  return z.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+app.get('/api/admin/export/iban', needAdmin, wrap(async (req, res) => {
+  const { rows } = await store.q(`select first_name, last_name, figura, iban_cifrato from users where status = 'active' order by lower(last_name), lower(first_name)`);
+  const nomeFig = id => (store.FIGURE.find(f => f.id === id) || {}).nome || '';
+  const righe = rows.map(u => [u.last_name || '', u.first_name || '', nomeFig(u.figura), u.iban_cifrato ? (profilo.decifra(u.iban_cifrato) || 'non leggibile') : '']);
+  const buf = await xlsxSemplice(['Cognome', 'Nome', 'Etichetta', 'IBAN'], righe, 'IBAN');
+  // nel registro solo chi l'ha scaricato e quante righe (mai i dati)
+  console.log(`Accessi: Excel IBAN scaricato da ${fullName(req.user)} (${righe.length} persone, ${righe.filter(r => r[3]).length} con IBAN)`);
+  res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="IBAN-persone-${new Date().toISOString().slice(0, 10)}.xlsx"`, 'Cache-Control': 'no-store' });
+  res.send(buf);
+}));
+
 /* ---------- registrazione ---------- */
 app.get('/api/figure', (req, res) => res.json({ figure: store.FIGURE.filter(f => !f.ritirata) }));
 // etichette per tutte le pagine della suite (stessa scritta ovunque): <script src="/etichette.js"> → eti('Medico') = 'MEDICO'
