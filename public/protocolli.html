@@ -765,7 +765,7 @@ function editor(p, bozza){
       ${bozza ? `<div style="flex:1 1 320px;display:flex;flex-direction:column;gap:6px"><span class="eyebrow">Testo originale${bozza.nomeFile ? ' · ' + esc(bozza.nomeFile) : ''}</span><div class="note" style="white-space:pre-line;max-height:70vh;overflow:auto;font-size:13.5px;line-height:1.55">${esc(bozza.originale || '')}</div></div>` : ''}
       <div style="flex:2 1 420px;display:flex;flex-direction:column;gap:12px">
         <label class="f">Titolo<input class="inp" data-tit value="${esc(titolo0)}"></label>
-        <label class="f">Cartella<input class="inp" data-cart list="cartl" value="${esc(p ? p.cartella : 'Generale')}"><datalist id="cartl">${cartelle.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
+        <label class="f">Cartella<select class="inp" data-cart>${[...new Set(['Generale', ...cartelle, p ? p.cartella : 'Generale'])].sort((a, b) => a.localeCompare(b, 'it')).map(c => `<option value="${esc(c)}"${c === (p ? p.cartella : 'Generale') ? ' selected' : ''}>${esc(c)}</option>`).join('')}<option value="__nuova">+ Nuova cartella…</option></select></label>
         <div class="sezs"></div>
         <div class="row"><select class="inp" data-addsel style="width:auto">${mod.map(s => `<option>${esc(s.nome)}</option>`).join('')}<option value="">Altra sezione…</option></select><button class="btn small" data-addsez>+ Aggiungi sezione</button></div>
         <div><span class="eyebrow">Mansioni che lo vedono</span><div class="chips mans" style="margin-top:8px"></div></div>
@@ -818,6 +818,15 @@ function editor(p, bozza){
     ta.dispatchEvent(new Event('input', { bubbles: true }));
   });
   l.addEventListener('input', e => { const h = e.target.dataset.h, t = e.target.dataset.t; if (h !== undefined) sez[+h].h = e.target.value; if (t !== undefined) { rinumera(e.target); sez[+t].t = e.target.value; } });
+  // cartella: si sceglie dall'elenco; «+ Nuova cartella…» chiede il nome e la aggiunge
+  const selC = l.querySelector('[data-cart]'); let cartPrima = selC.value;
+  selC.addEventListener('change', () => {
+    if (selC.value !== '__nuova') { cartPrima = selC.value; return; }
+    const n = (prompt('Nome della nuova cartella') || '').trim().slice(0, 80);
+    if (!n) { selC.value = cartPrima; return; }
+    if (![...selC.options].some(o => o.value === n)) selC.add(new Option(n, n), selC.options[selC.options.length - 1]);
+    selC.value = cartPrima = n;
+  });
   l.addEventListener('click', async e => {
     const m = e.target.closest('[data-m]'); if (m) { mans.has(m.dataset.m) ? mans.delete(m.dataset.m) : mans.add(m.dataset.m); drawSez(); }
     const up = e.target.closest('[data-up]'); if (up && +up.dataset.up > 0) { const i = +up.dataset.up; [sez[i - 1], sez[i]] = [sez[i], sez[i - 1]]; drawSez(); }

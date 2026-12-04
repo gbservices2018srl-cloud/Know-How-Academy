@@ -919,40 +919,7 @@ async function semi() {
     console.log(`CRM: setter di Gestione lead impostati: ${n} su 2.`);
   }
 }
-// Una volta sola (richiesta di Giancarlo, 04/12/2026): i 23 lead ORALPRO messi in archivio la mattina tornano in Gestione lead,
-// uguali a prima (stesso id, stessi dati). Niente doppioni: se c'è già un lead con lo stesso id o lo stesso telefono, quello non si rimette.
-// La riga d'archivio resta, con la nota «rimesso in lista».
-async function ripristinaOralpro() {
-  if ((await imp('_ripristino_oralpro_2026_12_04'))) return;
-  const client = await db.pool.connect();
-  try {
-    await client.query('begin');
-    const { rows } = await client.query(`select id, dati from leads_cancellati where cancellato_da = 'Archivio ORALPRO del 01/12 (Giancarlo)'`);
-    let rimessi = 0, doppi = 0;
-    for (const r of rows) {
-      const tel = LD.normTel(r.dati.telefono || '');
-      const { rows: c } = await client.query(`select telefono from leads where id = $1 or (length($2) >= 6 and right(regexp_replace(telefono, '\\D', '', 'g'), 9) = right($2, 9))`, [r.id, tel]);
-      if (c.length) { doppi++; continue; }
-      await client.query(`insert into leads select * from jsonb_populate_record(null::leads, $1::jsonb)`, [r.dati]);
-      await client.query(`update leads_cancellati set cancellato_da = cancellato_da || ' · rimesso in lista il 04/12' where id = $1`, [r.id]);
-      rimessi++;
-    }
-    await client.query(`insert into impostazioni (k, v) values ('_ripristino_oralpro_2026_12_04', 'true') on conflict (k) do update set v = excluded.v`);
-    await client.query('commit');
-    console.log(`CRM: lead ORALPRO rimessi in lista ${rimessi} su ${rows.length}${doppi ? ` (${doppi} non rimessi perché già presenti)` : ''}`);
-  } catch (e) { await client.query('rollback').catch(() => {}); throw e; } finally { client.release(); }
-}
-// SOLO NUMERI nel registro (nessuna modifica): dove sono i lead ORALPRO (in lista per esito e stato, in archivio per chi li ha tolti)
-async function contaOralpro() {
-  const { rows } = await db.q(`select esito, chiamate, ultima_chiamata, creato_il, marketing, to_char(creato_il at time zone 'Europe/Rome', 'YYYY-MM-DD') as giorno, origine from leads where upper(marketing) like '%ORAL%'`);
-  const g = {};
-  for (const r of rows) { const k = `${r.giorno} ${r.origine} ${r.esito} ${LD.statoLavoro(r).stato}${r.chiamate ? ' chiamato' : ''}`; g[k] = (g[k] || 0) + 1; }
-  console.log(`CRM ORALPRO in lista: ${rows.length} · ${JSON.stringify(g)}`);
-  const { rows: a } = await db.q(`select cancellato_da, to_char(cancellato_il at time zone 'Europe/Rome', 'YYYY-MM-DD HH24:MI') as quando, count(*)::int as n from leads_cancellati
-    where upper(dati->>'marketing') like '%ORAL%' group by 1, 2 order by 2`);
-  console.log(`CRM ORALPRO in archivio: ${JSON.stringify(a)}`);
-}
-async function start() { await db.migrate(); ripristinaOralpro().then(contaOralpro).catch(e => console.warn('CRM: ripristino ORALPRO non riuscito:', e.message)); await semi().catch(e => console.warn('CRM: impostazioni iniziali non riuscite:', e.message));
+async function start() { await db.migrate(); await semi().catch(e => console.warn('CRM: impostazioni iniziali non riuscite:', e.message));
   assegnaMedici().then(n => n && console.log(`CRM: medici registrati collegati a ${n} righe del vecchio foglio.`)).catch(e => console.warn('CRM: assegnazione medici non riuscita:', e.message)); attivaCommerciali().catch(async e => {
   console.warn('CRM: attivazione commerciali non riuscita (si riprova al prossimo avvio):', e.message);
   await db.q(`delete from impostazioni where k = '_attiva_rap_rul_2026_11'`).catch(() => {});
