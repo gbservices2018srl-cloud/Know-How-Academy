@@ -60,7 +60,7 @@ async function aggiornaMese(anno, mese, finoA) {
       if (!site) throw new Error('scegli a quale sede del consuntivo va');
       const noti = (await q('select operatore from suite.alfadocs_poli_op where slug = $1 and sede = $2', [SLUG, sede])).rows.map(r => r.operatore);
       const t0 = Date.now(); console.log(`AlfaDocs → Consuntivo: ${chiaveMese} · ${sede} · inizio`);
-      const r = await AD.calcola(AD.chiaveDi(sede), da, a, f => { stato.fase = f; }, noti);
+      const r = await AD.calcola(AD.chiaveDi(sede), da, a, f => { stato.fase = f; }, noti, sede);
       console.log(`AlfaDocs → Consuntivo: ${chiaveMese} · ${sede} · fatto in ${Math.round((Date.now() - t0) / 1000)} s (${r.pazienti} pazienti, ${r.piani} piani di cura, ${r.prestazioni} prestazioni eseguite)`);
       // nel Consuntivo il «fatturato» è il fatturato NETTO delle fatture (non gli incassi); la polispecialistica è tolta e va nella sua sede
       daScrivere.push({ sede, siteId: site.id, incassato: r.fatturato, produzione: r.produzione, prestazioni: r.prestazioni });
