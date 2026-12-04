@@ -578,19 +578,26 @@ function modificaDoc(d, dopo){
   apriViewer({ titolo: d.titolo, versione: d.versione, html: ' ', protetto: false,
     piede: `<span class="grow muted small">${d.nuovo ? 'Nuovo documento.' : reg ? 'Salvando, tutti dovranno rileggere e accettare il regolamento.' : `La versione ${d.versione} resta archiviata.`}</span><button class="btn" id="edAnn">Annulla</button><button class="btn primary" id="edSalva">${d.nuovo ? 'Pubblica' : `Salva come versione ${reg ? 'nuova' : d.versione + 1}`}</button>` });
   const box = document.querySelector('#viewer .testoh');
-  box.insertAdjacentHTML('beforebegin', `<div class="edbar">${B.map(([c, a, t]) => `<button type="button" data-c="${c}" data-a="${a}" title="${t.replace(/<[^>]+>/g, '')}">${t}</button>`).join('')}</div>`);
+  box.insertAdjacentHTML('beforebegin', `<label class="f" style="margin-bottom:12px">Titolo<input type="text" id="edTit" maxlength="160" style="user-select:text;-webkit-user-select:text" value="${esc(d.titolo)}"></label><div class="edbar">${B.map(([c, a, t]) => `<button type="button" data-c="${c}" data-a="${a}" title="${t.replace(/<[^>]+>/g, '')}">${t}</button>`).join('')}</div>`);
   box.classList.add('ed'); box.contentEditable = 'true'; box.innerHTML = d.html || `<p>${esc(d.testo || '')}</p>`;
   document.querySelectorAll('#viewer .edbar button').forEach(b => b.onmousedown = e => { e.preventDefault(); document.execCommand(b.dataset.c, false, b.dataset.a || null); });
   // incollato: solo il testo (niente formattazioni strane da altri programmi)
   box.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, (e.clipboardData || window.clipboardData).getData('text/plain')); });
   const iniziale = box.innerHTML;
-  $('#edAnn').onclick = () => { if (box.innerHTML === iniziale || confirm('Uscire senza salvare le modifiche?')) chiudiViewer(); };
+  $('#edAnn').onclick = () => { if ((box.innerHTML === iniziale && $('#edTit').value.trim() === d.titolo) || confirm('Uscire senza salvare le modifiche?')) chiudiViewer(); };
   $('#vChiudi').onclick = $('#edAnn').onclick;
   $('#edSalva').onclick = async () => {
+    const titolo = $('#edTit').value.trim();
+    if (!titolo) return toast('Scrivi il titolo.');
+    // cambiato solo il titolo: si aggiorna senza nuova versione (il regolamento non va riaccettato)
+    if (!d.nuovo && box.innerHTML === iniziale && titolo !== d.titolo) {
+      try { await api('PUT', `/api/scheda/doc/${d.id}`, { titolo }); chiudiViewer(); toast('Titolo cambiato.'); dopo && dopo(); } catch (e) { toast(e.message); }
+      return;
+    }
     if (box.innerHTML === iniziale) return toast(d.nuovo ? 'Scrivi il testo del documento.' : 'Nessuna modifica da salvare.');
     if (reg && !confirm('Salvare il regolamento? Tutti dovranno rileggerlo e accettarlo di nuovo.')) return;
     $('#edSalva').disabled = true;
-    try { const r = d.nuovo ? await api('POST', '/api/scheda/doc/nuovo', { tipo: d.tipo, titolo: d.titolo, html: box.innerHTML }) : await api('POST', `/api/scheda/doc/${d.id}/modifica`, { html: box.innerHTML }); chiudiViewer(); toast(d.nuovo ? 'Documento pubblicato.' : `Salvato: versione ${r.versione}.`); dopo && dopo(); }
+    try { const r = d.nuovo ? await api('POST', '/api/scheda/doc/nuovo', { tipo: d.tipo, titolo, html: box.innerHTML }) : await api('POST', `/api/scheda/doc/${d.id}/modifica`, { titolo, html: box.innerHTML }); chiudiViewer(); toast(d.nuovo ? 'Documento pubblicato.' : `Salvato: versione ${r.versione}.`); dopo && dopo(); }
     catch (e) { $('#edSalva').disabled = false; toast(e.message); }
   };
   box.focus();
