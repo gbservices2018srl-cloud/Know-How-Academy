@@ -816,9 +816,29 @@ app.post('/api/meta/recupera', needUser, need('liste'), wrap(async (req, res) =>
   const giorni = Math.min(30, Math.max(1, parseInt(req.body.giorni, 10) || 7));
   res.json({ ok: true, ...(await recuperaMeta(giorni)) });
 }));
+// lead di Meta entrati senza nome (campo del modulo non riconosciuto): si rilegge il lead da Meta e si scrive il nome.
+// Si riempiono solo nome e cognome vuoti: niente altro si tocca.
+async function completaNomiMeta() {
+  const { rows } = await db.q(`select m.leadgen_id, m.pagina, l.id from meta_lead m join leads l on l.id = m.lead_id
+    where l.origine = 'meta' and coalesce(l.nome, '') = '' and coalesce(l.cognome, '') = '' limit 300`);
+  let n = 0;
+  for (const r of rows) {
+    try {
+      const token = META.chiavePagina(r.pagina); if (!token) continue;
+      const f = META.campi((await META.leggiLead(r.leadgen_id, token)).field_data);
+      if (!f.nome && !f.cognome) continue;
+      const { rowCount } = await db.q(`update leads set nome = $2, cognome = $3 where id = $1 and coalesce(nome, '') = '' and coalesce(cognome, '') = ''`,
+        [r.id, str(f.nome, 80).toUpperCase(), str(f.cognome, 80).toUpperCase()]);
+      n += rowCount;
+    } catch (e) { console.warn('CRM Meta, nome del lead:', e.message); }
+  }
+  if (n) console.log(`CRM Meta: scritto il nome su ${n} lead arrivati senza`);
+}
+setTimeout(() => { if (META.configurato()) completaNomiMeta().catch(e => console.warn('CRM Meta, nomi:', e.message)); }, 90e3).unref();
 // rete di sicurezza: ogni ora si ripassano i lead degli ultimi 3 giorni (se un avviso di Meta si è perso, il lead entra lo stesso)
 setInterval(() => {
   if (!META.configurato()) return;
+  completaNomiMeta().catch(e => console.warn('CRM Meta, nomi:', e.message));
   recuperaMeta(3).then(c => { if (c.inserito || c.errori) console.log(`CRM Meta, controllo orario: ${c.inserito} lead recuperati${c.errori ? `, ${c.errori} errori` : ''}`); })
     .catch(e => console.warn('CRM Meta, controllo orario:', e.message));
 }, 60 * 60000).unref();

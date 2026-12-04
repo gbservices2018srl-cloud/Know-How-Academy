@@ -775,6 +775,10 @@ const fDT = iso => { if (!iso) return ''; const d = new Date(iso); return d.toLo
 const lavTag = r => { const l = r.lavoro || {}; if (LAV[l.stato]) return `<span class="lst ${LAV[l.stato][1]}">${LAV[l.stato][2]}</span>`;
   if (l.stato === 'pausa') return `<span class="lst p">6 chiamate: riprendi il ${fD(l.riprendi.slice(0, 10))}</span>`; return ''; };
 const waLink = tel => { let d = String(tel || '').replace(/\D/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.length <= 10) d = '39' + d; return 'https://wa.me/' + d; };
+// nome mostrato del lead: cognome e nome, senza ripetizioni (file Excel con nome e cognome in tutte e due le colonne)
+const nomeLead = r => { let w = `${r.cognome || ''} ${r.nome || ''}`.replace(/^[\s\-–.]+/, '').trim().split(/\s+/).filter(Boolean);
+  const h = w.length / 2; if (w.length > 1 && w.length % 2 === 0 && w.slice(0, h).join(' ') === w.slice(h).join(' ')) w = w.slice(0, h);
+  return w.join(' ') || '(senza nome)'; };
 const nuovoLead = () => ({ nome: '', cognome: '', telefono: '', marketing: '', dataLead: S.st.oggi, info: '' });
 async function vLead() {
   if (!LE.nuovo) LE.nuovo = nuovoLead();
@@ -818,7 +822,7 @@ function drawLead(full) {
   const vis = rows.slice(0, LE.quanti);
   $('#l-out').innerHTML = `<div class="tot"><span><b>${rows.length.toLocaleString('it-IT')}</b> lead</span><span>Da chiamare <b>${cnt('DA CHIAMARE')}</b></span><span>Appuntamenti <b>${cnt('APPUNTAMENTO FISSATO')}</b></span><span>Da richiamare <b>${cnt('DA RICHIAMARE')}</b></span><span>Non risponde <b>${cnt('NON RISPONDE')}</b></span><span style="color:var(--danger)">Da lavorare <b>${cntL('fermo', 'settima')}</b></span><span>In pausa <b>${cntL('pausa')}</b></span><span style="color:#7c4dbe">Esauriti <b>${cntL('esaurito')}</b></span></div>
   ${rows.length ? `<div class="card tw"><table class="t"><thead><tr><th>Lead</th><th>Telefono</th><th>Canale</th><th>Arrivato il</th><th>Esito chiamata</th><th>Chiamate</th><th>Fissato il</th><th>Appuntamento</th><th>Setter</th><th>Note</th></tr></thead><tbody>
-    ${vis.map(r => `<tr class="${LAV[r.lavoro?.stato]?.[0] || ES_LEAD_CL[r.esito] || ''}"><td><button class="edr" data-lmod="${esc(r.id)}" title="Modifica il lead"><b>${esc(r.cognome)} ${esc(r.nome)}</b><span class="pen">✎</span>${r.info ? `<span class="amb" style="white-space:normal;max-width:260px">${esc(r.info.slice(0, 90))}${r.info.length > 90 ? '…' : ''}</span>` : ''}</button>${lavTag(r) ? `<div>${lavTag(r)}</div>` : ''}</td>
+    ${vis.map(r => `<tr class="${LAV[r.lavoro?.stato]?.[0] || ES_LEAD_CL[r.esito] || ''}"><td><button class="edr" data-lmod="${esc(r.id)}" title="Modifica il lead"><b>${esc(nomeLead(r))}</b><span class="pen">✎</span>${r.info ? `<span class="amb" style="white-space:normal;max-width:260px">${esc(r.info.slice(0, 90))}${r.info.length > 90 ? '…' : ''}</span>` : ''}</button>${lavTag(r) ? `<div>${lavTag(r)}</div>` : ''}</td>
       <td><a href="tel:${esc(r.telefono.replace(/[^\d+]/g, ''))}" style="color:var(--accent);font-weight:600">${esc(r.telefono)}</a><br><a href="${esc(waLink(r.telefono))}" target="_blank" rel="noopener" style="font-size:12px;color:#1f8f4e;font-weight:600">WhatsApp</a></td><td>${esc(r.marketing)}</td><td>${fD(r.data_lead)}</td>
       <td><select class="es" data-lset="esito" data-id="${esc(r.id)}" aria-label="Esito chiamata">${d.esiti.map(e => opt(e, e, e === r.esito)).join('')}</select></td>
       <td><div class="chm"><span><b>${r.chiamate || 0}</b>${r.ultima_chiamata ? `<small>ultima ${fDT(r.ultima_chiamata)}</small>` : '<small>mai chiamato</small>'}</span><button class="btn sm" type="button" data-lchiama="${esc(r.id)}" title="Segna una chiamata con l'esito attuale">📞 Chiamato</button></div></td>
@@ -883,7 +887,7 @@ document.addEventListener('click', async e => {
   const n = e.target.closest('[data-lnota]');
   if (n) {
     const r = leadRiga(n.dataset.lnota), d = $('#dlg');
-    d.innerHTML = `<form method="dialog"><div class="db"><h3 style="margin-bottom:4px">${esc(r.cognome)} ${esc(r.nome)}</h3><p class="muted" style="margin:0 0 10px">${esc(r.telefono)} · ${esc(r.esito)}</p>
+    d.innerHTML = `<form method="dialog"><div class="db"><h3 style="margin-bottom:4px">${esc(nomeLead(r))}</h3><p class="muted" style="margin:0 0 10px">${esc(r.telefono)} · ${esc(r.esito)}</p>
       <div class="field"><label for="ln-nt">Note</label><textarea id="ln-nt" rows="7">${esc(r.note)}</textarea></div></div>
       <div class="df"><button class="btn" type="button" data-lclose>Annulla</button><button class="btn primary" type="button" id="ln-nok">Salva nota</button></div></form>`;
     d.dataset.lid = r.id; d.showModal(); return;
@@ -911,7 +915,7 @@ document.addEventListener('click', async e => {
   }
   if (e.target.id === 'lm-del') {
     const d = $('#dlg'), r = leadRiga(d.dataset.lid);
-    if (!confirm(`Eliminare il lead ${r.cognome} ${r.nome}? Resta in archivio.`)) return;
+    if (!confirm(`Eliminare il lead ${nomeLead(r)}? Resta in archivio.`)) return;
     try { await api('DELETE', 'api/lead/' + r.id); LE.d.righe = LE.d.righe.filter(x => x.id !== r.id); d.close(); drawLead(false); toast('Lead eliminato.'); } catch (x) { toast(x.message); }
     return;
   }
@@ -1099,7 +1103,7 @@ function drawLeadDash() {
 
   <h3 class="dsec">Appuntamenti e visita nel CRM</h3>
   ${ordinati.length ? `<div class="card tw scroll"><table class="t"><thead><tr><th>Lead</th><th>Canale</th><th>Setter</th><th>Fissato il</th><th>Appuntamento</th><th>Visita nel CRM</th><th>Esito visita</th><th class="n">Piano di cura</th><th class="n">Incassato</th><th>Sede</th></tr></thead><tbody>
-    ${ordinati.map(r => { const v = r.visita || {}; return `<tr class="${cl(r)}"><td><b>${esc(r.cognome)} ${esc(r.nome)}</b></td><td>${esc(r.marketing)}</td><td>${esc(r.setter_nome || '—')}</td><td>${fD(r.data_fissato)}</td><td>${fD(r.data_app)}</td>
+    ${ordinati.map(r => { const v = r.visita || {}; return `<tr class="${cl(r)}"><td><b>${esc(nomeLead(r))}</b></td><td>${esc(r.marketing)}</td><td>${esc(r.setter_nome || '—')}</td><td>${fD(r.data_fissato)}</td><td>${fD(r.data_app)}</td>
       <td>${v.stato === 'non_trovato' ? `<b style="color:var(--danger)">${STATO_V[v.stato]}</b>` : v.stato === 'trovato' ? `${STATO_V[v.stato]} · ${fD(v.data)}${v.preventivi > 1 ? ` · ${v.preventivi} preventivi` : ''}` : `<span class="muted">${STATO_V[v.stato] || '—'}</span>`}</td>
       <td>${v.esito ? `<b>${esc(v.esito)} — ${ESITI[v.esito]}</b>` : '—'}</td><td class="n">${v.stato === 'trovato' ? fE(v.pdc) : '—'}</td><td class="n"><b>${v.stato === 'trovato' ? fE(v.incassato) : '—'}</b></td><td>${esc(v.sede || '')}</td></tr>`; }).join('')}
     <tr><td colspan="8"><b>Totale incassato dai lead</b></td><td class="n"><b>${fE(inc)}</b></td><td></td></tr></tbody></table></div>`

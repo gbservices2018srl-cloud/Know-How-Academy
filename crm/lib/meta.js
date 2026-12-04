@@ -59,20 +59,29 @@ async function tokenPagina(pageId, token) {
 const leggiLead = (leadId, token) => graph(`${encodeURIComponent(leadId)}?fields=${CAMPI_LEAD}`, token);
 const nomeModulo = async (formId, token) => { try { return (await graph(`${encodeURIComponent(formId)}?fields=name`, token)).name || ''; } catch { return ''; } };
 
-// risposte del modulo → campi del lead
+// risposte del modulo → campi del lead. I nomi dei campi dei moduli cambiano da modulo a modulo
+// (full_name, nome_e_cognome, «Nome e cognome», come_ti_chiami?…): si confrontano senza spazi, accenti e punteggiatura.
+const chiave = k => String(k || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+const RE_NOME = /^(first_name|nome|name|il_tuo_nome|tuo_nome)$/, RE_COGNOME = /^(last_name|cognome|surname|il_tuo_cognome|tuo_cognome)$/;
+const RE_NOMINATIVO = /full_?name|nome_?e_?cognome|cognome_?e_?nome|nome_?cognome|nome_completo|nominativo|come_ti_chiami|^nome_/;
+const RE_ALTRI = /phone|telefono|cellulare|numero|email|mail/;
 function campi(fd) {
   const v = {};
-  for (const f of fd || []) v[String(f.name || '').toLowerCase()] = (f.values || []).join(', ');
-  const trova = re => { const k = Object.keys(v).find(x => re.test(x)); return k ? v[k] : ''; };
-  let nome = trova(/^first_name$|^nome$/), cognome = trova(/^last_name$|^cognome$/);
+  for (const f of fd || []) v[chiave(f.name)] = (f.values || []).join(', ');
+  const trova = re => { const k = Object.keys(v).find(x => typeof re === 'function' ? re(x) : re.test(x)); return k ? v[k] : ''; };
+  let nome = trova(RE_NOME), cognome = trova(RE_COGNOME);
   if (!nome && !cognome) {
-    const full = trova(/full_name|nome_e_cognome|nome_completo/).trim().split(/\s+/);
+    const full = trova(RE_NOMINATIVO).trim().split(/\s+/);
     nome = full.shift() || ''; cognome = full.join(' ');
   }
-  const telefono = trova(/phone|telefono|cellulare/), email = trova(/email/);
+  // nessun campo riconosciuto: si prende quello che contiene «nome» o «name» (non telefono o email)
+  if (!nome && !cognome) cognome = trova(k => /nome|name/.test(k) && !RE_ALTRI.test(k));
+  const telefono = trova(/phone|telefono|cellulare/), email = trova(/e_?mail/);
   const sede = trova(/sede|studio|clinica|centro|citt/);
-  const usati = new Set(Object.keys(v).filter(k => /first_name|last_name|^nome$|^cognome$|full_name|nome_e_cognome|nome_completo|phone|telefono|cellulare|email/.test(k)));
+  const usati = new Set(Object.keys(v).filter(k => RE_NOME.test(k) || RE_COGNOME.test(k) || RE_NOMINATIVO.test(k) || /nome|name|phone|telefono|cellulare|e_?mail/.test(k)));
   const altre = Object.entries(v).filter(([k]) => !usati.has(k)).map(([k, x]) => `${k.replace(/_/g, ' ')}: ${x}`);
+  // solo i nomi dei campi (mai i valori) se il nome non si trova: serve a capire com'è fatto il modulo
+  if (!nome && !cognome) console.warn('CRM Meta: nome non trovato nel modulo · campi: ' + Object.keys(v).join(', '));
   return { nome, cognome, telefono, email, sede, altre };
 }
 

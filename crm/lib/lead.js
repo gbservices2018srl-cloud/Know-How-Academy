@@ -67,7 +67,7 @@ function suggerisci(titolo) {
   if (/^nome\b|first.?name|^name$/.test(t)) return 'nome';
   if (/tel|cell|phone|mobile|whatsapp|numero|cellulare/.test(t)) return 'telefono';
   if (/canale|fonte|source|marketing|campagna|campaign|provenienza|origine|piattaforma/.test(t)) return 'canale';
-  if (/^data|date|creat|ricevut|arrivo|giorno/.test(t)) return 'data';
+  if (/^data|date|creat|ricevut|arriv|giorno/.test(t)) return 'data';
   if (/^note/.test(t)) return 'note';
   return t ? 'info' : '';
 }
@@ -85,6 +85,8 @@ function preparaImport(tab, mappa, opz) {
     let nome = v(cN), cognome = v(cC);
     // nome e cognome nella stessa colonna: si salva tutto nel cognome (per la ricerca nel CRM l'ordine non conta)
     if (!nome && !cognome) cognome = v(cNC);
+    // la stessa scritta in nome e cognome (colonne scelte due volte): si tiene una volta sola
+    if (nome && nome.toUpperCase() === cognome.toUpperCase()) nome = '';
     const telefono = cT.map(i => testo(r[i], 40)).find(Boolean) || '';
     if (!(nome || cognome) || normTel(telefono).length < 6) { scartate++; continue; }
     const tel = normTel(telefono);

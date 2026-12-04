@@ -57,6 +57,7 @@ function importo(v) {
 }
 // data: numero di Excel (giorni dal 30/12/1899), "2026-01-08 0:00:00" o "09/01/2026"
 function dataIso(v) {
+  if (typeof v === 'string' && /^\s*\d{5}(\.\d+)?\s*$/.test(v)) v = Number(v); // data di Excel letta come testo (es. 46325.44)
   if (typeof v === 'number' && v > 20000 && v < 80000) { const d = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 864e5); return d.toISOString().slice(0, 10); }
   const s = String(v ?? '').trim();
   let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return m[0];
