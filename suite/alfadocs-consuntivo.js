@@ -156,6 +156,8 @@ function monta(app, { wrap, bad }) {
 let fattoIl = '';
 function pianifica() {
   if (S.TENANT) return;
+  // diagnosi di una volta per il Pending (solo nomi dei campi nel registro)
+  setTimeout(() => { if (AD.configurato()) AD.diagnosiPending('CABRAS').catch(e => console.warn('AlfaDocs diagnosi:', e.message)); }, 60e3).unref();
   setInterval(() => {
     if (!AD.configurato()) return;
     const ora = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
