@@ -91,7 +91,7 @@ async function aggiornaMese(anno, mese, finoA) {
   }
   // REC · Produzione di UL: la tabella (che serve alle classifiche) si allinea subito al Consuntivo
   try { await require('../cassa/server').allineaProduzione(anno, true); } catch (e) { console.warn('AlfaDocs → REC produzione:', e.message); }
-  console.log(`AlfaDocs → Consuntivo: ${chiaveMese} aggiornato per ${daScrivere.length} sedi${(r.differenze || []).length ? `, ${r.differenze.length} differenze da vedere` : ''}`);
+  console.log(`AlfaDocs → Consuntivo: ${chiaveMese} aggiornato per ${daScrivere.length} sedi (${daScrivere.map(x => x.sede).join(', ')})${(r.differenze || []).length ? `, ${r.differenze.length} differenze da vedere` : ''}`);
 }
 function aggiorna(ancheMesePrima = false) {
   if (corsa) return corsa;
