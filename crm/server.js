@@ -820,21 +820,22 @@ app.post('/api/meta/recupera', needUser, need('liste'), wrap(async (req, res) =>
 // Si riempiono solo nome e cognome vuoti: niente altro si tocca.
 async function completaNomiMeta() {
   const { rows } = await db.q(`select m.leadgen_id, m.pagina, l.id from meta_lead m join leads l on l.id = m.lead_id
-    where l.origine = 'meta' and coalesce(l.nome, '') = '' and coalesce(l.cognome, '') = '' limit 300`);
-  let n = 0;
+    where l.origine = 'meta' and coalesce(trim(l.nome), '') = '' and coalesce(trim(l.cognome), '') = '' limit 300`);
+  let n = 0, senzaChiave = 0, senzaNome = 0, errori = 0;
   for (const r of rows) {
     try {
-      const token = META.chiavePagina(r.pagina); if (!token) continue;
+      const token = META.chiavePagina(r.pagina); if (!token) { senzaChiave++; continue; }
       const f = META.campi((await META.leggiLead(r.leadgen_id, token)).field_data);
-      if (!f.nome && !f.cognome) continue;
-      const { rowCount } = await db.q(`update leads set nome = $2, cognome = $3 where id = $1 and coalesce(nome, '') = '' and coalesce(cognome, '') = ''`,
+      if (!f.nome && !f.cognome) { senzaNome++; continue; }
+      const { rowCount } = await db.q(`update leads set nome = $2, cognome = $3 where id = $1 and coalesce(trim(nome), '') = '' and coalesce(trim(cognome), '') = ''`,
         [r.id, str(f.nome, 80).toUpperCase(), str(f.cognome, 80).toUpperCase()]);
       n += rowCount;
-    } catch (e) { console.warn('CRM Meta, nome del lead:', e.message); }
+    } catch (e) { errori++; if (errori === 1) console.warn('CRM Meta, nome del lead:', e.message); }
   }
-  if (n) console.log(`CRM Meta: scritto il nome su ${n} lead arrivati senza`);
+  const { rows: [t] } = await db.q(`select count(*)::int as n from leads where origine = 'meta' and coalesce(trim(nome), '') = '' and coalesce(trim(cognome), '') = ''`);
+  if (rows.length || t.n) console.log(`CRM Meta, nomi: ${rows.length} lead senza nome collegati a Meta (${t.n} in tutto), scritti ${n}, senza chiave ${senzaChiave}, nome non trovato ${senzaNome}, errori ${errori}`);
 }
-setTimeout(() => { if (META.configurato()) completaNomiMeta().catch(e => console.warn('CRM Meta, nomi:', e.message)); }, 90e3).unref();
+setTimeout(() => { if (META.configurato()) completaNomiMeta().catch(e => console.warn('CRM Meta, nomi:', e.message)); }, 30e3).unref();
 // rete di sicurezza: ogni ora si ripassano i lead degli ultimi 3 giorni (se un avviso di Meta si è perso, il lead entra lo stesso)
 setInterval(() => {
   if (!META.configurato()) return;
