@@ -918,22 +918,29 @@ async function semi() {
     console.log(`CRM: setter di Gestione lead impostati: ${n} su 2.`);
   }
 }
-// SOLO CONTEGGI (non cambia nulla): lead caricati da Excel per giorno di caricamento, per decidere con Giancarlo quali mettere in archivio.
-// «mai lavorati» = nessuna chiamata, nessun appuntamento; data vera = «Arrivato il» nelle info (data di Excel) se c'è.
-async function contaImportExcel() {
-  const { rows } = await db.q(`select to_char(l.creato_il at time zone 'Europe/Rome', 'YYYY-MM-DD') as giorno, l.marketing, l.esito, to_char(l.data_lead, 'YYYY-MM-DD') as data_lead, l.info,
-    l.chiamate, l.data_fissato, l.data_app, exists (select 1 from lead_chiamate c where c.lead_id = l.id) as chiamato from leads l where l.origine = 'excel'`);
-  const g = {};
-  for (const r of rows) {
-    const m = String(r.info || '').match(/Arrivato il:\s*(\d{5})(?:\.\d+)?/i);
-    const vera = m ? new Date(Date.UTC(1899, 11, 30) + Number(m[1]) * 864e5).toISOString().slice(0, 10) : r.data_lead;
-    const lav = r.chiamate > 0 || r.chiamato || r.data_fissato || r.data_app;
-    const k = `${r.giorno} ${r.marketing}`; const x = g[k] || (g[k] = { tot: 0, mai: 0, maiPrima3: 0, conData: 0, esiti: {} });
-    x.tot++; if (m) x.conData++; if (!lav) { x.mai++; if (vera < '2026-12-03') x.maiPrima3++; } x.esiti[r.esito] = (x.esiti[r.esito] || 0) + 1;
-  }
-  for (const [k, x] of Object.entries(g).sort()) console.log(`CRM lead Excel · caricati ${k}: ${x.tot} lead, ${x.conData} con «Arrivato il», mai lavorati ${x.mai} (di cui arrivati prima del 03/12: ${x.maiPrima3}) · esiti ${JSON.stringify(x.esiti)}`);
+// Una volta sola (richiesta di Giancarlo, 04/12/2026): i lead ORALPRO caricati da Excel il 01/12 mai lavorati nel CRM
+// (nessuna chiamata, nessun appuntamento, esito non «da richiamare» né «appuntamento fissato») vanno in archivio come con «Elimina»:
+// la riga intera resta in leads_cancellati e si può recuperare. Gli altri restano.
+async function archiviaOralpro() {
+  if ((await imp('_archivio_oralpro_2026_12_01'))) return;
+  const client = await db.pool.connect();
+  try {
+    await client.query('begin');
+    const { rows } = await client.query(`select l.id, l.esito, to_jsonb(l) as dati from leads l where l.origine = 'excel' and l.marketing = 'ORALPRO'
+      and to_char(l.creato_il at time zone 'Europe/Rome', 'YYYY-MM-DD') = '2026-12-01' and l.chiamate = 0 and l.data_fissato is null and l.data_app is null
+      and l.esito not in ('DA RICHIAMARE', 'APPUNTAMENTO FISSATO') and not exists (select 1 from lead_chiamate c where c.lead_id = l.id)`);
+    const esiti = {};
+    for (const r of rows) {
+      await client.query(`insert into leads_cancellati (id, dati, cancellato_da) values ($1,$2,'Archivio ORALPRO del 01/12 (Giancarlo)') on conflict (id) do nothing`, [r.id, r.dati]);
+      await client.query('delete from leads where id = $1', [r.id]);
+      esiti[r.esito] = (esiti[r.esito] || 0) + 1;
+    }
+    await client.query(`insert into impostazioni (k, v) values ('_archivio_oralpro_2026_12_01', 'true') on conflict (k) do update set v = excluded.v`);
+    await client.query('commit');
+    console.log(`CRM: ${rows.length} lead ORALPRO del 01/12 mai lavorati messi in archivio · esiti ${JSON.stringify(esiti)}`);
+  } catch (e) { await client.query('rollback').catch(() => {}); throw e; } finally { client.release(); }
 }
-async function start() { await db.migrate(); contaImportExcel().catch(e => console.warn('CRM lead Excel, conteggio:', e.message)); await semi().catch(e => console.warn('CRM: impostazioni iniziali non riuscite:', e.message));
+async function start() { await db.migrate(); archiviaOralpro().catch(e => console.warn('CRM: archivio ORALPRO non riuscito:', e.message)); await semi().catch(e => console.warn('CRM: impostazioni iniziali non riuscite:', e.message));
   assegnaMedici().then(n => n && console.log(`CRM: medici registrati collegati a ${n} righe del vecchio foglio.`)).catch(e => console.warn('CRM: assegnazione medici non riuscita:', e.message)); attivaCommerciali().catch(async e => {
   console.warn('CRM: attivazione commerciali non riuscita (si riprova al prossimo avvio):', e.message);
   await db.q(`delete from impostazioni where k = '_attiva_rap_rul_2026_11'`).catch(() => {});
