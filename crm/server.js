@@ -942,7 +942,17 @@ async function ripristinaOralpro() {
     console.log(`CRM: lead ORALPRO rimessi in lista ${rimessi} su ${rows.length}${doppi ? ` (${doppi} non rimessi perché già presenti)` : ''}`);
   } catch (e) { await client.query('rollback').catch(() => {}); throw e; } finally { client.release(); }
 }
-async function start() { await db.migrate(); ripristinaOralpro().catch(e => console.warn('CRM: ripristino ORALPRO non riuscito:', e.message)); await semi().catch(e => console.warn('CRM: impostazioni iniziali non riuscite:', e.message));
+// SOLO NUMERI nel registro (nessuna modifica): dove sono i lead ORALPRO (in lista per esito e stato, in archivio per chi li ha tolti)
+async function contaOralpro() {
+  const { rows } = await db.q(`select esito, chiamate, ultima_chiamata, creato_il, marketing, to_char(creato_il at time zone 'Europe/Rome', 'YYYY-MM-DD') as giorno, origine from leads where upper(marketing) like '%ORAL%'`);
+  const g = {};
+  for (const r of rows) { const k = `${r.giorno} ${r.origine} ${r.esito} ${LD.statoLavoro(r).stato}${r.chiamate ? ' chiamato' : ''}`; g[k] = (g[k] || 0) + 1; }
+  console.log(`CRM ORALPRO in lista: ${rows.length} · ${JSON.stringify(g)}`);
+  const { rows: a } = await db.q(`select cancellato_da, to_char(cancellato_il at time zone 'Europe/Rome', 'YYYY-MM-DD HH24:MI') as quando, count(*)::int as n from leads_cancellati
+    where upper(dati->>'marketing') like '%ORAL%' group by 1, 2 order by 2`);
+  console.log(`CRM ORALPRO in archivio: ${JSON.stringify(a)}`);
+}
+async function start() { await db.migrate(); ripristinaOralpro().then(contaOralpro).catch(e => console.warn('CRM: ripristino ORALPRO non riuscito:', e.message)); await semi().catch(e => console.warn('CRM: impostazioni iniziali non riuscite:', e.message));
   assegnaMedici().then(n => n && console.log(`CRM: medici registrati collegati a ${n} righe del vecchio foglio.`)).catch(e => console.warn('CRM: assegnazione medici non riuscita:', e.message)); attivaCommerciali().catch(async e => {
   console.warn('CRM: attivazione commerciali non riuscita (si riprova al prossimo avvio):', e.message);
   await db.q(`delete from impostazioni where k = '_attiva_rap_rul_2026_11'`).catch(() => {});
