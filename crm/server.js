@@ -919,18 +919,7 @@ async function semi() {
     console.log(`CRM: setter di Gestione lead impostati: ${n} su 2.`);
   }
 }
-// VERIFICA DI UNA VOLTA (04/12): i 4 lead che Concas non trova, cercati per impronta del telefono (nessun numero nel codice o nel registro)
-async function verificaQuattro() {
-  const cerca = ['356d9219b3e7aab4', 'cd8f4821ceb7ece8', '8e30169b50eee32b', '0ff22841f510bfab'];
-  const h = t => require('crypto').createHash('sha256').update(String(t || '').replace(/\D/g, '').slice(-9)).digest('hex').slice(0, 16);
-  const { rows } = await db.q('select telefono, marketing, esito, chiamate, setter_nome, origine, to_char(data_lead, \'YYYY-MM-DD\') as dl from leads');
-  const { rows: arc } = await db.q('select dati, cancellato_da from leads_cancellati');
-  cerca.forEach((x, i) => {
-    const r = rows.filter(l => h(l.telefono) === x), a = arc.filter(l => h(l.dati.telefono) === x);
-    console.log(`CRM verifica lead ${i + 1}: in lista ${r.length}${r.map(l => ` [${l.marketing} · ${l.esito} · chiamate ${l.chiamate} · setter ${l.setter_nome || '—'} · ${l.origine} · ${l.dl}]`).join('')} · in archivio ${a.length}${a.map(l => ` [${l.cancellato_da}]`).join('')}`);
-  });
-}
-async function start() { await db.migrate(); verificaQuattro().catch(e => console.warn('CRM verifica:', e.message)); await semi().catch(e => console.warn('CRM: impostazioni iniziali non riuscite:', e.message));
+async function start() { await db.migrate(); await semi().catch(e => console.warn('CRM: impostazioni iniziali non riuscite:', e.message));
   assegnaMedici().then(n => n && console.log(`CRM: medici registrati collegati a ${n} righe del vecchio foglio.`)).catch(e => console.warn('CRM: assegnazione medici non riuscita:', e.message)); attivaCommerciali().catch(async e => {
   console.warn('CRM: attivazione commerciali non riuscita (si riprova al prossimo avvio):', e.message);
   await db.q(`delete from impostazioni where k = '_attiva_rap_rul_2026_11'`).catch(() => {});

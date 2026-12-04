@@ -241,6 +241,7 @@ body.nascosto .viewer-b{filter:blur(18px)}
 <div id="viewer" class="viewer" hidden></div>
 <div id="ov" class="ov" hidden></div>
 
+<script src="https://appgestione.it/etichette.js"></script><script>window.eti=window.eti||function(x){return x||''};</script>
 <script>
 /* ===== comune ===== */
 const $ = s => document.querySelector(s);
@@ -429,7 +430,7 @@ async function avvio(){
     return;
   }
   S.nome = st.me.nome;
-  $('#who').innerHTML = `<b>${esc(st.me.nome)}</b>${st.me.admin ? '<span class="pill">Amministratore</span>' : st.me.figura ? `<span class="pill">${esc(st.me.figura)}</span>` : ''}<a class="btn small" href="https://appgestione.it">Le mie app</a>`;
+  $('#who').innerHTML = `<b>${esc(st.me.nome)}</b>${st.me.admin ? '<span class="pill">Amministratore</span>' : st.me.figura ? `<span class="pill">${esc(eti(st.me.figura))}</span>` : ''}<a class="btn small" href="https://appgestione.it">Le mie app</a>`;
   pushInit();
   const nfc = location.pathname.match(/^\/nfc\/([^/?#]+)/);
   if (nfc) return window.timbraDaTag(decodeURIComponent(nfc[1]), new URLSearchParams(location.search));

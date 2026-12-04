@@ -229,6 +229,7 @@ svg.ch .lab{fill:var(--fg)}
 <main id="main"><div class="empty">Caricamento…</div></main>
 <dialog class="dlg" id="dlg" aria-label="Note"></dialog>
 <div class="toast" id="toast" hidden role="status"></div>
+<script src="https://appgestione.it/etichette.js"></script><script>window.eti=window.eti||function(x){return x||''};</script>
 <script src="/classifiche/festa.js"></script>
 <script>
 const $ = s => document.querySelector(s);
@@ -1194,7 +1195,7 @@ function controlloVendHtml() {
 // Commerciali e medici per sede: in quali sedi compaiono nel modulo e nei Richiami. Vale solo nel CRM.
 function personeSediHtml() {
   const d = LI.d, P = d.personeSedi || [], S2 = d.sediTutte || [];
-  const riga = u => `<div class="prow"><span class="nm">${esc(u.nome)} <span class="muted" style="font-weight:500">· ${esc(u.figura)}</span></span>
+  const riga = u => `<div class="prow"><span class="nm">${esc(u.nome)} <span class="muted" style="font-weight:500">· ${esc(eti(u.figura))}</span></span>
     <span style="display:flex;gap:6px;flex-wrap:wrap">${S2.map(x => `<button type="button" class="psc ${u.sedi.includes(x.id) ? 'on' : ''}" data-psede="${esc(u.id)}|${esc(x.id)}">${esc(x.nome)}</button>`).join('')}</span>
     ${u.crm ? `<button class="btn sm" type="button" data-prip="${esc(u.id)}" title="Torna alle sedi scritte in Gestione accessi" style="border:0;background:none;color:var(--muted);text-decoration:underline">Come in Gestione accessi</button>` : ''}</div>`;
   const gr = (t, arr) => arr.length ? `<h4 style="margin:14px 0 2px">${t}</h4>${arr.map(riga).join('')}` : '';

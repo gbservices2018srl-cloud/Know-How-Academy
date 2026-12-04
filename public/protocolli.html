@@ -237,6 +237,7 @@ body.protetto input,body.protetto textarea{-webkit-user-select:text;user-select:
 </div></header>
 <main id="main"><p class="muted">Carico…</p></main>
 <script src="https://appgestione.it/static/resta-qui.js?v=6" defer></script>
+<script src="https://appgestione.it/etichette.js"></script><script>window.eti=window.eti||function(x){return x||''};</script>
 <script>
 'use strict';
 const MODE = location.pathname.startsWith('/admin') ? 'admin' : 'view';
@@ -715,12 +716,12 @@ function renderContenitore(v){
     <p class="sub">Ogni file caricato viene riscritto nel modello che hai impostato in “Modello e guida”: controlli e approvi prima di pubblicarlo.${daAppr ? ` <b>${daAppr} da approvare</b>: aprili con «Modifica», controlla e salva.` : ''}${daRiad ? ` <b>${daRiad} protocolli</b> sono da riadeguare al modello.` : ''}</p>
     <div class="chips">${cart.map(c => `<button class="chip ${filtroCart === c ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
     ${filtroCart !== 'Tutte' ? `<div class="card" style="padding:14px 16px;margin-bottom:12px"><b>Condividi tutta la cartella «${esc(filtroCart)}» con:</b>
-      <div class="chips" id="cmans" style="margin:8px 0">${S.figure.map(f => `<button class="chip ${cmSel.has(f.id) ? 'on' : ''}" data-cm="${esc(f.id)}">${esc(f.id)}</button>`).join('')}</div>
+      <div class="chips" id="cmans" style="margin:8px 0">${S.figure.filter(f => !f.ritirata).map(f => `<button class="chip ${cmSel.has(f.id) ? 'on' : ''}" data-cm="${esc(f.id)}">${esc(f.nome)}</button>`).join('')}</div>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn primary small" data-cmsalva>Condividi i ${list.length} protocolli</button>
       <span class="muted" style="font-size:13px">Vale anche per i protocolli che metterai dopo in questa cartella.${list.some(p => p.daApprovare) ? ' Quelli «Da approvare» si vedono solo dopo averli approvati.' : ''}</span></div></div>` : ''}
     <div class="card scroll" style="padding:4px 0"><table class="tbl"><thead><tr><th>Protocollo</th><th>Cartella</th><th>Mansioni</th><th>Modello</th><th>Aggiornato</th><th>Letto da</th><th></th></tr></thead><tbody>
     ${list.map(p => { const L = lettiDa(p); return `<tr><td><button class="btn small" style="border:0;padding:0;background:none;font-weight:700;text-align:left;white-space:normal" data-apri="${p.id}">${esc(p.titolo)}</button></td><td>${esc(p.cartella)}</td>
-      <td style="font-size:13px">${(p.mansioni || []).map(esc).join(', ') || '<span class="muted">nessuna</span>'}</td><td>${p.offline ? '<span class="tag warn">Modificato offline</span>' : p.daApprovare ? '<span class="tag warn">Da approvare</span>' : `<span class="tag ${p.conforme ? 'ok' : 'warn'}">${p.conforme ? 'Conforme' : 'Da riadeguare'}</span>`}</td>
+      <td style="font-size:13px">${(p.mansioni || []).map(m => esc(eti(m))).join(', ') || '<span class="muted">nessuna</span>'}</td><td>${p.offline ? '<span class="tag warn">Modificato offline</span>' : p.daApprovare ? '<span class="tag warn">Da approvare</span>' : `<span class="tag ${p.conforme ? 'ok' : 'warn'}">${p.conforme ? 'Conforme' : 'Da riadeguare'}</span>`}</td>
       <td class="muted">${fmtD(p.agg)}</td><td>${L.pers.length ? L.letti.length + ' su ' + L.pers.length : '<span class="muted">—</span>'}</td>
       <td style="white-space:nowrap;text-align:right"><button class="btn small" data-mod="${p.id}">Modifica</button> <button class="btn small" data-riad="${p.id}" ${(S.ai || {}).prot_riadegua !== 'off' ? '' : 'disabled title="Riscrittura spenta negli interruttori AI"'}>Riadegua</button> <button class="btn small danger" data-del="${p.id}">Elimina</button></td></tr>`; }).join('') || '<tr><td colspan="7" class="empty">Nessun protocollo in questa cartella.</td></tr>'}
     </tbody></table></div>`;
@@ -730,7 +731,7 @@ function renderContenitore(v){
     const cs = e.target.closest('[data-cmsalva]');
     if (cs) { cs.disabled = true;
       try { const j = await api('PUT', '/api/p/cartella/mansioni', { cartella: filtroCart, mansioni: [...cmSel] }); cmCart = null;
-        toast(cmSel.size ? `Cartella condivisa: ${j.n} protocolli visibili a ${[...cmSel].join(', ')}.` : `Cartella non più condivisa (${j.n} protocolli).`); await refresh(); }
+        toast(cmSel.size ? `Cartella condivisa: ${j.n} protocolli visibili a ${[...cmSel].map(eti).join(', ')}.` : `Cartella non più condivisa (${j.n} protocolli).`); await refresh(); }
       catch (err) { cs.disabled = false; toast(err.message); } return; }
     if (e.target.closest('[data-nuovo]')) editor(null);
     const a = e.target.closest('[data-apri]'); if (a) apriProt(a.dataset.apri);
@@ -809,7 +810,7 @@ function editor(p, bozza){
       <div class="row"><input class="inp" style="flex:1;font-weight:700" data-h="${i}" value="${esc(s.h)}">${mancanti.has(s.h) ? '<span class="tag warn">Da completare</span>' : ''}
       <button class="btn small" data-up="${i}" aria-label="Sposta su">↑</button><button class="btn small danger" data-rm="${i}">Togli</button></div>
       <textarea class="inp" rows="${Math.min(14, Math.max(3, (s.t || '').split('\n').length + 1))}" data-t="${i}">${esc(s.t)}</textarea></div>`).join('');
-    l.querySelector('.mans').innerHTML = S.figure.map(f => `<button class="chip ${mans.has(f.id) ? 'on' : ''}" data-m="${esc(f.id)}">${esc(f.id)}</button>`).join('');
+    l.querySelector('.mans').innerHTML = S.figure.filter(f => !f.ritirata).map(f => `<button class="chip ${mans.has(f.id) ? 'on' : ''}" data-m="${esc(f.id)}">${esc(f.nome)}</button>`).join('');
   }
   // elenchi numerati: se aggiungi o togli un passaggio, gli altri numeri si aggiornano da soli; «Invio» su un passaggio crea il numero dopo
   const rinumera = ta => {
@@ -885,8 +886,8 @@ function renderModello(v){
 }
 function renderAssegna(v){
   v.innerHTML = `<div class="page-h"><h2>Assegnazioni per mansione</h2></div><p class="sub">Tocca una casella per dare o togliere un protocollo a una mansione. Ogni persona vede i protocolli della sua mansione.</p>
-    <div class="card scroll" style="padding:4px 0"><table class="tbl"><thead><tr><th>Protocollo</th>${S.figure.map(f => `<th style="text-align:center" title="${esc(f.nome)}">${esc(f.id)}</th>`).join('')}</tr></thead><tbody>
-    ${S.prot.map(p => `<tr><td style="font-weight:600;min-width:220px">${esc(p.titolo)}<div class="muted" style="font-size:12px;font-weight:500">${esc(p.cartella)}</div></td>${S.figure.map(f => { const on = (p.mansioni || []).includes(f.id);
+    <div class="card scroll" style="padding:4px 0"><table class="tbl"><thead><tr><th>Protocollo</th>${S.figure.filter(f => !f.ritirata).map(f => `<th style="text-align:center" title="${esc(f.nome)}">${esc(f.nome)}</th>`).join('')}</tr></thead><tbody>
+    ${S.prot.map(p => `<tr><td style="font-weight:600;min-width:220px">${esc(p.titolo)}<div class="muted" style="font-size:12px;font-weight:500">${esc(p.cartella)}</div></td>${S.figure.filter(f => !f.ritirata).map(f => { const on = (p.mansioni || []).includes(f.id);
       return `<td style="text-align:center"><button class="cell-btn ${on ? 'on' : ''}" data-p="${p.id}" data-f="${esc(f.id)}" aria-label="${on ? 'Togli' : 'Assegna'} ${esc(p.titolo)} a ${esc(f.id)}">${on ? '✓' : ''}</button></td>`; }).join('')}</tr>`).join('')}
     </tbody></table></div>`;
   v.onclick = async e => {
@@ -905,7 +906,7 @@ function renderLetture(v){
     <label class="f" style="max-width:520px">Protocollo<select class="inp" data-sel>${S.prot.map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.titolo)}</option>`).join('')}</select></label>
     <div class="card scroll" style="padding:4px 0"><table class="tbl"><thead><tr><th>Persona</th><th>Mansione</th><th>Ultima apertura</th><th></th></tr></thead><tbody>
     ${L.pers.map(u => { const l = S.letture.find(x => x.u === u.id && x.p === p.id); const ok = L.letti.includes(u);
-      return `<tr><td style="font-weight:600">${esc(u.name)}</td><td>${esc(u.figura)}</td><td class="muted">${l ? new Date(l.t).toLocaleString('it-IT', {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'}) : '—'}</td><td><span class="tag ${ok ? 'ok' : 'no'}">${ok ? 'Letto' : 'Da leggere'}</span></td></tr>`; }).join('') || '<tr><td colspan="4" class="empty">Nessuna persona con le mansioni di questo protocollo.</td></tr>'}
+      return `<tr><td style="font-weight:600">${esc(u.name)}</td><td>${esc(eti(u.figura))}</td><td class="muted">${l ? new Date(l.t).toLocaleString('it-IT', {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'}) : '—'}</td><td><span class="tag ${ok ? 'ok' : 'no'}">${ok ? 'Letto' : 'Da leggere'}</span></td></tr>`; }).join('') || '<tr><td colspan="4" class="empty">Nessuna persona con le mansioni di questo protocollo.</td></tr>'}
     </tbody></table></div>`;
   v.querySelector('[data-sel]').onchange = e => { renderLetture.sel = e.target.value; render(); };
 }
@@ -1033,7 +1034,7 @@ function renderTest(v){
   const titolo = id => (S.prot.find(p => p.id === id) || {}).titolo || '';
   v.innerHTML = `<div class="page-h"><h2>Test</h2></div><div class="row"><button class="btn ${TA.tab === 'crea' ? 'primary' : ''}" data-tab="crea">Crea e invia</button><button class="btn ${TA.tab === 'ris' ? 'primary' : ''}" data-tab="ris">Risultati${daCorr ? ` <span class="tag warn" style="margin-left:4px">${daCorr} da correggere</span>` : ''}</button></div>
     ${TA.tab === 'crea' ? `<div class="card" style="display:flex;flex-direction:column;gap:12px">
-      <h3 style="margin:0">1 · Mansione</h3><div class="chips">${S.figure.map(f => `<button class="chip ${f.id === fig ? 'on' : ''}" data-fig="${esc(f.id)}">${esc(f.id)}</button>`).join('')}</div></div>
+      <h3 style="margin:0">1 · Mansione</h3><div class="chips">${S.figure.filter(f => !f.ritirata).map(f => `<button class="chip ${f.id === fig ? 'on' : ''}" data-fig="${esc(f.id)}">${esc(f.nome)}</button>`).join('')}</div></div>
     <div class="card" style="display:flex;flex-direction:column;gap:10px">
       <div class="row"><h3 style="margin:0;flex:1">2 · Banca domande ${esc(fig)}</h3>${B.n ? `<span class="tag ok">${B.n} domande · ${B.mc} a scelta multipla · ${B.n - B.mc} aperte</span>` : '<span class="tag warn">Vuota</span>'}</div>
       <p class="muted" style="margin:0;font-size:13.5px">La banca si prepara una volta dai protocolli assegnati a questa mansione (circa 300 domande, costo stimato 0,50–1 $ con Claude). Ogni test e ogni ripetizione pescano 30 domande a caso da qui, senza costi. Rigenerala solo quando cambiano i protocolli.</p>

@@ -367,6 +367,11 @@ app.get('/api/admin/users/:id/iban', needAdmin, wrap(async (req, res) => {
 
 /* ---------- registrazione ---------- */
 app.get('/api/figure', (req, res) => res.json({ figure: store.FIGURE.filter(f => !f.ritirata) }));
+// etichette per tutte le pagine della suite (stessa scritta ovunque): <script src="/etichette.js"> → eti('Medico') = 'MEDICO'
+app.get('/etichette.js', (req, res) => {
+  res.set('Cache-Control', 'no-cache').type('js');
+  res.send(`window.ETICHETTE=${JSON.stringify(Object.fromEntries(store.FIGURE.map(f => [f.id, f.nome])))};window.eti=function(id){return (window.ETICHETTE||{})[id]||id||'';};`);
+});
 // Medico: provincia e numero di iscrizione all'albo (servono a Nuovalab). Vuoti = non è medico.
 function leggiAlbo(b) {
   const alboProvincia = store.cleanProv(b.alboProvincia), alboNumero = store.cleanAlbo(b.alboNumero);

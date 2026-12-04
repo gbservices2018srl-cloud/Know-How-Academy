@@ -1,16 +1,19 @@
-// Figure professionali del gruppo (solo per il Medico odontoiatra si chiede l'iscrizione all'albo): una sola lista per tutte le app (accesso unico, Turni, Calendario, Protocolli…).
-// (le figure «ritirata» restano valide per chi le ha già, ma non compaiono più nelle scelte)
-// La persona la sceglie quando si registra, l'amministratore la conferma o la corregge nel pannello accessi.
+// Etichette (figure professionali) del gruppo: una sola lista per tutte le app (accesso unico, Turni, Calendario, Protocolli, Documenti…).
+// L'«id» è il codice salvato sulle persone e nei dati delle app: non si cambia mai (così nessun dato si perde).
+// «nome» è l'etichetta che si vede ovunque; «gruppo» è la stessa etichetta (per le liste «a chi»).
+// Solo per il MEDICO si chiede l'iscrizione all'albo. Le etichette «ritirata» restano valide per chi le ha già, ma non si scelgono più:
+// chi le ha compare in Gestione accessi nella sezione «Etichette da sistemare» finché l'amministratore non la cambia.
+const F = (id, nome, extra) => ({ id, nome, gruppo: nome, ...extra });
 module.exports = [
-  { id: 'Medico', nome: 'Medico odontoiatra', gruppo: 'Medici' },
-  { id: 'Igienista', nome: 'Igienista dentale', gruppo: 'Igienisti' },
-  { id: 'ASO', nome: 'ASO (assistente alla poltrona)', gruppo: 'ASO' },
-  { id: 'REC', nome: 'REC (reception)', gruppo: 'REC' },
-  { id: 'RAP', nome: 'RAP', gruppo: 'RAP' },
-  { id: 'RUL', nome: 'RUL', gruppo: 'RUL' },
-  // ritirata: non si sceglie più; chi ce l'ha resta segnato «da rivedere» nel pannello accessi finché l'amministratore non la cambia
-  { id: 'Extrambulatoriale', nome: 'Extrambulatoriale', gruppo: 'Extrambulatoriali', ritirata: true },
-  { id: 'Manager', nome: 'Manager', gruppo: 'Manager' },
-  { id: 'MiddleManager', nome: 'Middle manager', gruppo: 'Middle manager' },
-  { id: 'OperationExtra', nome: 'Operation extra-ambulatoriale', gruppo: 'Operation extra-ambulatoriale' },
+  F('ASO', 'ASO'),
+  F('REC', 'REC'),
+  F('RAP', 'RAP'),
+  F('RUL', 'RUL'),
+  F('Manager', 'MANAGER'),
+  F('AreaManager', 'AREA MANAGER'),
+  F('MiddleManager', 'MIDDLE MANAGER EXTRA STUDIO'),
+  F('OperationExtra', 'OPERATION EXTRASTUDIO'),
+  F('Medico', 'MEDICO'),
+  F('Igienista', 'IGIENISTA'),
+  F('Extrambulatoriale', 'Extrambulatoriale', { ritirata: true }),
 ];

@@ -373,6 +373,7 @@ details summary{cursor:pointer;font-weight:700}
   <main id="view"><p class="lede" style="margin-top:24px">Caricamento…</p></main>
 </div>
 <div class="toast" id="toast" role="status" hidden></div>
+<script src="https://appgestione.it/etichette.js"></script><script>window.eti=window.eti||function(x){return x||''};</script>
 <script>
 // Stato condiviso con il motore dei turni (/motore.js): lo riempie la pagina con i dati del server.
 let SEDI=[], STAFF=[], REMOVED=[], REG=null, FESTIVI={}, DEROGHE=[], CAD=[], UNAV=[], RULES_TXT=[], reqs=[], AI=new Set(), plan={}, short={}, fixMiss={}, genAt="", dirty=false, TODAY="", MONTHS=[];
@@ -723,7 +724,7 @@ function stepsEmp(r){
 function empReqCard(r, actions){
   return `<div class="req"><div style="min-width:0">
     <div class="t">${esc(r.nome)} · ${TIPI[r.tipo]}</div>
-    <div class="meta">${periodo(r)} · ${esc(r.figura)} · ${esc(r.sedi)} · sostituto: <b>${r.sostNome?esc(r.sostNome):"—"}</b>${r.prot?` · prot. ${esc(r.prot)}`:""}${r.motivo?` · motivo: <b>${esc(r.motivo)}</b>`:""}${r.note?` · “${esc(r.note)}”`:""}</div>
+    <div class="meta">${periodo(r)} · ${esc(eti(r.figura))} · ${esc(r.sedi)} · sostituto: <b>${r.sostNome?esc(r.sostNome):"—"}</b>${r.prot?` · prot. ${esc(r.prot)}`:""}${r.motivo?` · motivo: <b>${esc(r.motivo)}</b>`:""}${r.note?` · “${esc(r.note)}”`:""}</div>
     ${stepsEmp(r)}</div><div class="acts">${actions||""}</div></div>`;
 }
 function vStato(){
@@ -791,7 +792,7 @@ function sostListHtml(q){
   const parole = n(q).split(/\s+/).filter(Boolean), sel = $("#sost")?.value || "";
   const l = STATE.colleghi.filter(c=>parole.every(p=>n(c.nome).includes(p)));
   return l.length ? l.map(c=>`<button type="button" class="sost-opt" role="option" data-sostpick="${c.id}" aria-selected="${c.id===sel}">
-      <b>${esc(c.nome)}</b><span>${esc(c.figura)}${c.sedi?` · ${esc(c.sedi)}`:""}</span>${c.vicino?`<i class="chip ok">tua figura e sede</i>`:c.stessa?`<i class="chip n">tua figura</i>`:""}</button>`).join("")
+      <b>${esc(c.nome)}</b><span>${esc(eti(c.figura))}${c.sedi?` · ${esc(c.sedi)}`:""}</span>${c.vicino?`<i class="chip ok">tua figura e sede</i>`:c.stessa?`<i class="chip n">tua figura</i>`:""}</button>`).join("")
     : `<p class="hint" style="margin:8px">Nessun collega con questo nome.</p>`;
 }
 function vConferme(){

@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/fonts/tosmile.css?f=fira-sans:600,700,800|figtree:400,500,600,700">
 <link rel="stylesheet" href="/static/accessi.css?v=3">
 <link rel="icon" href="/static/icon.svg">
+<script src="https://appgestione.it/etichette.js"></script><script>window.eti=window.eti||function(x){return x||''};</script>
 <script src="/static/profilo-campi.js?v=1"></script>
 <meta name="theme-color" content="#4CAAAA">
 <style>
@@ -219,6 +220,7 @@ dialog form{padding:22px;display:flex;flex-direction:column;gap:14px}
   </div>
   <section id="setupBox" hidden></section>
   <section id="passBox" hidden></section>
+  <section id="etiBox" hidden></section>
   <main class="list" id="list" aria-live="polite"></main>
 </div>
 
@@ -353,8 +355,27 @@ document.addEventListener('click', async e => {
 const daConfermare = u => u.status === 'active' && !!u.contratto && !u.contratto.ok;
 // figura non più usata (es. Extrambulatoriale): la persona va rivista e le va data una figura attuale
 const daRivedere = u => u.status !== 'disabled' && !!u.figura && (S.figure || []).some(f => f.id === u.figura && f.ritirata);
+// Etichette da sistemare: persone attive senza etichetta o con un'etichetta che non si usa più. Quando è vuota la sezione sparisce.
+function etiSezione() {
+  const box = $('#etiBox'), da = S.users.filter(u => u.status === 'active' && !u.owner && (!u.figura || daRivedere(u)));
+  box.hidden = !da.length; if (!da.length) { box.innerHTML = ''; return; }
+  const opz = (S.figure || []).filter(f => !f.ritirata).map(f => `<option value="${esc(f.id)}">${esc(f.nome)}</option>`).join('');
+  box.innerHTML = `<div class="card" style="padding:16px;margin-bottom:14px"><b>Etichette da sistemare (${da.length})</b>
+    <p class="muted" style="margin:4px 0 10px;font-size:14px">Scegli l'etichetta giusta e salva: la stessa etichetta vale in tutte le app. Quando le hai sistemate tutte, questa sezione sparisce.</p>
+    ${da.map(u => `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
+      <span style="flex:1 1 200px;min-width:0"><b>${esc(fullName(u))}</b><br><span class="muted" style="font-size:13px">${u.figura ? 'Oggi: ' + esc(figNome(u.figura)) : 'Senza etichetta'}</span></span>
+      <select data-eti="${esc(u.id)}" style="flex:0 1 260px"><option value="">Scegli…</option>${opz}</select>
+      <button class="btn small primary" data-etisalva="${esc(u.id)}">Salva</button></div>`).join('')}</div>`;
+  box.onclick = async e => {
+    const b = e.target.closest('[data-etisalva]'); if (!b) return;
+    const v = box.querySelector(`[data-eti="${b.dataset.etisalva}"]`).value; if (!v) return toast('Scegli l\'etichetta.');
+    b.disabled = true;
+    try { const r = await api('PATCH', '/api/admin/users/' + b.dataset.etisalva, { figura: v }); const u = S.users.find(x => x.id === b.dataset.etisalva); Object.assign(u, r.user); if (r.livelli) S.livelli[u.id] = r.livelli; toast('Etichetta salvata.'); render(); }
+    catch (err) { b.disabled = false; toast(err.message); }
+  };
+}
 function render() {
-  counts();
+  counts(); etiSezione();
   document.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === filter));
   const q = $('#q').value.trim().toLowerCase();
   // filtro per ruolo (figura professionale): i numeri accanto contano le persone dello stato scelto

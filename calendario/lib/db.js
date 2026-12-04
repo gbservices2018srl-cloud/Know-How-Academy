@@ -194,7 +194,10 @@ async function categorieFigura() {
   await q('alter table locations add column if not exists centrale text unique'); // sedi del gruppo dal pannello accessi
   const { rows } = await q('select id, name, figura from categories');
   for (const f of FIGURE) {
-    if (rows.some(c => c.figura === f.id)) continue;
+    const gia = rows.find(c => c.figura === f.id);
+    // categoria già collegata: il nome segue l'etichetta della lista unica (stessa etichetta in tutte le app)
+    if (gia) { if (gia.name !== f.gruppo) await q('update categories set name = $2 where id = $1', [gia.id, f.gruppo]); continue; }
+    if (f.ritirata) continue;
     const c = rows.find(c => !c.figura && [norm(f.id), norm(f.gruppo)].includes(norm(c.name)));
     if (c) { await q('update categories set figura = $2 where id = $1', [c.id, f.id]); c.figura = f.id; continue; }
     const { rows: m } = await q('select coalesce(max(sort), -1) + 1 as s from categories');
