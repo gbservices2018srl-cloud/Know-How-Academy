@@ -442,6 +442,30 @@ app.get('/api/produzione', needProd, wrap(async (req, res) => {
   } catch (e) { console.warn('REC produzione (fatturato):', finanza.messaggio(e)); }
   res.json({ anno, sedi, righe: rows.map(formaP), fatturato: fatt, oggi: oggi() });
 }));
+/* ============ PENDING (da AlfaDocs: incassato − eseguito dei piani di cura, vedi suite/alfadocs-pending.js) ============ */
+const CAT_BASE = ['Generalistica', 'Implantologia', 'Ortodonzia', 'Igiene', 'Protesi generale', 'Protesi implantare'];
+const CAT_FINE = ['Polispecialistica', 'Senza categoria', 'VOCI VECCHIE NON ASSOCIABILI AL LISTINO ATTUALE'];
+app.get('/api/pending', needProd, wrap(async (req, res) => {
+  const sedi = req.me.prod.sedi;
+  let righe = [], info = [];
+  try {
+    righe = (await db.q(`select sede, paziente, nome, tipo, categoria, euro::float8 as euro, eseguito::float8 as eseguito, incassato::float8 as incassato from suite.pending_righe where slug = 'tosmile'`)).rows;
+    info = (await db.q(`select sede, aggiornato, errore from suite.pending_sedi where slug = 'tosmile'`)).rows;
+  } catch { /* tabelle non ancora create: il primo aggiornamento non è ancora finito */ }
+  // sede di AlfaDocs (es. «CABRAS», «POLIMEDICA CABRAS») → sede dell'app; la Polimedica senza sede sua va nella sede dentale
+  const sedeDi = n => (finanza.trova(sedi, n) || null);
+  const P = {}, I = [];
+  for (const r of righe) {
+    const s = sedeDi(r.sede); if (!s) continue;
+    if (r.tipo === 'pending') { const k = `${s.id}|${r.paziente}|${r.categoria}`; (P[k] = P[k] || { s: s.id, n: r.nome || 'Paziente senza nome', c: r.categoria, e: 0 }).e += r.euro; }
+    else I.push({ s: s.id, n: r.nome || 'Paziente senza nome', es: r.eseguito, inc: r.incassato, e: r.euro });
+  }
+  const usate = new Set(Object.values(P).map(x => x.c));
+  const categorie = [...CAT_BASE, ...[...usate].filter(c => !CAT_BASE.includes(c) && !CAT_FINE.includes(c)).sort(), ...CAT_FINE.filter(c => usate.has(c))];
+  const agg = info.map(x => x.aggiornato).filter(Boolean).sort().pop() || null;
+  res.set('Cache-Control', 'no-store').json({ sedi, categorie, pending: Object.values(P).map(x => ({ ...x, e: Math.round(x.e * 100) / 100 })),
+    incassare: I.sort((a, b) => b.e - a.e), aggiornato: agg, admin: !!req.me.prod.admin, errori: req.me.prod.admin ? info.filter(x => x.errore).map(x => `${x.sede}: ${x.errore}`) : [] });
+}));
 /* ---------- pagine ---------- */
 app.get('/', (req, res) => {
   res.set('Cache-Control', 'no-store');

@@ -5,6 +5,7 @@ const { Pool } = require('pg');
 const S = require('../lib/suite');
 const AD = require('../lib/alfadocs');
 const FIN = require('../lib/finanza');
+const PENDING = require('./alfadocs-pending');
 
 const url = process.env.DATABASE_URL || '';
 const pool = new Pool({ connectionString: url, ssl: process.env.PGSSL === 'true' || /\.render\.com/.test(url) ? { rejectUnauthorized: false } : false, max: 2 });
@@ -62,6 +63,7 @@ async function aggiornaMese(anno, mese, finoA) {
       const t0 = Date.now(); console.log(`AlfaDocs → Consuntivo: ${chiaveMese} · ${sede} · inizio`);
       const r = await AD.calcola(AD.chiaveDi(sede), da, a, f => { stato.fase = f; }, noti, sede);
       console.log(`AlfaDocs → Consuntivo: ${chiaveMese} · ${sede} · fatto in ${Math.round((Date.now() - t0) / 1000)} s (${r.pazienti} pazienti, ${r.piani} piani di cura, ${r.prestazioni} prestazioni eseguite)`);
+      await PENDING.ricordaPiani(sede, r.pianiIds).catch(e => console.warn('Pending (piani):', e.message));
       // nel Consuntivo il «fatturato» è il fatturato NETTO delle fatture (non gli incassi); la polispecialistica è tolta e va nella sua sede
       daScrivere.push({ sede, siteId: site.id, incassato: r.fatturato, produzione: r.produzione, prestazioni: r.prestazioni });
       for (const l of r.poli.listini) await q(`insert into suite.alfadocs_poli_listini (slug, sede, listino) values ($1,$2,$3)
@@ -102,6 +104,8 @@ function aggiorna(ancheMesePrima = false) {
     // il giorno 1 (e il 2, se la notte prima non è andata) si chiude il mese appena finito
     if (ancheMesePrima || +oggi.slice(8, 10) <= 2) { const pa = mese === 1 ? anno - 1 : anno, pm = mese === 1 ? 12 : mese - 1; await aggiornaMese(pa, pm).catch(e => console.error('AlfaDocs → Consuntivo (mese finito):', e.message)); }
     await aggiornaMese(anno, mese, oggi);
+    // poi il Pending dell'app REC (stessi dati AlfaDocs)
+    stato.sedeInCorso = 'Pending'; await PENDING.aggiorna(f => { stato.fase = f; }).catch(e => console.error('Pending:', e.message));
   })().catch(e => { stato.errore = e.message; console.error('AlfaDocs → Consuntivo:', e.message); }).finally(() => { corsa = null; stato.inCorso = false; stato.sedeInCorso = ''; stato.fase = ''; stato.finito = new Date().toISOString(); });
   return corsa;
 }
