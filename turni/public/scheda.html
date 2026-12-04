@@ -204,6 +204,12 @@ table.tg th.oggi{color:var(--teal-ink)}
 .viewer-b{flex:1;overflow:auto;padding:18px 16px 40px;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .doc{max-width:900px;margin:0 auto;background-repeat:repeat}
 .doc .testo{white-space:pre-wrap;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:22px}
+.doc .testoh{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:22px;line-height:1.55;overflow-wrap:anywhere}
+.testoh h3{font-size:20px;margin:18px 0 6px}.testoh h4{font-size:17px;margin:14px 0 4px}.testoh p{margin:0 0 10px}.testoh ul,.testoh ol{margin:0 0 10px;padding-left:24px}.testoh>:first-child{margin-top:0}
+.edbar{display:flex;gap:6px;flex-wrap:wrap;padding:8px;border:1px solid var(--line);border-bottom:0;border-radius:12px 12px 0 0;background:var(--surface-2,var(--surface));position:sticky;top:-18px;z-index:2}
+.edbar button{border:1px solid var(--line);background:var(--surface);color:inherit;border-radius:8px;min-width:40px;height:38px;padding:0 10px;font-weight:600;cursor:pointer}
+.doc .testoh.ed{border-radius:0 0 12px 12px;min-height:50vh;outline:none;user-select:text;-webkit-user-select:text}
+.doc .testoh.ed:focus{border-color:var(--accent,#2B8384)}
 .pdf-page{display:block;width:100%;height:auto;margin:0 auto 12px;border:1px solid var(--line);border-radius:6px;background:#fff}
 .viewer-f{padding:12px 16px max(12px,env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--surface);display:flex;justify-content:flex-end;gap:10px;align-items:center}
 body.nascosto .viewer-b{filter:blur(18px)}
@@ -333,7 +339,7 @@ function filigrana(nome){
 function apriViewer(o){
   const v = $('#viewer');
   v.innerHTML = `<div class="viewer-h"><button class="btn small" id="vChiudi">← Indietro</button><b class="grow">${esc(o.titolo)}</b>${o.versione ? `<span class="tag">Versione ${o.versione}</span>` : ''}</div>
-    <div class="viewer-b"><div class="doc" ${o.protetto ? `style="background-image:${filigrana(S.nome)}"` : ''}>${o.pdfUrl ? '<div id="pdfh"></div>' : `<div class="testo">${esc(o.testo || 'Documento senza testo.')}</div>`}</div></div>
+    <div class="viewer-b"><div class="doc" ${o.protetto ? `style="background-image:${filigrana(S.nome)}"` : ''}>${o.pdfUrl ? '<div id="pdfh"></div>' : o.html ? `<div class="testoh">${o.html}</div>` : `<div class="testo">${esc(o.testo || 'Documento senza testo.')}</div>`}</div></div>
     ${o.piede ? `<div class="viewer-f">${o.piede}</div>` : ''}`;
   v.hidden = false; document.body.style.overflow = 'hidden';
   document.body.classList.toggle('protetto', !!o.protetto);
@@ -358,7 +364,7 @@ function orariHtml(o){
 }
 function apriDocInfo(d, dopo){
   const accetta = d.tipo === 'regolamento' && !INFO.me.admin && !d.letto;
-  apriViewer({ titolo: d.titolo, versione: d.versione, pdfUrl: d.pdf ? `/api/scheda/doc/${d.id}/file` : null, testo: d.testo, protetto: true,
+  apriViewer({ titolo: d.titolo, versione: d.versione, pdfUrl: d.pdf ? `/api/scheda/doc/${d.id}/file` : null, testo: d.testo, html: d.html, protetto: true,
     piede: accetta ? `<span class="grow muted small">Leggi tutto il regolamento prima di accettare.</span><button class="btn primary" id="accetto">Ho letto e accetto</button>` : '',
     onPiede: () => { if (accetta) $('#accetto').onclick = async () => { try { await api('POST', `/api/scheda/doc/${d.id}/letto`, {}); chiudiViewer(); toast('Grazie, registrato.'); dopo && dopo(); } catch (e) { toast(e.message); } }; } });
   if (!d.pdf && LINEE.some(([t]) => t === d.tipo) && !INFO.me.admin && !d.letto) api('POST', `/api/scheda/doc/${d.id}/letto`, {}).catch(() => {});

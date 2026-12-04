@@ -2,7 +2,7 @@
 // Dati ufficiali: sedi e medici dal pannello accessi; orari di partenza 9:30-18:30 lun-ven, sabato e domenica chiusi.
 // Finché l'amministratore non la attiva per tutti, la vedono solo gli amministratori.
 const store = require('../accessi/lib/store');
-const { pdfText, wordText } = require('../lib/extract');
+const { pdfText, wordText, wordHtml, testoHtml, pulisciHtml, htmlTesto } = require('../lib/extract');
 
 const BRANCHE = ['Prime visite', 'Conservativa', 'Intarsi', 'Endo', 'Endo avanzata', 'Chirurgia base', 'Implantologia base', 'Chirurgia avanzata',
   'Protesi su impianti', 'Protesi full arch', 'Protesi mobile', 'Protesi su denti naturali', 'Protesi denti naturali avanzato',
@@ -27,7 +27,15 @@ module.exports = function scheda(app, { db, needUser, needAdmin, wrap, bad, uplo
         file bytea, file_nome text, file_mime text, testo text not null default '', attivo boolean not null default true,
         caricato timestamptz not null default now(), caricato_da text);
       create table if not exists sch_letture (user_id text not null, doc_id text not null, letto timestamptz not null default now(), primary key (user_id, doc_id));
+      alter table sch_doc add column if not exists html text;
     `);
+    // documenti caricati prima: si convertono una volta in testo modificabile nell'app (il file originale resta salvato)
+    const { rows: daConv } = await db.q(`select id, file, file_mime, testo from sch_doc where attivo and html is null`);
+    for (const d of daConv) {
+      let html = '';
+      try { html = /pdf/i.test(d.file_mime || '') ? testoHtml(d.file ? await pdfText(d.file) : d.testo) : d.file ? await wordHtml(d.file) : testoHtml(d.testo); } catch { html = testoHtml(d.testo); }
+      await db.q('update sch_doc set html = $2 where id = $1 and html is null', [d.id, html]);
+    }
   })().catch(e => { pronto = null; throw e; }));
 
   const imp = async k => { await migrate(); const { rows } = await db.q('select v from sch_impostazioni where k = $1', [k]); return rows[0] ? rows[0].v : null; };
@@ -58,7 +66,7 @@ module.exports = function scheda(app, { db, needUser, needAdmin, wrap, bad, uplo
     return rows;
   }
   const docShape = (d, letto) => ({ id: d.id, tipo: d.tipo, titolo: d.titolo, versione: d.versione, mansioni: d.mansioni, caricato: d.caricato,
-    haFile: !!d.file_nome, mime: d.file_mime, pdf: /pdf/i.test(d.file_mime || ''), testo: /pdf/i.test(d.file_mime || '') ? '' : d.testo, letto: letto || null });
+    haFile: !!d.file_nome, mime: d.file_mime, pdf: !d.html && /pdf/i.test(d.file_mime || ''), testo: /pdf/i.test(d.file_mime || '') ? '' : d.testo, html: d.html || '', letto: letto || null });
 
   async function vede(req) {
     if (isAdmin(req.user)) return true;
@@ -73,7 +81,7 @@ module.exports = function scheda(app, { db, needUser, needAdmin, wrap, bad, uplo
     // sedi della persona: un medico le ha in Branche medici, gli altri quelle assegnate nel pannello accessi
     let mieSedi = medico ? (meds.find(m => m.id === me.ssoId)?.sedi || []) : (await store.sediNote(me.ssoId)).map(e => e.id);
     if (admin && !mieSedi.length) mieSedi = ss.map(s => s.id);
-    const { rows: docs } = await db.q(`select * from sch_doc where attivo order by tipo, titolo`);
+    const { rows: docs } = await db.q(`select id, tipo, titolo, versione, mansioni, file_nome, file_mime, testo, html, caricato from sch_doc where attivo order by tipo, titolo`);
     const { rows: lett } = await db.q('select doc_id, letto from sch_letture where user_id = $1', [me.ssoId]);
     const lm = Object.fromEntries(lett.map(l => [l.doc_id, l.letto]));
     const visDoc = d => admin || !(d.mansioni || []).length || (d.mansioni || []).includes(me.figura);
@@ -199,8 +207,29 @@ module.exports = function scheda(app, { db, needUser, needAdmin, wrap, bad, uplo
       const { rows } = await db.q(`select versione, titolo, mansioni from sch_doc where id = $1 and tipo = $2`, [req.body.sostituisce, tipo]);
       if (rows[0]) { versione = rows[0].versione + 1; await db.q('update sch_doc set attivo = false where id = $1', [req.body.sostituisce]); }
     }
-    await db.q(`insert into sch_doc (id, tipo, titolo, versione, mansioni, file, file_nome, file_mime, testo, caricato_da) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-      [id, tipo, titolo, versione, JSON.stringify(mans), f.buffer, nome, pdf ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', testo.slice(0, 500000), req.user.sso_id]);
+    let html = ''; try { html = pdf ? testoHtml(testo) : await wordHtml(f.buffer); } catch { html = testoHtml(testo); }
+    await db.q(`insert into sch_doc (id, tipo, titolo, versione, mansioni, file, file_nome, file_mime, testo, html, caricato_da) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [id, tipo, titolo, versione, JSON.stringify(mans), f.buffer, nome, pdf ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', testo.slice(0, 500000), html, req.user.sso_id]);
+    res.json({ id, versione });
+  }));
+  // modifica nell'app: ogni salvataggio è una nuova versione, quella di prima resta archiviata (non si cancella).
+  // Regolamento: nuova versione = tutti devono rileggerlo e accettarlo di nuovo.
+  app.post('/api/scheda/doc/:id/modifica', needAdmin, wrap(async (req, res) => {
+    await migrate();
+    const { rows: [d] } = await db.q('select id, tipo, titolo, versione, mansioni, attivo from sch_doc where id = $1', [req.params.id]);
+    if (!d || !d.attivo) return bad(res, 404, 'Documento non trovato: ricarica la pagina.');
+    const html = pulisciHtml(req.body.html), testo = htmlTesto(html);
+    if (!testo.trim()) return bad(res, 400, 'Il documento è vuoto.');
+    const titolo = String(req.body.titolo || '').trim().slice(0, 160) || d.titolo;
+    let versione = d.versione + 1;
+    if (d.tipo === 'regolamento') {
+      const { rows } = await db.q(`select max(versione)::int as v from sch_doc where tipo = 'regolamento'`);
+      versione = (rows[0].v || 0) + 1;
+      await db.q(`update sch_doc set attivo = false where tipo = 'regolamento' and attivo`);
+    } else await db.q('update sch_doc set attivo = false where id = $1', [d.id]);
+    const id = db.newId();
+    await db.q(`insert into sch_doc (id, tipo, titolo, versione, mansioni, testo, html, caricato_da) values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [id, d.tipo, titolo, versione, JSON.stringify(d.mansioni || []), testo.slice(0, 500000), html, req.user.sso_id]);
     res.json({ id, versione });
   }));
   app.put('/api/scheda/doc/:id', needAdmin, wrap(async (req, res) => {
