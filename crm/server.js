@@ -918,7 +918,22 @@ async function semi() {
     console.log(`CRM: setter di Gestione lead impostati: ${n} su 2.`);
   }
 }
-async function start() { await db.migrate(); await semi().catch(e => console.warn('CRM: impostazioni iniziali non riuscite:', e.message));
+// SOLO CONTEGGI (non cambia nulla): lead caricati da Excel per giorno di caricamento, per decidere con Giancarlo quali mettere in archivio.
+// «mai lavorati» = nessuna chiamata, nessun appuntamento; data vera = «Arrivato il» nelle info (data di Excel) se c'è.
+async function contaImportExcel() {
+  const { rows } = await db.q(`select to_char(l.creato_il at time zone 'Europe/Rome', 'YYYY-MM-DD') as giorno, l.marketing, l.esito, to_char(l.data_lead, 'YYYY-MM-DD') as data_lead, l.info,
+    l.chiamate, l.data_fissato, l.data_app, exists (select 1 from lead_chiamate c where c.lead_id = l.id) as chiamato from leads l where l.origine = 'excel'`);
+  const g = {};
+  for (const r of rows) {
+    const m = String(r.info || '').match(/Arrivato il:\s*(\d{5})(?:\.\d+)?/i);
+    const vera = m ? new Date(Date.UTC(1899, 11, 30) + Number(m[1]) * 864e5).toISOString().slice(0, 10) : r.data_lead;
+    const lav = r.chiamate > 0 || r.chiamato || r.data_fissato || r.data_app;
+    const k = `${r.giorno} ${r.marketing}`; const x = g[k] || (g[k] = { tot: 0, mai: 0, maiPrima3: 0, conData: 0, esiti: {} });
+    x.tot++; if (m) x.conData++; if (!lav) { x.mai++; if (vera < '2026-12-03') x.maiPrima3++; } x.esiti[r.esito] = (x.esiti[r.esito] || 0) + 1;
+  }
+  for (const [k, x] of Object.entries(g).sort()) console.log(`CRM lead Excel · caricati ${k}: ${x.tot} lead, ${x.conData} con «Arrivato il», mai lavorati ${x.mai} (di cui arrivati prima del 03/12: ${x.maiPrima3}) · esiti ${JSON.stringify(x.esiti)}`);
+}
+async function start() { await db.migrate(); contaImportExcel().catch(e => console.warn('CRM lead Excel, conteggio:', e.message)); await semi().catch(e => console.warn('CRM: impostazioni iniziali non riuscite:', e.message));
   assegnaMedici().then(n => n && console.log(`CRM: medici registrati collegati a ${n} righe del vecchio foglio.`)).catch(e => console.warn('CRM: assegnazione medici non riuscita:', e.message)); attivaCommerciali().catch(async e => {
   console.warn('CRM: attivazione commerciali non riuscita (si riprova al prossimo avvio):', e.message);
   await db.q(`delete from impostazioni where k = '_attiva_rap_rul_2026_11'`).catch(() => {});
