@@ -16,9 +16,9 @@ const migrate = () => pronto || (pronto = q(`create schema if not exists suite;
     prestazioni int, stato text not null default '', errore text not null default '', aggiornato timestamptz not null default now(), primary key (slug, mese, sede));
   create table if not exists suite.alfadocs_differenze (id serial primary key, slug text not null, mese text not null, sede text not null, site_id text not null,
     campo text not null, prima numeric not null, alfadocs numeric not null, il timestamptz not null default now(), esito text not null default '');
-  -- medici della polispecialistica visti nelle fatture «POLIMED…» di una chiave: la loro produzione va alla polispecialistica anche nei mesi senza fatture
-  create table if not exists suite.alfadocs_poli_op (slug text not null, sede text not null, operatore text not null, nome text not null default '', visto timestamptz not null default now(),
-    primary key (slug, sede, operatore))`));
+  -- listini AlfaDocs della polispecialistica (imparati dai piani delle sue fatture): la produzione dei piani con quel listino va alla polispecialistica
+  create table if not exists suite.alfadocs_poli_listini (slug text not null, sede text not null, listino text not null, visto timestamptz not null default now(),
+    primary key (slug, sede, listino))`));
 const SLUG = 'tosmile';
 const roma = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
 const fineMese = (anno, mese) => new Date(Date.UTC(anno, mese, 0)).toISOString().slice(0, 10);
@@ -58,15 +58,15 @@ async function aggiornaMese(anno, mese, finoA) {
     const site = sito(sede);
     try {
       if (!site) throw new Error('scegli a quale sede del consuntivo va');
-      const noti = (await q('select operatore from suite.alfadocs_poli_op where slug = $1 and sede = $2', [SLUG, sede])).rows.map(r => r.operatore);
+      const noti = (await q('select listino from suite.alfadocs_poli_listini where slug = $1 and sede = $2', [SLUG, sede])).rows.map(r => r.listino);
       const t0 = Date.now(); console.log(`AlfaDocs → Consuntivo: ${chiaveMese} · ${sede} · inizio`);
       const r = await AD.calcola(AD.chiaveDi(sede), da, a, f => { stato.fase = f; }, noti, sede);
       console.log(`AlfaDocs → Consuntivo: ${chiaveMese} · ${sede} · fatto in ${Math.round((Date.now() - t0) / 1000)} s (${r.pazienti} pazienti, ${r.piani} piani di cura, ${r.prestazioni} prestazioni eseguite)`);
       // nel Consuntivo il «fatturato» è il fatturato NETTO delle fatture (non gli incassi); la polispecialistica è tolta e va nella sua sede
       daScrivere.push({ sede, siteId: site.id, incassato: r.fatturato, produzione: r.produzione, prestazioni: r.prestazioni });
-      for (const o of r.poli.operatori) await q(`insert into suite.alfadocs_poli_op (slug, sede, operatore, nome) values ($1,$2,$3,$4)
-        on conflict (slug, sede, operatore) do update set nome = case when excluded.nome <> '' then excluded.nome else suite.alfadocs_poli_op.nome end, visto = now()`, [SLUG, sede, o.id, o.nome]);
-      if (r.poli.fatturato || r.poli.produzione || r.poli.operatori.length) {
+      for (const l of r.poli.listini) await q(`insert into suite.alfadocs_poli_listini (slug, sede, listino) values ($1,$2,$3)
+        on conflict (slug, sede, listino) do update set visto = now()`, [SLUG, sede, l]);
+      if (r.poli.fatturato || r.poli.produzione || r.poli.listini.length) {
         const np = nomePoli(sede), sp = sito(np);
         if (sp) daScrivere.push({ sede: np, siteId: sp.id, incassato: r.poli.fatturato, produzione: r.poli.produzione, prestazioni: r.poli.prestazioni });
         else await q(`insert into suite.alfadocs_esiti (slug, mese, sede, incassato, produzione, prestazioni, stato, errore) values ($1,$2,$3,$4,$5,$6,'errore',$7)
@@ -117,13 +117,13 @@ function monta(app, { wrap, bad }) {
     const M = await mappa();
     const esiti = Object.fromEntries((await q('select * from suite.alfadocs_esiti where slug = $1 and mese = $2', [SLUG, chiaveMese])).rows.map(r => [r.sede, r]));
     const poliNomi = new Set(await righePoli());
-    const { rows: ops } = await q('select sede, operatore, nome from suite.alfadocs_poli_op where slug = $1 order by nome', [SLUG]);
+    const { rows: lis } = await q('select sede, listino from suite.alfadocs_poli_listini where slug = $1', [SLUG]);
     const sedi = AD.chiavi().flatMap(s => [s, ...(poliNomi.has(nomePoli(s)) ? [nomePoli(s)] : [])]).map(sede => {
       const site = fin ? (M[sede] ? fin.sedi.find(s => s.id === M[sede]) : FIN.trova(fin.sedi, sede)) : null;
       const e = esiti[sede];
       return { sede, siteId: site?.id || '', sceltaAMano: !!M[sede], incassato: e ? Number(e.incassato) : null, produzione: e ? Number(e.produzione) : null,
         prestazioni: e?.prestazioni ?? null, stato: e?.stato || '', errore: e?.errore || '', aggiornato: e?.aggiornato || null,
-        mediciPoli: sede.startsWith('POLIMEDICA ') ? ops.filter(o => nomePoli(o.sede) === sede).map(o => o.nome || o.operatore) : [] };
+        listiniPoli: sede.startsWith('POLIMEDICA ') ? lis.filter(o => nomePoli(o.sede) === sede).length : 0 };
     });
     const { rows: diff } = await q(`select id, mese, sede, campo, prima, alfadocs, il from suite.alfadocs_differenze where slug = $1 and esito = '' order by il`, [SLUG]);
     res.set('Cache-Control', 'no-store').json({ mese: chiaveMese, sedi, sediConsuntivo: fin?.sedi || [], errFin, stato,
@@ -156,8 +156,6 @@ function monta(app, { wrap, bad }) {
 let fattoIl = '';
 function pianifica() {
   if (S.TENANT) return;
-  // diagnosi di una volta per il Pending (solo nomi dei campi nel registro)
-  setTimeout(() => { if (AD.configurato()) AD.diagnosiPending('CABRAS').catch(e => console.warn('AlfaDocs diagnosi:', e.message)); }, 60e3).unref();
   setInterval(() => {
     if (!AD.configurato()) return;
     const ora = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
