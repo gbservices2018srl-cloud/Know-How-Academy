@@ -433,7 +433,14 @@ app.get('/api/produzione', needProd, wrap(async (req, res) => {
   try { await allineaProduzione(anno); } catch (e) { console.warn('REC produzione (allineamento):', finanza.messaggio(e)); }
   const sedi = req.me.prod.sedi, ids = sedi.map(s => s.id);
   const { rows } = await db.q('select * from produzione where sede_id = any($1) and anno = $2 order by sede_nome, mese', [ids, anno]);
-  res.json({ anno, sedi, righe: rows.map(formaP), oggi: oggi() });
+  // fatturato del mese di ogni sede (Consuntivo), per la percentuale produzione / fatturato
+  const fatt = {};
+  try {
+    const az = await finanza.aziendaToSmile();
+    const cons = az && await finanza.chiama(`/api/_appgestione/consuntivo?azienda=${encodeURIComponent(az)}&anno=${anno}&mese=1`);
+    if (cons && cons.annoNelGestionale === anno) for (const s of sedi) { const f = sedeFin(cons, s.nome); if (Array.isArray(f?.fatturatoMesi)) fatt[s.id] = f.fatturatoMesi.map(v => Math.round(num(v) * 100) / 100); }
+  } catch (e) { console.warn('REC produzione (fatturato):', finanza.messaggio(e)); }
+  res.json({ anno, sedi, righe: rows.map(formaP), fatturato: fatt, oggi: oggi() });
 }));
 /* ---------- pagine ---------- */
 app.get('/', (req, res) => {
