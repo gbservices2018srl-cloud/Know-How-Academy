@@ -477,6 +477,18 @@ app.get('/api/pending', needProd, wrap(async (req, res) => {
   res.set('Cache-Control', 'no-store').json({ sedi, categorie, pending: Object.values(P).map(x => ({ ...x, e: Math.round(x.e * 100) / 100 })),
     incassare: I.sort((a, b) => b.e - a.e), aggiornato: agg, admin: !!req.me.prod.admin, errori: req.me.prod.admin ? info.filter(x => x.errore).map(x => `${x.sede}: ${x.errore}`) : [] });
 }));
+// scheda del paziente nel Pending: le prestazioni ancora da fare dei suoi piani in pending
+app.get('/api/pending/voci', needProd, wrap(async (req, res) => {
+  const k = String(req.query.k || ''), i = k.indexOf('|'), sedeA = k.slice(0, i), paz = k.slice(i + 1);
+  if (i < 0 || !finanza.trova(req.me.prod.sedi, sedeA.replace(/^POLIMEDICA\s+/i, '')) && !finanza.trova(req.me.prod.sedi, sedeA)) return bad(res, 403, 'Sede non tua.');
+  let voci = [], piani = [];
+  try {
+    voci = (await db.q(`select piano, voce, categoria, valore::float8 as valore from suite.pending_voci where slug = 'tosmile' and sede = $1 and paziente = $2 order by piano, categoria, voce`, [sedeA, paz])).rows;
+    piani = (await db.q(`select distinct on (piano) piano, eseguito::float8 as eseguito, incassato::float8 as incassato from suite.pending_piani where slug = 'tosmile' and sede = $1 and paziente = $2 and piano = any($3)`,
+      [sedeA.replace(/^POLIMEDICA\s+/i, ''), paz, [...new Set(voci.map(v => v.piano))]])).rows;
+  } catch { /* tabelle non ancora create */ }
+  res.set('Cache-Control', 'no-store').json({ voci, piani });
+}));
 app.post('/api/pending/escludi', needProd, wrap(async (req, res) => {
   const k = String(req.body.k || '').slice(0, 200), sedeA = k.split('|')[0];
   const s = finanza.trova(req.me.prod.sedi, sedeA); if (!s) return bad(res, 403, 'Sede non tua.');

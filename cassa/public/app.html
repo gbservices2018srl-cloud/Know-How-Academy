@@ -627,7 +627,7 @@ async function vPending() {
     const R = Object.values(per).sort((a, b) => (a.x - b.x) || (b.e - a.e));
     lista = `<div style="margin-top:16px"><h3 style="margin:0 0 6px">${esc(PD.cat)} · ${R.filter(r => !r.x).length} ${R.filter(r => !r.x).length === 1 ? 'paziente' : 'pazienti'}${R.some(r => r.x) ? ` <span class="muted" style="font-weight:400;font-size:13px">(+${R.filter(r => r.x).length} esclusi)</span>` : ''}</h3>
       <div class="tw"><table class="t"><thead><tr><th>Paziente</th>${tutte ? '<th>Sede</th>' : ''}<th class="n">Pending</th><th style="text-align:center">Escludi</th></tr></thead>
-      <tbody>${R.map(r => `<tr${r.x ? ' style="opacity:.5"' : ''}><td>${esc(r.n)}</td>${tutte ? `<td>${esc(nomeS(r.s))}</td>` : ''}<td class="n">${fE(r.e)}</td><td style="text-align:center">${chk(r)}</td></tr>`).join('')}</tbody></table></div></div>`;
+      <tbody>${R.map(r => `<tr data-ppaz="${esc(r.z)}" style="cursor:pointer${r.x ? ';opacity:.5' : ''}"><td><span style="text-decoration:underline dotted;text-underline-offset:3px">${esc(r.n)}</span></td>${tutte ? `<td>${esc(nomeS(r.s))}</td>` : ''}<td class="n">${fE(r.e)}</td><td style="text-align:center">${chk(r)}</td></tr>${PD.paz === r.z ? `<tr class="pscheda"><td colspan="${tutte ? 4 : 3}" id="pscheda" style="background:var(--surface-2,rgba(0,0,0,.03));padding:12px 14px"><span class="muted">Carico le voci…</span></td></tr>` : ''}`).join('')}</tbody></table></div></div>`;
   }
   // esclusi: un paziente per riga con il suo pending (tutte le categorie) o il suo da incassare
   const EX = {}; P.filter(r => r.x).forEach(r => { (EX[r.z] = EX[r.z] || { n: r.n, s: r.s, z: r.z, x: true, p: 0, i: 0 }).p += r.e; });
@@ -662,8 +662,20 @@ async function vPending() {
       <li>La Polimedica (piani con il suo listino AlfaDocs) va in «Polispecialistica».</li>
       <li>«Escludi» toglie il paziente dai totali senza cancellarlo: resta negli «Esclusi» finché in AlfaDocs non è a posto.</li>
     </ul>${d.errori.length ? `<p style="color:var(--danger);margin:8px 0 0">Ultimo aggiornamento con errori: ${d.errori.map(esc).join(' · ')}</p>` : ''}</details>` : ''}`;
-  $('#main').querySelectorAll('[data-psede]').forEach(b => b.onclick = () => { PD.sede = b.dataset.psede; PD.cat = ''; vPending(); });
-  $('#main').querySelectorAll('[data-pcat]').forEach(b => b.onclick = () => { PD.cat = PD.cat === b.dataset.pcat ? '' : b.dataset.pcat; vPending(); });
+  $('#main').querySelectorAll('[data-psede]').forEach(b => b.onclick = () => { PD.sede = b.dataset.psede; PD.cat = ''; PD.paz = ''; vPending(); });
+  $('#main').querySelectorAll('[data-pcat]').forEach(b => b.onclick = () => { PD.cat = PD.cat === b.dataset.pcat ? '' : b.dataset.pcat; PD.paz = ''; vPending(); });
+  // scheda del paziente: si apre toccando il nome, si chiude toccandolo di nuovo o aprendo un altro
+  $('#main').querySelectorAll('[data-ppaz]').forEach(tr => tr.onclick = e => { if (e.target.closest('[data-pesc]')) return; PD.paz = PD.paz === tr.dataset.ppaz ? '' : tr.dataset.ppaz; vPending(); });
+  const sc = $('#pscheda');
+  if (sc) {
+    api('GET', 'api/pending/voci?k=' + encodeURIComponent(PD.paz)).then(v => {
+      if (!v.voci.length) { sc.innerHTML = '<span class="muted">Le voci da fare arrivano con il prossimo aggiornamento di stanotte.</span>'; return; }
+      const perP = {}; v.voci.forEach(x => (perP[x.piano] = perP[x.piano] || []).push(x));
+      sc.innerHTML = Object.entries(perP).map(([pid, L]) => { const pi = v.piani.find(x => x.piano === pid) || {};
+        return `<div style="margin-bottom:10px"><div style="font-size:13px" class="muted">Piano di cura · incassato <b>${fE(pi.incassato || 0)}</b> · eseguito <b>${fE(pi.eseguito || 0)}</b></div>
+        <table class="t" style="margin-top:4px"><thead><tr><th>Da fare</th><th>Categoria</th><th class="n">Valore</th></tr></thead><tbody>${L.map(x => `<tr${x.categoria === PD.cat ? ' style="font-weight:700"' : ''}><td>${esc(x.voce || '—')}</td><td>${esc(x.categoria)}</td><td class="n">${fE(x.valore)}</td></tr>`).join('')}</tbody></table></div>`; }).join('');
+    }).catch(x => { sc.textContent = x.message; });
+  }
   $('#main').querySelectorAll('[data-pdet]').forEach(x => x.ontoggle = () => { PD.aperti = PD.aperti || {}; PD.aperti[x.dataset.pdet] = x.open; });
   $('#main').querySelectorAll('[data-pesc]').forEach(c => c.onchange = async () => {
     c.disabled = true;

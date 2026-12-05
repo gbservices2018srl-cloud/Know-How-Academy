@@ -22,6 +22,9 @@ const migrate = () => pronto || (pronto = q(`create schema if not exists suite;
   create table if not exists suite.pending_righe (slug text not null, sede text not null, paziente text not null, nome text not null default '', tipo text not null,
     categoria text not null default '', euro numeric not null, eseguito numeric not null default 0, incassato numeric not null default 0);
   create index if not exists pending_righe_sede on suite.pending_righe (slug, sede);
+  create table if not exists suite.pending_voci (slug text not null, sede text not null, paziente text not null, piano text not null, voce text not null default '',
+    categoria text not null default '', valore numeric not null default 0);
+  create index if not exists pending_voci_paz on suite.pending_voci (slug, sede, paziente);
   create table if not exists suite.pending_sedi (slug text not null, sede text not null, inizio_fatto boolean not null default false, aggiornato timestamptz,
     piani int not null default 0, errore text not null default '', primary key (slug, sede))`));
 const oggi = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
@@ -67,13 +70,13 @@ async function aggiornaSede(sede, cat, avanza) {
   const poliL = new Set((await q('select listino from suite.alfadocs_poli_listini where slug = $1 and sede = $2', [SLUG, sede]).catch(() => ({ rows: [] }))).rows.map(r => r.listino));
   const { rows: piani } = await q(`select piano, paziente, stato, listino, incassato::float8 as inc, eseguito::float8 as ese from suite.pending_piani
     where slug = $1 and sede = $2 and paziente <> '' and ((stato = 'accepted' and incassato - eseguito > $3) or (stato in ('accepted', 'closed') and eseguito - incassato > $3))`, [SLUG, sede, SOGLIA]);
-  const righe = [];
+  const righe = [], voci = [];   // voci = prestazioni ancora da fare dei piani in pending (scheda del paziente nell'app REC)
   for (const p of piani) {
     const sedeR = poliL.has(p.listino) ? 'POLIMEDICA ' + sede : sede, diff = p.inc - p.ese;
     if (diff > SOGLIA) {
       // pending diviso fra le categorie delle prestazioni ancora da fare (in proporzione al loro valore)
       const fare = await AD.daFareDelPiano(chiave, p.piano, B), quote = {};
-      for (const e of fare) { const c = sedeR !== sede ? 'Polispecialistica' : cat(e.voce); quote[c] = (quote[c] || 0) + e.valore; }
+      for (const e of fare) { const c = sedeR !== sede ? 'Polispecialistica' : cat(e.voce); quote[c] = (quote[c] || 0) + e.valore; voci.push([sedeR, p.paziente, p.piano, e.voce, c, e.valore]); }
       const tot = Object.values(quote).reduce((a, b) => a + b, 0);
       if (!tot) righe.push([sedeR, p.paziente, 'pending', sedeR !== sede ? 'Polispecialistica' : CAT.SENZA, r2(diff), p.ese, p.inc]);
       else for (const [c, v] of Object.entries(quote)) righe.push([sedeR, p.paziente, 'pending', c, r2(diff * v / tot), p.ese, p.inc]);
@@ -92,6 +95,9 @@ async function aggiornaSede(sede, cat, avanza) {
   try {
     await c.query('begin');
     await c.query(`delete from suite.pending_righe where slug = $1 and (sede = $2 or sede = $3)`, [SLUG, sede, 'POLIMEDICA ' + sede]);
+    await c.query(`delete from suite.pending_voci where slug = $1 and (sede = $2 or sede = $3)`, [SLUG, sede, 'POLIMEDICA ' + sede]);
+    for (const [s, z, piano, voce, categoria, valore] of voci)
+      await c.query(`insert into suite.pending_voci (slug, sede, paziente, piano, voce, categoria, valore) values ($1,$2,$3,$4,$5,$6,$7)`, [SLUG, s, z, piano, voce.slice(0, 200), categoria, valore]);
     for (const [s, z, tipo, categoria, euro, ese, inc] of righe)
       await c.query(`insert into suite.pending_righe (slug, sede, paziente, nome, tipo, categoria, euro, eseguito, incassato)
         values ($1,$2,$3,coalesce((select nome from suite.pending_pazienti where slug = $1 and sede = $9 and paziente = $3), ''),$4,$5,$6,$7,$8)`, [SLUG, s, z, tipo, categoria, euro, ese, inc, sede]);
