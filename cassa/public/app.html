@@ -269,7 +269,8 @@ const rigaVers = (v, admin) => `<div class="riga"><div class="gr"><div class="t"
   ${v.puoiAnnullare && !admin ? `<button class="btn sm danger" data-vann="${esc(v.id)}">Annulla</button>` : ''}
   ${admin && v.stato === 'attesa' ? `<span class="az"><button class="btn sm danger" data-vno="${esc(v.id)}">Rifiuta</button><button class="btn sm primary" data-vok="${esc(v.id)}">Approva</button></span>` : ''}</div>`;
 const SEZ = [['uscite', 'Uscite di cassa'], ['chiusura', 'Chiusura di cassa'], ['pannello', 'Pannello cassa'], ['produzione', 'Produzione di UL'], ['pending', 'Pending'], ['rifacimenti', 'Rifacimenti']];
-const S = { st: null, v: null, sede: '', periodo: '' };
+const S = { st: null, v: null, sede: '', periodo: '', gruppo: 'cassa' };
+const GRUPPO_PROD = ['produzione', 'pending', 'rifacimenti'];
 
 async function boot() {
   try { S.st = await api('GET', 'api/stato'); } catch (x) { $('#main').innerHTML = `<div class="err">${esc(x.message)}</div>`; return; }
@@ -279,9 +280,11 @@ async function boot() {
   S.sede = S.st.sedi[0]?.id || '';
   S.periodo = S.st.oggi.slice(0, 7);
   const want = new URLSearchParams(location.search).get('v');
-  go(visibili().some(([k]) => k === want) ? want : S.st.cassa ? 'uscite' : S.st.pannello ? 'pannello' : 'produzione', true);
+  // due app separate dalla pagina REC: Gestione Cassa (uscite, chiusura, pannello) e Produzione di UL (produzione, pending, rifacimenti)
+  S.gruppo = GRUPPO_PROD.includes(want) || (!S.st.cassa && !S.st.pannello) ? 'prod' : 'cassa';
+  go(visibili().some(([k]) => k === want) ? want : S.gruppo === 'prod' ? 'produzione' : S.st.cassa ? 'uscite' : 'pannello', true);
 }
-const visibili = () => SEZ.filter(([k]) => k === 'produzione' || k === 'pending' || k === 'rifacimenti' ? !!S.st.prod : k === 'pannello' ? S.st.pannello : S.st.cassa);
+const visibili = () => SEZ.filter(([k]) => (GRUPPO_PROD.includes(k) ? S.gruppo === 'prod' && !!S.st.prod : S.gruppo === 'cassa' && (k === 'pannello' ? S.st.pannello : S.st.cassa)));
 function go(v, replace) {
   S.v = v;
   const u = new URL(location.href); u.searchParams.set('v', v);

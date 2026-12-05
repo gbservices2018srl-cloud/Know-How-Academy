@@ -35,7 +35,7 @@ module.exports = require('../lib/suite').filtraApps([
       { key: 'admin', label: 'Amministratore (vede tutte le sedi)', role: 'admin' },
       { key: 'operatore', label: 'Operatore (vede la sua sede)', ente: 'sedi', enteLabel: 'Quale sede', multi: true },
     ],
-    desc: 'La produzione del mese di ogni sede, presa da sola dal Consuntivo della Gestione finanziaria (AlfaDocs).' },
+    desc: 'Produzione del mese di ogni sede, Pending e Rifacimenti, presi da soli da AlfaDocs.' },
   // Compenso medici: l'amministrazione scrive i compensi del mese (medici × sedi); il medico li approva o li rifiuta;
   // pagati, vanno da soli nel Consuntivo della Gestione finanziaria. I medici la trovano da soli (solo i loro compensi).
   { key: 'compensi', name: 'Compenso medici', url: 'https://appgestione.it/compensi/', color: 'purple', dentro: 'controllo',
