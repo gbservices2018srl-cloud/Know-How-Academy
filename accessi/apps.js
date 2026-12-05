@@ -15,10 +15,10 @@ module.exports = require('../lib/suite').filtraApps([
     desc: 'Andamento economico e dati finanziari del gruppo.' },
   { key: 'bilancio', name: 'Controllo di gestione · Bilancio', url: 'https://finanza.appgestione.it/bilancio', color: 'purple', dentro: 'controllo',
     desc: 'Dal bilancio a 4 sezioni: budget, consuntivo, scostamenti, costi fissi e variabili, break even, EBITDA e utile.' },
-  // REC: Gestione Cassa UL e Produzione di UL (stessa app, su appgestione.it/cassa/)
-  { key: 'rec', name: 'REC', url: 'https://appgestione.it/c/rec', color: 'teal', virtuale: true,
+  // Gestione Receptionist: Gestione Cassa UL e Produzione di UL (stessa app, su appgestione.it/cassa/)
+  { key: 'rec', name: 'Gestione Receptionist', url: 'https://appgestione.it/c/rec', color: 'teal', virtuale: true,
     gruppo: ['cassa', 'produzione'],
-    desc: 'Cassa delle sedi (uscite e chiusure) e produzione mensile delle sedi (dal Consuntivo della Gestione finanziaria, cioè da AlfaDocs).' },
+    desc: 'Cassa delle sedi (uscite e chiusure), produzione mensile, Pending e Rifacimenti delle sedi (da AlfaDocs).' },
   // Gestione Cassa: l'operatore (le sue sedi) registra le uscite (importo, note, contanti/POS/assegno; data automatica)
   // e ogni sera la chiusura (quanto c'è in cassa in contanti, POS e assegni); l'amministratore vede il pannello di ogni sede e complessivo
   { key: 'cassa', name: 'Gestione Cassa', url: 'https://appgestione.it/cassa/', color: 'teal', dentro: 'rec',
