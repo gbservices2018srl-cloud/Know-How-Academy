@@ -453,7 +453,12 @@ app.get('/api/pending', needProd, wrap(async (req, res) => {
     info = (await db.q(`select sede, aggiornato, errore from suite.pending_sedi where slug = 'tosmile'`)).rows;
   } catch { /* tabelle non ancora create: il primo aggiornamento non è ancora finito */ }
   // sede di AlfaDocs (es. «CABRAS», «POLIMEDICA CABRAS») → sede dell'app; la Polimedica senza sede sua va nella sede dentale
-  const sedeDi = n => (finanza.trova(sedi, n) || null);
+  const sedeDi = n => {
+    // «POLIMEDICA CAPOTERRA» → la sede della Polimedica (es. «POLIMED CAPOT»), se c'è; altrimenti la sede dentale
+    const m = String(n).match(/^POLIMEDICA\s+(.+)$/i);
+    if (m) { const luogo = finanza.normSede(m[1]).slice(0, 5); const p = sedi.filter(x => /^polimed/.test(finanza.normSede(x.nome)) && finanza.normSede(x.nome).includes(luogo)); if (p.length === 1) return p[0]; }
+    return finanza.trova(sedi, n) || null;
+  };
   // pazienti esclusi dai totali (restano in elenco finché in AlfaDocs incassato ed eseguito non tornano pari)
   await db.q(`create table if not exists pending_esclusi (k text primary key, da text not null default '', quando timestamptz not null default now())`);
   const esc = new Set((await db.q('select k from pending_esclusi')).rows.map(r => r.k));
