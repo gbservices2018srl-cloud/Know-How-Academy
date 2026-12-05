@@ -454,17 +454,31 @@ app.get('/api/pending', needProd, wrap(async (req, res) => {
   } catch { /* tabelle non ancora create: il primo aggiornamento non è ancora finito */ }
   // sede di AlfaDocs (es. «CABRAS», «POLIMEDICA CABRAS») → sede dell'app; la Polimedica senza sede sua va nella sede dentale
   const sedeDi = n => (finanza.trova(sedi, n) || null);
-  const P = {}, I = [];
+  // pazienti esclusi dai totali (restano in elenco finché in AlfaDocs incassato ed eseguito non tornano pari)
+  await db.q(`create table if not exists pending_esclusi (k text primary key, da text not null default '', quando timestamptz not null default now())`);
+  const esc = new Set((await db.q('select k from pending_esclusi')).rows.map(r => r.k));
+  const P = {}, I = [], tutteK = new Set();
   for (const r of righe) {
+    const z = `${r.sede}|${r.paziente}`; tutteK.add(z);
     const s = sedeDi(r.sede); if (!s) continue;
-    if (r.tipo === 'pending') { const k = `${s.id}|${r.paziente}|${r.categoria}`; (P[k] = P[k] || { s: s.id, n: r.nome || 'Paziente senza nome', c: r.categoria, e: 0 }).e += r.euro; }
-    else I.push({ s: s.id, n: r.nome || 'Paziente senza nome', es: r.eseguito, inc: r.incassato, e: r.euro });
+    if (r.tipo === 'pending') { const k = `${s.id}|${r.paziente}|${r.categoria}`; (P[k] = P[k] || { s: s.id, z, x: esc.has(z), n: r.nome || 'Paziente senza nome', c: r.categoria, e: 0 }).e += r.euro; }
+    else I.push({ s: s.id, z, x: esc.has(z), n: r.nome || 'Paziente senza nome', es: r.eseguito, inc: r.incassato, e: r.euro });
   }
+  // esclusione di chi non ha più differenze in AlfaDocs: non serve più
+  if (righe.length) { const via = [...esc].filter(k => !tutteK.has(k)); if (via.length) await db.q('delete from pending_esclusi where k = any($1)', [via]); }
   const usate = new Set(Object.values(P).map(x => x.c));
   const categorie = [...CAT_BASE, ...[...usate].filter(c => !CAT_BASE.includes(c) && !CAT_FINE.includes(c)).sort(), ...CAT_FINE.filter(c => usate.has(c))];
   const agg = info.map(x => x.aggiornato).filter(Boolean).sort().pop() || null;
   res.set('Cache-Control', 'no-store').json({ sedi, categorie, pending: Object.values(P).map(x => ({ ...x, e: Math.round(x.e * 100) / 100 })),
     incassare: I.sort((a, b) => b.e - a.e), aggiornato: agg, admin: !!req.me.prod.admin, errori: req.me.prod.admin ? info.filter(x => x.errore).map(x => `${x.sede}: ${x.errore}`) : [] });
+}));
+app.post('/api/pending/escludi', needProd, wrap(async (req, res) => {
+  const k = String(req.body.k || '').slice(0, 200), sedeA = k.split('|')[0];
+  const s = finanza.trova(req.me.prod.sedi, sedeA); if (!s) return bad(res, 403, 'Sede non tua.');
+  await db.q(`create table if not exists pending_esclusi (k text primary key, da text not null default '', quando timestamptz not null default now())`);
+  if (req.body.escludi) await db.q(`insert into pending_esclusi (k, da) values ($1,$2) on conflict (k) do update set da = excluded.da, quando = now()`, [k, req.me.nome || '']);
+  else await db.q('delete from pending_esclusi where k = $1', [k]);
+  res.json({ ok: true });
 }));
 /* ---------- pagine ---------- */
 app.get('/', (req, res) => {

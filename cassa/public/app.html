@@ -613,44 +613,61 @@ async function vPending() {
   const nomeS = id => (d.sedi.find(s => s.id === id) || {}).nome || '';
   const qui = r => tutte || r.s === PD.sede;
   const P = d.pending.filter(qui), I = d.incassare.filter(qui);
+  const Pin = P.filter(r => !r.x), Iin = I.filter(r => !r.x);   // nei totali solo i non esclusi
   const cats = d.categorie, col = (c, i) => COL_CAT[c] || ALTRI_COL[i % ALTRI_COL.length];
-  const somme = cats.map(c => P.filter(r => r.c === c).reduce((a, r) => a + r.e, 0)), max = Math.max(...somme, 1), tot = somme.reduce((a, b) => a + b, 0);
+  const somme = cats.map(c => Pin.filter(r => r.c === c).reduce((a, r) => a + r.e, 0)), max = Math.max(...somme, 1), tot = somme.reduce((a, b) => a + b, 0);
   if (PD.cat && !cats.includes(PD.cat)) PD.cat = '';
   const eur0 = n => fE(n).replace(/,\d\d €$/, ' €');
+  const chk = r => `<input type="checkbox" data-pesc="${esc(r.z)}" ${r.x ? 'checked' : ''} aria-label="Escludi" style="width:20px;height:20px">`;
   let lista = '';
   if (PD.cat) {
-    const per = {}; P.filter(r => r.c === PD.cat).forEach(r => { const k = r.n + '|' + r.s; (per[k] = per[k] || { n: r.n, s: r.s, e: 0 }).e += r.e; });
-    const R = Object.values(per).sort((a, b) => b.e - a.e);
-    lista = `<div style="margin-top:16px"><h3 style="margin:0 0 6px">${esc(PD.cat)} · ${R.length} ${R.length === 1 ? 'paziente' : 'pazienti'}</h3>
-      <div class="tw"><table class="t"><thead><tr><th>Paziente</th>${tutte ? '<th>Sede</th>' : ''}<th class="n">Pending</th></tr></thead>
-      <tbody>${R.map(r => `<tr><td>${esc(r.n)}</td>${tutte ? `<td>${esc(nomeS(r.s))}</td>` : ''}<td class="n">${fE(r.e)}</td></tr>`).join('')}</tbody></table></div></div>`;
+    const per = {}; P.filter(r => r.c === PD.cat).forEach(r => { const k = r.z; (per[k] = per[k] || { n: r.n, s: r.s, z: r.z, x: r.x, e: 0 }).e += r.e; });
+    const R = Object.values(per).sort((a, b) => (a.x - b.x) || (b.e - a.e));
+    lista = `<div style="margin-top:16px"><h3 style="margin:0 0 6px">${esc(PD.cat)} · ${R.filter(r => !r.x).length} ${R.filter(r => !r.x).length === 1 ? 'paziente' : 'pazienti'}${R.some(r => r.x) ? ` <span class="muted" style="font-weight:400;font-size:13px">(+${R.filter(r => r.x).length} esclusi)</span>` : ''}</h3>
+      <div class="tw"><table class="t"><thead><tr><th>Paziente</th>${tutte ? '<th>Sede</th>' : ''}<th class="n">Pending</th><th style="text-align:center">Escludi</th></tr></thead>
+      <tbody>${R.map(r => `<tr${r.x ? ' style="opacity:.5"' : ''}><td>${esc(r.n)}</td>${tutte ? `<td>${esc(nomeS(r.s))}</td>` : ''}<td class="n">${fE(r.e)}</td><td style="text-align:center">${chk(r)}</td></tr>`).join('')}</tbody></table></div></div>`;
   }
+  // esclusi: un paziente per riga con il suo pending (tutte le categorie) o il suo da incassare
+  const EX = {}; P.filter(r => r.x).forEach(r => { (EX[r.z] = EX[r.z] || { n: r.n, s: r.s, z: r.z, x: true, p: 0, i: 0 }).p += r.e; });
+  I.filter(r => r.x).forEach(r => { (EX[r.z] = EX[r.z] || { n: r.n, s: r.s, z: r.z, x: true, p: 0, i: 0 }).i += r.e; });
+  const ER = Object.values(EX).sort((a, b) => (b.p + b.i) - (a.p + a.i));
+  const apri = k => PD.aperti && PD.aperti[k] ? ' open' : '';
   const quando = d.aggiornato ? new Date(d.aggiornato).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   $('#main').innerHTML = `
-  <div class="head"><div><h2 class="view">Pending</h2><p>Incassato sui piani di cura meno le prestazioni già eseguite. Tocca una colonna per vedere i pazienti.</p></div></div>
+  <div class="head"><div><h2 class="view">Pending</h2><p>Tocca un riquadro per aprirlo; nel Pending tocca una colonna per vedere i pazienti.</p></div></div>
   <div class="pchips">${pr.sedi.length > 1 ? `<button class="pchip ${tutte ? 'on' : ''}" data-psede="">Tutta l'azienda</button>` : ''}${d.sedi.map(s => `<button class="pchip ${!tutte && s.id === PD.sede ? 'on' : ''}" data-psede="${esc(s.id)}">${esc(s.nome)}</button>`).join('')}</div>
-  <div class="card pad">
-    <div class="sez-t"><div><div class="muted" style="font-size:13px">Pending totale</div><div style="font:800 clamp(26px,4.5vw,38px)/1.1 var(--f-display);font-variant-numeric:tabular-nums">${fE(tot)}</div></div>
-      <div class="muted" style="font-size:12.5px;text-align:right">${quando ? 'Aggiornato il ' + quando : 'Non ancora calcolato: arriva con il prossimo aggiornamento di AlfaDocs'}<br>ogni notte e con «Aggiorna adesso»</div></div>
+  <p class="muted" style="font-size:12.5px;margin:0 0 10px">${quando ? 'Aggiornato il ' + quando : 'Non ancora calcolato: arriva con il prossimo aggiornamento di AlfaDocs'} · ogni notte e con «Aggiorna adesso»</p>
+  <details class="card pad" data-pdet="pend"${apri('pend')}><summary style="cursor:pointer"><b>Pending</b> · <b style="font-variant-numeric:tabular-nums">${fE(tot)}</b> <span class="muted" style="font-size:13px">(${new Set(Pin.map(r => r.z)).size} pazienti)</span></summary>
     ${cats.length ? `<div class="pgraf" style="--n:${cats.length}">${cats.map((c, i) => `<button class="pcol ${c === PD.cat ? 'on' : ''}" data-pcat="${esc(c)}" aria-label="${esc(c)}"><span class="pv">${eur0(somme[i])}</span><span class="pb" style="height:${Math.max(0.5, somme[i] / max * 86)}%;background:${col(c, i)}"></span></button>`).join('')}</div>
     <div class="pnomi" style="--n:${cats.length}">${cats.map(c => `<span>${esc(c)}</span>`).join('')}</div>` : ''}
     ${lista || '<p class="muted" style="margin:12px 0 0;font-size:13px">Tocca una colonna per vedere i pazienti.</p>'}
-  </div>
-  <div class="card pad" style="margin-top:14px">
-    <h3 style="margin:0 0 2px">Da incassare</h3><p class="muted" style="margin:0 0 8px;font-size:13px">Pazienti con prestazioni eseguite ma incassate di meno.</p>
-    ${I.length ? `<div class="tw"><table class="t"><thead><tr><th>Paziente</th>${tutte ? '<th>Sede</th>' : ''}<th class="n">Eseguito</th><th class="n">Incassato</th><th class="n">Da incassare</th></tr></thead>
-    <tbody>${I.map(r => `<tr><td>${esc(r.n)}</td>${tutte ? `<td>${esc(nomeS(r.s))}</td>` : ''}<td class="n">${fE(r.es)}</td><td class="n">${fE(r.inc)}</td><td class="n"><b>${fE(r.e)}</b></td></tr>`).join('')}</tbody>
-    <tfoot><tr><td>Totale</td>${tutte ? '<td></td>' : ''}<td></td><td></td><td class="n">${fE(I.reduce((a, r) => a + r.e, 0))}</td></tr></tfoot></table></div>` : '<p class="muted" style="margin:0">Nessuno.</p>'}
-  </div>
-  ${d.admin ? `<div class="card pad" style="margin-top:14px;font-size:13.5px"><b>Come si calcola</b> <span class="muted">(lo vede solo l'amministratore)</span>
+  </details>
+  <details class="card pad" style="margin-top:14px" data-pdet="inc"${apri('inc')}><summary style="cursor:pointer"><b>Incassi inferiori alla produzione</b> · <b style="font-variant-numeric:tabular-nums">${fE(Iin.reduce((a, r) => a + r.e, 0))}</b> <span class="muted" style="font-size:13px">(${Iin.length} pazienti)</span></summary>
+    <p class="muted" style="margin:8px 0;font-size:13px">Pazienti con prestazioni eseguite ma incassate di meno: la colonna «Da incassare» è la differenza.</p>
+    ${I.length ? `<div class="tw"><table class="t"><thead><tr><th>Paziente</th>${tutte ? '<th>Sede</th>' : ''}<th class="n">Eseguito</th><th class="n">Incassato</th><th class="n">Da incassare</th><th style="text-align:center">Escludi</th></tr></thead>
+    <tbody>${I.slice().sort((a, b) => a.x - b.x).map(r => `<tr${r.x ? ' style="opacity:.5"' : ''}><td>${esc(r.n)}</td>${tutte ? `<td>${esc(nomeS(r.s))}</td>` : ''}<td class="n">${fE(r.es)}</td><td class="n">${fE(r.inc)}</td><td class="n"><b>${fE(r.e)}</b></td><td style="text-align:center">${chk(r)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Nessuno.</p>'}
+  </details>
+  <details class="card pad" style="margin-top:14px" data-pdet="esc"${apri('esc')}><summary style="cursor:pointer"><b>Esclusi, da chiudere sul gestionale</b> · ${ER.length} ${ER.length === 1 ? 'paziente' : 'pazienti'}</summary>
+    <p class="muted" style="margin:8px 0;font-size:13px">Non contano nei totali. Spariscono da soli quando in AlfaDocs incassato ed eseguito tornano pari. Togli la spunta per rimetterli nei totali.</p>
+    ${ER.length ? `<div class="tw"><table class="t"><thead><tr><th>Paziente</th>${tutte ? '<th>Sede</th>' : ''}<th class="n">Pending</th><th class="n">Da incassare</th><th style="text-align:center">Escluso</th></tr></thead>
+    <tbody>${ER.map(r => `<tr><td>${esc(r.n)}</td>${tutte ? `<td>${esc(nomeS(r.s))}</td>` : ''}<td class="n">${r.p ? fE(r.p) : '—'}</td><td class="n">${r.i ? fE(r.i) : '—'}</td><td style="text-align:center">${chk(r)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:0">Nessuno.</p>'}
+  </details>
+  ${d.admin ? `<details class="card pad" style="margin-top:14px;font-size:13.5px" data-pdet="calc"${apri('calc')}><summary style="cursor:pointer"><b>Come si calcola</b> <span class="muted">(lo vede solo l'amministratore)</span></summary>
     <ul style="margin:6px 0 0;padding-left:20px;line-height:1.55">
-      <li>Per ogni piano di cura accettato in AlfaDocs: <b>incassato − eseguito</b>. Se resta qualcosa è pending; se l'eseguito supera l'incassato va in «Da incassare».</li>
+      <li>Per ogni piano di cura accettato in AlfaDocs: <b>incassato − eseguito</b>. Se resta qualcosa è pending; se l'eseguito supera l'incassato va in «Incassi inferiori alla produzione». Differenze fino a 5 € (bollo, arrotondamenti) non contano.</li>
       <li>Il pending di un paziente si divide fra le categorie delle prestazioni ancora da fare, in proporzione al loro valore. La categoria è quella scelta in Listino & margini (stesso nome, o nome quasi uguale).</li>
       <li>Voci che nel listino attuale non ci sono: parole chiave chiare (impianto, allineatori, igiene…); le altre vanno in «Voci vecchie non associabili al listino attuale». Voci del listino senza categoria: «Senza categoria».</li>
       <li>La Polimedica (piani con il suo listino AlfaDocs) va in «Polispecialistica».</li>
-    </ul>${d.errori.length ? `<p style="color:var(--danger);margin:8px 0 0">Ultimo aggiornamento con errori: ${d.errori.map(esc).join(' · ')}</p>` : ''}</div>` : ''}`;
+      <li>«Escludi» toglie il paziente dai totali senza cancellarlo: resta negli «Esclusi» finché in AlfaDocs non è a posto.</li>
+    </ul>${d.errori.length ? `<p style="color:var(--danger);margin:8px 0 0">Ultimo aggiornamento con errori: ${d.errori.map(esc).join(' · ')}</p>` : ''}</details>` : ''}`;
   $('#main').querySelectorAll('[data-psede]').forEach(b => b.onclick = () => { PD.sede = b.dataset.psede; PD.cat = ''; vPending(); });
   $('#main').querySelectorAll('[data-pcat]').forEach(b => b.onclick = () => { PD.cat = PD.cat === b.dataset.pcat ? '' : b.dataset.pcat; vPending(); });
+  $('#main').querySelectorAll('[data-pdet]').forEach(x => x.ontoggle = () => { PD.aperti = PD.aperti || {}; PD.aperti[x.dataset.pdet] = x.open; });
+  $('#main').querySelectorAll('[data-pesc]').forEach(c => c.onchange = async () => {
+    c.disabled = true;
+    try { await api('POST', 'api/pending/escludi', { k: c.dataset.pesc, escludi: c.checked }); toast(c.checked ? 'Escluso dai totali.' : 'Rimesso nei totali.'); vPending(); }
+    catch (x) { c.checked = !c.checked; c.disabled = false; toast(x.message); }
+  });
 }
 boot();
 </script>
