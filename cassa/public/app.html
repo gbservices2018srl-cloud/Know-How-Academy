@@ -123,6 +123,17 @@ dialog.dlg::backdrop{background:rgba(10,30,30,.45);backdrop-filter:blur(2px)}
 .pnomi{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:clamp(6px,1.6vw,18px);padding-top:7px}
 .pnomi span{font-size:12px;text-align:center;color:var(--muted);overflow-wrap:anywhere;line-height:1.25}
 @media (max-width:600px){.pgraf{height:210px}.pcol .pv{font-size:10.5px}.pnomi span{font-size:10.5px}}
+.rgraf{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:clamp(3px,1vw,10px);align-items:end;height:220px;padding-top:24px;border-bottom:1px solid var(--line)}
+.rgraf .pb{background:#C0504D;max-width:52px}
+.rmesi{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:clamp(3px,1vw,10px);padding-top:6px}.rmesi span{font-size:12px;text-align:center;color:var(--muted)}
+.rtipo{display:grid;grid-template-columns:minmax(90px,150px) 1fr 34px;gap:10px;align-items:center;margin:4px 0;border:0;background:none;padding:6px 4px;border-radius:8px;cursor:pointer;width:100%;font:inherit;color:inherit;text-align:left}
+.rtipo:hover,.rtipo.on{background:color-mix(in srgb,var(--fg) 6%,transparent)}
+.rtipo .tr{height:14px;background:color-mix(in srgb,var(--line) 70%,transparent);border-radius:7px;overflow:hidden}.rtipo .tr i{display:block;height:100%;border-radius:7px}
+.rform{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end}
+.rform label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
+.rform input,.rform select,select[data-rorig]{font:inherit;font-size:16px;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--fg);min-height:44px;width:100%}
+select[data-rorig]{font-size:14px;min-height:36px;padding:5px 8px;width:auto}
+.rtag{font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:99px;background:color-mix(in srgb,var(--fg) 8%,transparent);white-space:nowrap}
 /* filtri e tabelle */
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
 .bar input[type=search]{flex:1 1 240px;min-width:0;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:10px 14px;min-height:44px}
@@ -257,7 +268,7 @@ const rigaVers = (v, admin) => `<div class="riga"><div class="gr"><div class="t"
   <div class="imp">${fE(v.totale)}</div><span class="tag ${STATO_V[v.stato]?.[1] || 'plain'}">${STATO_V[v.stato]?.[0] || v.stato}</span>
   ${v.puoiAnnullare && !admin ? `<button class="btn sm danger" data-vann="${esc(v.id)}">Annulla</button>` : ''}
   ${admin && v.stato === 'attesa' ? `<span class="az"><button class="btn sm danger" data-vno="${esc(v.id)}">Rifiuta</button><button class="btn sm primary" data-vok="${esc(v.id)}">Approva</button></span>` : ''}</div>`;
-const SEZ = [['uscite', 'Uscite di cassa'], ['chiusura', 'Chiusura di cassa'], ['pannello', 'Pannello cassa'], ['produzione', 'Produzione di UL'], ['pending', 'Pending']];
+const SEZ = [['uscite', 'Uscite di cassa'], ['chiusura', 'Chiusura di cassa'], ['pannello', 'Pannello cassa'], ['produzione', 'Produzione di UL'], ['pending', 'Pending'], ['rifacimenti', 'Rifacimenti']];
 const S = { st: null, v: null, sede: '', periodo: '' };
 
 async function boot() {
@@ -270,13 +281,13 @@ async function boot() {
   const want = new URLSearchParams(location.search).get('v');
   go(visibili().some(([k]) => k === want) ? want : S.st.cassa ? 'uscite' : S.st.pannello ? 'pannello' : 'produzione', true);
 }
-const visibili = () => SEZ.filter(([k]) => k === 'produzione' || k === 'pending' ? !!S.st.prod : k === 'pannello' ? S.st.pannello : S.st.cassa);
+const visibili = () => SEZ.filter(([k]) => k === 'produzione' || k === 'pending' || k === 'rifacimenti' ? !!S.st.prod : k === 'pannello' ? S.st.pannello : S.st.cassa);
 function go(v, replace) {
   S.v = v;
   const u = new URL(location.href); u.searchParams.set('v', v);
   history[replace ? 'replaceState' : 'pushState']({ v }, '', u);
   $('#tabs').innerHTML = visibili().map(([k, t]) => `<button class="tab ${k === v ? 'on' : ''}" data-go="${k}">${esc(t)}</button>`).join('');
-  ({ uscite: vUscite, chiusura: vChiusura, pannello: vPannello, produzione: vProduzione, pending: vPending })[v]();
+  ({ uscite: vUscite, chiusura: vChiusura, pannello: vPannello, produzione: vProduzione, pending: vPending, rifacimenti: vRifacimenti })[v]();
 }
 window.addEventListener('popstate', e => { if (e.state?.v) go(e.state.v, true); });
 document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); });
@@ -682,6 +693,73 @@ async function vPending() {
     try { await api('POST', 'api/pending/escludi', { k: c.dataset.pesc, escludi: c.checked }); toast(c.checked ? 'Escluso dai totali.' : 'Rimesso nei totali.'); vPending(); }
     catch (x) { c.checked = !c.checked; c.disabled = false; toast(x.message); }
   });
+}
+/* ================= RIFACIMENTI ================= */
+// da AlfaDocs (voci «rifacimento…» eseguite, ogni notte) e aggiunti a mano; per mese → tipo → pazienti
+const RF = { sede: '', anno: null, mese: null, tipo: '' };
+const MESI_R = ['Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu', 'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic'];
+const COL_RIF = ['#4F81BD', '#F79646', '#9BBB59', '#2E5C8A', '#4BACC6', '#8E7CC3', '#A6A6A6', '#C0504D', '#D4A017', '#2BA88E'];
+async function vRifacimenti() {
+  const pr = S.st.prod;
+  if (!pr.sedi.length) return nessunaSede();
+  let d; try { d = await api('GET', 'api/rifacimenti' + (RF.anno ? '?anno=' + RF.anno : '')); } catch (x) { return toast(x.message); }
+  RF.anno = d.anno;
+  const tutte = !RF.sede || !d.sedi.some(s => s.id === RF.sede);
+  const nomeS = id => (d.sedi.find(s => s.id === id) || {}).nome || '';
+  const L = d.righe.filter(r => tutte || r.s === RF.sede);
+  const per = MESI_R.map((_, i) => L.filter(r => +r.data.slice(5, 7) === i + 1)), max = Math.max(...per.map(x => x.length), 1);
+  const dataIt = x => x.split('-').reverse().join('/');
+  const selMed = (r) => { const M = [...new Set([...(d.medici[r.s] || []), r.medico_orig].filter(Boolean))];
+    return `<select data-rorig="${esc(r.id)}" style="max-width:190px"><option value="">—</option>${M.map(m => `<option${m === r.medico_orig ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select>`; };
+  const riga = r => `<tr><td>${dataIt(r.data)}</td><td>${esc(r.paziente || '—')}</td>${tutte ? `<td>${esc(nomeS(r.s))}</td>` : ''}<td>${esc(r.medico || '—')}</td><td>${selMed(r)}</td><td>${esc(r.tipo)}</td><td><span class="rtag">${r.origine === 'alfadocs' ? 'AlfaDocs' : 'A mano'}</span>${d.admin ? ` <button class="btn small" data-rtogli="${esc(r.id)}" title="Togli (resta salvato)">Togli</button>` : ''}</td></tr>`;
+  const testa = `<thead><tr><th>Data</th><th>Paziente</th>${tutte ? '<th>Sede</th>' : ''}<th>Medico che lo esegue</th><th>Medico del lavoro rifatto</th><th>Tipo</th><th></th></tr></thead>`;
+  let det = '<p class="muted" style="margin:12px 0 0;font-size:13px">Tocca un mese per vedere i tipi di rifacimento.</p>';
+  if (RF.mese != null) {
+    const X = per[RF.mese], tipi = [...new Set(X.map(r => r.tipo))].sort((a, b) => X.filter(r => r.tipo === b).length - X.filter(r => r.tipo === a).length), mx = Math.max(...tipi.map(t => X.filter(r => r.tipo === t).length), 1);
+    if (RF.tipo && !tipi.includes(RF.tipo)) RF.tipo = '';
+    const Y = X.filter(r => r.tipo === RF.tipo);
+    det = `<div style="margin-top:14px"><h3 style="margin:0 0 6px">${MESI_R[RF.mese]} ${d.anno} · ${X.length} ${X.length === 1 ? 'rifacimento' : 'rifacimenti'}</h3>
+      ${tipi.length ? tipi.map((t, i) => { const n = X.filter(r => r.tipo === t).length; return `<button class="rtipo ${t === RF.tipo ? 'on' : ''}" data-rtipo="${esc(t)}"><span>${esc(t)}</span><span class="tr"><i style="width:${n / mx * 100}%;background:${COL_RIF[i % COL_RIF.length]}"></i></span><b style="text-align:right">${n}</b></button>`; }).join('') : '<p class="muted">Nessun rifacimento.</p>'}
+      ${RF.tipo ? `<h3 style="margin:14px 0 6px">${esc(RF.tipo)} · pazienti</h3><div class="tw"><table class="t">${testa}<tbody>${Y.map(riga).join('')}</tbody></table></div>` : (tipi.length ? '<p class="muted" style="margin:6px 0 0;font-size:13px">Tocca un tipo per vedere i pazienti.</p>' : '')}</div>`;
+  }
+  const mieSedi = pr.sedi, sedeForm = tutte ? (mieSedi[0] || {}).id : RF.sede;
+  const medForm = id => (d.medici[id] || []).map(m => `<option>${esc(m)}</option>`).join('');
+  $('#main').innerHTML = `
+  <div class="head"><div><h2 class="view">Rifacimenti</h2><p>Quanti rifacimenti al mese. Tocca un mese per vedere i tipi, poi un tipo per i pazienti.</p></div>
+    ${d.anni.length > 1 ? `<div class="seg">${d.anni.map(a => `<button class="${a === d.anno ? 'on' : ''}" data-ranno="${a}">${a}</button>`).join('')}</div>` : ''}</div>
+  <div class="pchips">${pr.sedi.length > 1 ? `<button class="pchip ${tutte ? 'on' : ''}" data-rsede="">Tutta l'azienda</button>` : ''}${d.sedi.map(s => `<button class="pchip ${!tutte && s.id === RF.sede ? 'on' : ''}" data-rsede="${esc(s.id)}">${esc(s.nome)}</button>`).join('')}</div>
+  <div class="card pad"><div><b>Rifacimenti ${d.anno}</b> · <b>${L.length}</b></div>
+    <div class="rgraf">${per.map((x, i) => `<button class="pcol ${i === RF.mese ? 'on' : ''}" data-rmese="${i}" aria-label="${MESI_R[i]}"><span class="pv">${x.length}</span><span class="pb" style="height:${Math.max(0.5, x.length / max * 85)}%"></span></button>`).join('')}</div>
+    <div class="rmesi">${MESI_R.map(m => `<span>${m}</span>`).join('')}</div>
+    ${det}
+  </div>
+  <div class="card pad" style="margin-top:14px"><b>Aggiungi un rifacimento a mano</b>
+    <form class="rform" id="rForm" style="margin-top:10px">
+      <label>Paziente (nome e cognome)<input id="rP" required maxlength="120" placeholder="Es. Rossi Mario"></label>
+      <label>Data<input id="rD" type="date" required value="${S.st.oggi}"></label>
+      <label>Sede<select id="rS">${mieSedi.map(s => `<option value="${esc(s.id)}"${s.id === sedeForm ? ' selected' : ''}>${esc(s.nome)}</option>`).join('')}</select></label>
+      <label>Medico che lo esegue<select id="rM"><option value="">—</option>${medForm(sedeForm)}</select></label>
+      <label>Medico del lavoro rifatto<select id="rO"><option value="">—</option>${medForm(sedeForm)}</select></label>
+      <label>Tipo di rifacimento<select id="rT" required><option value="">Scegli…</option>${d.tipi.map(t => `<option>${esc(t)}</option>`).join('')}</select></label>
+      <button class="btn primary" id="rAdd">Aggiungi</button>
+    </form>
+  </div>
+  <details class="card pad" style="margin-top:14px"><summary style="cursor:pointer"><b>Elenco ${d.anno}</b> · ${L.length}</summary>
+    ${L.length ? `<div class="tw" style="margin-top:8px"><table class="t">${testa}<tbody>${L.map(riga).join('')}</tbody></table></div>` : '<p class="muted" style="margin:8px 0 0">Nessun rifacimento.</p>'}
+  </details>`;
+  const M = $('#main');
+  M.querySelectorAll('[data-rsede]').forEach(b => b.onclick = () => { RF.sede = b.dataset.rsede; RF.mese = null; RF.tipo = ''; vRifacimenti(); });
+  M.querySelectorAll('[data-ranno]').forEach(b => b.onclick = () => { RF.anno = +b.dataset.ranno; RF.mese = null; RF.tipo = ''; vRifacimenti(); });
+  M.querySelectorAll('[data-rmese]').forEach(b => b.onclick = () => { const m = +b.dataset.rmese; RF.mese = RF.mese === m ? null : m; RF.tipo = ''; vRifacimenti(); });
+  M.querySelectorAll('[data-rtipo]').forEach(b => b.onclick = () => { RF.tipo = RF.tipo === b.dataset.rtipo ? '' : b.dataset.rtipo; vRifacimenti(); });
+  $('#rS').onchange = () => { const o = '<option value="">—</option>' + medForm($('#rS').value); $('#rM').innerHTML = o; $('#rO').innerHTML = o; };
+  $('#rForm').onsubmit = async e => { e.preventDefault(); $('#rAdd').disabled = true;
+    try { await api('POST', 'api/rifacimenti', { paziente: $('#rP').value, data: $('#rD').value, sede: $('#rS').value, medico: $('#rM').value, medico_orig: $('#rO').value, tipo: $('#rT').value });
+      toast('Rifacimento aggiunto.'); RF.anno = +$('#rD').value.slice(0, 4); vRifacimenti(); }
+    catch (x) { $('#rAdd').disabled = false; toast(x.message); } };
+  M.querySelectorAll('[data-rorig]').forEach(sel => sel.onchange = async () => { try { await api('PUT', 'api/rifacimenti/' + encodeURIComponent(sel.dataset.rorig), { medico_orig: sel.value }); toast('Salvato.'); } catch (x) { toast(x.message); } });
+  M.querySelectorAll('[data-rtogli]').forEach(b => b.onclick = async () => { if (!confirm('Togliere questo rifacimento? Resta salvato ma non si vede più.')) return;
+    try { await api('PUT', 'api/rifacimenti/' + encodeURIComponent(b.dataset.rtogli), { tolto: true }); vRifacimenti(); } catch (x) { toast(x.message); } });
 }
 boot();
 </script>

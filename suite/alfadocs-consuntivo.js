@@ -6,6 +6,7 @@ const S = require('../lib/suite');
 const AD = require('../lib/alfadocs');
 const FIN = require('../lib/finanza');
 const PENDING = require('./alfadocs-pending');
+const RIF = require('./rifacimenti');
 
 const url = process.env.DATABASE_URL || '';
 const pool = new Pool({ connectionString: url, ssl: process.env.PGSSL === 'true' || /\.render\.com/.test(url) ? { rejectUnauthorized: false } : false, max: 2 });
@@ -64,6 +65,7 @@ async function aggiornaMese(anno, mese, finoA) {
       const r = await AD.calcola(AD.chiaveDi(sede), da, a, f => { stato.fase = f; }, noti, sede);
       console.log(`AlfaDocs → Consuntivo: ${chiaveMese} · ${sede} · fatto in ${Math.round((Date.now() - t0) / 1000)} s (${r.pazienti} pazienti, ${r.piani} piani di cura, ${r.prestazioni} prestazioni eseguite)`);
       await PENDING.ricordaPiani(sede, r.pianiIds).catch(e => console.warn('Pending (piani):', e.message));
+      await RIF.salvaAlfaDocs(sede, r.rifacimenti).catch(e => console.warn('Rifacimenti:', e.message));
       // nel Consuntivo il «fatturato» è il fatturato NETTO delle fatture (non gli incassi); la polispecialistica è tolta e va nella sua sede
       daScrivere.push({ sede, siteId: site.id, incassato: r.fatturato, produzione: r.produzione, prestazioni: r.prestazioni });
       for (const l of r.poli.listini) await q(`insert into suite.alfadocs_poli_listini (slug, sede, listino) values ($1,$2,$3)

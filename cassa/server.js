@@ -497,6 +497,48 @@ app.post('/api/pending/escludi', needProd, wrap(async (req, res) => {
   else await db.q('delete from pending_esclusi where k = $1', [k]);
   res.json({ ok: true });
 }));
+/* ============ RIFACIMENTI (da AlfaDocs ogni notte + aggiunti a mano; vedi suite/rifacimenti.js) ============ */
+const RIF = require('../suite/rifacimenti');
+const TIPI_RIF = ['Protesico', 'Endodontico', 'Conservativo', 'Implantare', 'Ortodontico', 'Parodontale', 'Altro'];
+// medici (etichetta MEDICO) per sede, da Gestione accessi
+async function mediciPerSede(sedi) {
+  const { rows } = await store.q(`select first_name, last_name, sedi from users where status = 'active' and figura = 'Medico'`);
+  const out = {}; for (const s of sedi) out[s.id] = rows.filter(u => (u.sedi || []).map(String).includes(String(s.id))).map(u => `${u.first_name || ''} ${u.last_name || ''}`.trim()).filter(Boolean).sort((a, b) => a.localeCompare(b, 'it'));
+  return out;
+}
+app.get('/api/rifacimenti', needProd, wrap(async (req, res) => {
+  await RIF.migrate();
+  const sedi = req.me.prod.sedi, anno = /^\d{4}$/.test(req.query.anno || '') ? +req.query.anno : +oggi().slice(0, 4);
+  const { rows } = await db.q(`select id, sede, to_char(data, 'YYYY-MM-DD') as data, paziente, medico, medico_orig, tipo, origine from suite.rifacimenti
+    where not tolto and extract(year from data) = $1 order by data desc`, [anno]);
+  const { rows: anni } = await db.q(`select distinct extract(year from data)::int as a from suite.rifacimenti where not tolto order by 1`);
+  const out = [];
+  for (const r of rows) { const s = finanza.trova(sedi, r.sede); if (s) out.push({ ...r, s: s.id }); }
+  const tipi = [...new Set([...rows.filter(r => r.origine === 'alfadocs').map(r => r.tipo), ...TIPI_RIF])];
+  res.set('Cache-Control', 'no-store').json({ anno, anni: [...new Set([...anni.map(x => x.a), anno])].sort(), sedi, righe: out, tipi, medici: await mediciPerSede(sedi), admin: !!req.me.prod.admin });
+}));
+app.post('/api/rifacimenti', needProd, wrap(async (req, res) => {
+  await RIF.migrate();
+  const b = req.body || {}, s = req.me.prod.sedi.find(x => x.id === b.sede);
+  if (!s) return bad(res, 403, 'Scegli una delle tue sedi.');
+  const paziente = String(b.paziente || '').replace(/\s+/g, ' ').trim().slice(0, 120), tipo = String(b.tipo || '').trim().slice(0, 60);
+  if (!paziente) return bad(res, 400, 'Scrivi nome e cognome del paziente.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(b.data || '')) return bad(res, 400, 'Data non valida.');
+  if (!tipo) return bad(res, 400, 'Scegli il tipo di rifacimento.');
+  const id = 'man:' + require('crypto').randomUUID();
+  await db.q(`insert into suite.rifacimenti (id, sede, data, paziente, medico, medico_orig, tipo, origine, creato_da) values ($1,$2,$3,$4,$5,$6,$7,'manuale',$8)`,
+    [id, s.nome, b.data, paziente, String(b.medico || '').slice(0, 120), String(b.medico_orig || '').slice(0, 120), tipo, req.me.nome]);
+  res.json({ ok: true, id });
+}));
+// medico che aveva fatto il lavoro (anche sui rifacimenti arrivati da AlfaDocs); l'amministratore può togliere un rifacimento (resta salvato, non si vede più)
+app.put('/api/rifacimenti/:id', needProd, wrap(async (req, res) => {
+  await RIF.migrate();
+  const { rows: [r] } = await db.q('select sede from suite.rifacimenti where id = $1', [req.params.id]);
+  if (!r || !finanza.trova(req.me.prod.sedi, r.sede)) return bad(res, 404, 'Rifacimento non trovato.');
+  if (req.body.tolto === true) { if (!req.me.prod.admin) return bad(res, 403, 'Solo l\'amministratore.'); await db.q('update suite.rifacimenti set tolto = true where id = $1', [req.params.id]); return res.json({ ok: true }); }
+  await db.q('update suite.rifacimenti set medico_orig = $2 where id = $1', [req.params.id, String(req.body.medico_orig || '').slice(0, 120)]);
+  res.json({ ok: true });
+}));
 /* ---------- pagine ---------- */
 app.get('/', (req, res) => {
   res.set('Cache-Control', 'no-store');
