@@ -919,6 +919,7 @@ async function loadAttendance(sheet, e, open = '') {
       <div class="att-stats">${['yes', 'no', 'wait'].map(k => `<button class="${k} ${sel === k ? 'on' : ''}" data-grp="${k}" aria-expanded="${sel === k}"><b>${groups[k].length}</b><span>${label[k]}</span></button>`).join('')}</div>
       ${sel ? `<div class="att-list">${groups[sel].length ? groups[sel].map(p => person(p, sel)).join('') : `<div class="empty">Nessuno in questo elenco.</div>`}</div>` : '<p class="muted" style="margin:0;font-size:13px">Tocca un numero per vedere i nomi.</p>'}
       ${!isPast(e) && groups.wait.length ? `<button class="btn primary" data-remind-all>${ic('bell')}Manda promemoria a chi non ha risposto (${groups.wait.length})</button>` : ''}
+      <button class="btn" data-scarica-pres>${ic('dl')}Scarica lista presenze</button>
       ${data.reminders.length ? `<p class="muted" style="margin:0;font-size:12.5px">Ultimo promemoria: ${esc(fmtDT(data.reminders[0].sentAt))}, arrivato a ${data.reminders[0].recipients} ${data.reminders[0].recipients === 1 ? 'persona' : 'persone'}.</p>` : ''}`;
   };
   let sel = open; draw(sel);
@@ -927,6 +928,17 @@ async function loadAttendance(sheet, e, open = '') {
     if (gf) { grp = gf.dataset.gfil; calcola(); return draw(sel); }
     const g = ev.target.closest('[data-grp]');
     if (g) { sel = sel === g.dataset.grp ? '' : g.dataset.grp; return draw(sel); }
+    // lista presenze (solo amministratore): file da aprire con Excel, tutti gli invitati del gruppo scelto
+    if (ev.target.closest('[data-scarica-pres]')) {
+      const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, risp = { yes: 'Presente', no: 'Assente' };
+      const righe = [['Nome', 'Etichetta', 'Risposta', 'Risposto il'], ...P.slice().sort((a, b) => ['yes', 'no', undefined].indexOf(a.status || undefined) - ['yes', 'no', undefined].indexOf(b.status || undefined) || a.name.localeCompare(b.name, 'it'))
+        .map(p => [p.name, p.categories.map(catName).filter(Boolean).join(', '), p.status ? risp[p.status] : (p.prima ? 'Da riconfermare' : 'Senza risposta'), p.answeredAt ? p.answeredAt.slice(0, 10).split('-').reverse().join('/') + ' ' + p.answeredAt.slice(11) : ''])];
+      const csv = '\ufeff' + `${q(e.title)};${q(e.start.split('-').reverse().join('/'))}\r\n\r\n` + righe.map(r => r.map(q).join(';')).join('\r\n');
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      a.download = `presenze-${String(e.title).replace(/[^\w\-àèéìòù ]+/gi, '').trim().replace(/\s+/g, '-').slice(0, 50)}-${e.start}.csv`;
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      return;
+    }
     const one = ev.target.closest('[data-remind-one]'), all = ev.target.closest('[data-remind-all]');
     if (!one && !all) return;
     (one || all).disabled = true;

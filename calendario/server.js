@@ -657,6 +657,32 @@ async function start() {
   await db.categorieFigura();
   await push.init().catch(e => console.warn('Notifiche non attive:', e.message));
   if (sso.enabled()) { await allineaProfili(); setInterval(allineaProfili, 10 * 60e3).unref(); }
+  await db.q(`create table if not exists auto_promemoria (event_id text not null references events(id) on delete cascade, user_id text not null, quale text not null,
+    inviato timestamptz not null default now(), primary key (event_id, user_id, quale))`);
+  setTimeout(promemoriaAutomatici, 60e3).unref(); setInterval(promemoriaAutomatici, 10 * 60e3).unref();
+}
+// Promemoria automatici a chi ha risposto «ci sarò», per qualsiasi evento: 7 giorni prima e 48 ore prima (una volta sola ciascuno).
+// Chi ha confermato dopo quel momento non riceve quel promemoria (l'ha appena detto); chi deve riconfermare (evento spostato) non lo riceve.
+async function promemoriaAutomatici() {
+  try {
+    const { rows } = await db.q(`with ev as (select e.id, e.title, e.start_date, e.start_time, e.all_day,
+        ((e.start_date + coalesce(e.start_time, time '09:00'))::timestamp at time zone 'Europe/Rome') as inizio from events e where e.rsvp and e.start_date >= current_date - 1)
+      select ev.id, ev.title, to_char(ev.start_date, 'YYYY-MM-DD') as start_date, to_char(ev.start_time, 'HH24:MI') as start_time, ev.all_day, q.quale, r.user_id
+      from ev join rsvp r on r.event_id = ev.id and r.status = 'yes' and not r.da_riconfermare
+      cross join (values ('7g', interval '7 days', interval '48 hours'), ('48h', interval '48 hours', interval '0 hours')) as q(quale, da, a)
+      where now() >= ev.inizio - q.da and now() < ev.inizio - q.a and r.updated_at < ev.inizio - q.da
+        and not exists (select 1 from auto_promemoria p where p.event_id = ev.id and p.user_id = r.user_id and p.quale = q.quale)`);
+    const gruppi = {};
+    for (const r of rows) (gruppi[r.id + '|' + r.quale] = gruppi[r.id + '|' + r.quale] || { ...r, utenti: [] }).utenti.push(r.user_id);
+    for (const g of Object.values(gruppi)) {
+      const dt = new Date(g.start_date + 'T12:00:00Z');
+      const when = new Intl.DateTimeFormat('it-IT', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(dt) + (g.all_day || !g.start_time ? '' : ` alle ${g.start_time}`);
+      const res = await push.sendToUsers(g.utenti, { title: `${g.quale === '7g' ? 'Tra una settimana' : 'Tra due giorni'}: ${g.title}`,
+        body: `${when.charAt(0).toUpperCase() + when.slice(1)}. Hai confermato la tua presenza: ti aspettiamo!`, url: `/?event=${g.id}`, tag: `evento-${g.id}-${g.quale}` }).catch(() => new Set());
+      for (const u of g.utenti) await db.q('insert into auto_promemoria (event_id, user_id, quale) values ($1,$2,$3) on conflict do nothing', [g.id, u, g.quale]);
+      console.log(`Calendario: promemoria automatico ${g.quale === '7g' ? '7 giorni' : '48 ore'} prima di «${g.title}» a ${res.size || 0} su ${g.utenti.length} presenti`);
+    }
+  } catch (e) { console.warn('Calendario, promemoria automatici:', e.message); }
 }
 // Chi ha l'accesso (anche dato in automatico, senza aver mai aperto il Calendario) deve esserci tra le persone dell'app:
 // solo così vede gli eventi della sua figura e riceve gli avvisi. Chi ha perso l'accesso viene disattivato.
