@@ -13,7 +13,7 @@ const CAT = require('../lib/categorie');
 const url = process.env.DATABASE_URL || '';
 const pool = new Pool({ connectionString: url, ssl: process.env.PGSSL === 'true' || /\.render\.com/.test(url) ? { rejectUnauthorized: false } : false, max: 2 });
 const q = (t, p) => pool.query(t, p);
-const SLUG = 'tosmile', MESI_INIZIO = 36, SOGLIA = 0.5;
+const SLUG = 'tosmile', MESI_INIZIO = 36, SOGLIA = 5; // differenze fino a 5 € (bollo, arrotondamenti) non contano
 let pronto = null;
 const migrate = () => pronto || (pronto = q(`create schema if not exists suite;
   create table if not exists suite.pending_piani (slug text not null, sede text not null, piano text not null, paziente text not null default '', stato text not null default '',

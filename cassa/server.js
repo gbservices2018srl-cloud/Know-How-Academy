@@ -449,7 +449,7 @@ app.get('/api/pending', needProd, wrap(async (req, res) => {
   const sedi = req.me.prod.sedi;
   let righe = [], info = [];
   try {
-    righe = (await db.q(`select sede, paziente, nome, tipo, categoria, euro::float8 as euro, eseguito::float8 as eseguito, incassato::float8 as incassato from suite.pending_righe where slug = 'tosmile'`)).rows;
+    righe = (await db.q(`select sede, paziente, nome, tipo, categoria, euro::float8 as euro, eseguito::float8 as eseguito, incassato::float8 as incassato from suite.pending_righe where slug = 'tosmile' and abs(incassato - eseguito) > 5`)).rows; // differenze fino a 5 € (bollo, arrotondamenti) non contano
     info = (await db.q(`select sede, aggiornato, errore from suite.pending_sedi where slug = 'tosmile'`)).rows;
   } catch { /* tabelle non ancora create: il primo aggiornamento non è ancora finito */ }
   // sede di AlfaDocs (es. «CABRAS», «POLIMEDICA CABRAS») → sede dell'app; la Polimedica senza sede sua va nella sede dentale
