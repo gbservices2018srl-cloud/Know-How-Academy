@@ -600,7 +600,7 @@ async function vProduzione() {
   </div>`;
   $('#main').querySelectorAll('[data-panno]').forEach(b => b.onclick = () => { P.anno = +b.dataset.panno; vProduzione(); });
   // percentuale → Pending di quella sede, con il riquadro del Pending aperto
-  $('#main').querySelectorAll('[data-ppend]').forEach(b => b.onclick = () => { PD.sede = b.dataset.ppend; PD.cat = ''; PD.aperti = { ...(PD.aperti || {}), pend: true }; go('pending'); });
+  $('#main').querySelectorAll('[data-ppend]').forEach(b => b.onclick = () => { PD.sede = b.dataset.ppend; PD.cat = ''; go('pending'); });
 }
 /* ================= PENDING ================= */
 // incassato − eseguito dei piani di cura (AlfaDocs), per categoria del Listino & margini; tocca una colonna per i pazienti
@@ -636,14 +636,14 @@ async function vPending() {
   const apri = k => PD.aperti && PD.aperti[k] ? ' open' : '';
   const quando = d.aggiornato ? new Date(d.aggiornato).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   $('#main').innerHTML = `
-  <div class="head"><div><h2 class="view">Pending</h2><p>Tocca un riquadro per aprirlo; nel Pending tocca una colonna per vedere i pazienti.</p></div></div>
+  <div class="head"><div><h2 class="view">Pending</h2><p>Tocca una colonna per vedere i pazienti; tocca un paziente per le voci ancora da fare.</p></div></div>
   <div class="pchips">${pr.sedi.length > 1 ? `<button class="pchip ${tutte ? 'on' : ''}" data-psede="">Tutta l'azienda</button>` : ''}${d.sedi.map(s => `<button class="pchip ${!tutte && s.id === PD.sede ? 'on' : ''}" data-psede="${esc(s.id)}">${esc(s.nome)}</button>`).join('')}</div>
   <p class="muted" style="font-size:12.5px;margin:0 0 10px">${quando ? 'Aggiornato il ' + quando : 'Non ancora calcolato: arriva con il prossimo aggiornamento di AlfaDocs'} · ogni notte e con «Aggiorna adesso»</p>
-  <details class="card pad" data-pdet="pend"${apri('pend')}><summary style="cursor:pointer"><b>Pending</b> · <b style="font-variant-numeric:tabular-nums">${fE(tot)}</b> <span class="muted" style="font-size:13px">(${new Set(Pin.map(r => r.z)).size} pazienti)</span></summary>
+  <div class="card pad"><div><b>Pending</b> · <b style="font-variant-numeric:tabular-nums">${fE(tot)}</b> <span class="muted" style="font-size:13px">(${new Set(Pin.map(r => r.z)).size} pazienti)</span></div>
     ${cats.length ? `<div class="pgraf" style="--n:${cats.length}">${cats.map((c, i) => `<button class="pcol ${c === PD.cat ? 'on' : ''}" data-pcat="${esc(c)}" aria-label="${esc(c)}"><span class="pv">${eur0(somme[i])}</span><span class="pb" style="height:${Math.max(0.5, somme[i] / max * 86)}%;background:${col(c, i)}"></span></button>`).join('')}</div>
     <div class="pnomi" style="--n:${cats.length}">${cats.map(c => `<span>${esc(c)}</span>`).join('')}</div>` : ''}
     ${lista || '<p class="muted" style="margin:12px 0 0;font-size:13px">Tocca una colonna per vedere i pazienti.</p>'}
-  </details>
+  </div>
   <details class="card pad" style="margin-top:14px" data-pdet="inc"${apri('inc')}><summary style="cursor:pointer"><b>Incassi inferiori alla produzione</b> · <b style="font-variant-numeric:tabular-nums">${fE(Iin.reduce((a, r) => a + r.e, 0))}</b> <span class="muted" style="font-size:13px">(${Iin.length} pazienti)</span></summary>
     <p class="muted" style="margin:8px 0;font-size:13px">Pazienti con prestazioni eseguite ma incassate di meno: la colonna «Da incassare» è la differenza.</p>
     ${I.length ? `<div class="tw"><table class="t"><thead><tr><th>Paziente</th>${tutte ? '<th>Sede</th>' : ''}<th class="n">Eseguito</th><th class="n">Incassato</th><th class="n">Da incassare</th><th style="text-align:center">Escludi</th></tr></thead>
