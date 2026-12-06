@@ -567,18 +567,26 @@ app.post('/api/admin/crescita/passaggi/:id', needAdmin, wrap(async (req, res) =>
   catch (e) { if (e.status) return bad(res, e.status, e.message); throw e; }
   res.json({ ...r, crescita: await riepilogoCrescita() });
 }));
-// passaggio di ruolo approvato: se il nuovo ruolo corrisponde a una figura (es. RAP Senior → RUL) la figura si aggiorna in tutte le app
+// il ruolo del piano di crescita comanda l'etichetta: assegnato dal pannello, passaggio approvato, registrazione approvata (e all'avvio, per allineare)
 crescita.hub.accessi = {
   async ruoloCambiato(userId, ruolo) {
     const f = crescita.figuraDaRuolo(ruolo); if (!f) return;
-    const u = await store.getUser(userId); if (!u || u.owner || u.figura === f || u.figura === 'Medico') return;
+    // solo dopo l'approvazione della registrazione (persona attiva); i medici restano medici
+    const u = await store.getUser(userId); if (!u || u.owner || u.status !== 'active' || u.figura === f || u.figura === 'Medico') return;
     await store.q('update users set figura = $2 where id = $1', [u.id, f]);
     gateAzzera(u.id);
     const fresh = await store.getUser(u.id);
     if (fresh.status === 'active') await provisiona(fresh, null).catch(e => console.warn('Piano di crescita, aggiornamento app:', e.message));
-    console.log(`Piano di crescita: ${u.id} ora ha la figura ${f} (ruolo ${ruolo}).`);
+    console.log(`Piano di crescita: ${u.first_name} ${u.last_name}: etichetta ${u.figura || "nessuna"} → ${f} (ruolo ${ruolo}).`);
   },
 };
+
+// all'avvio: etichetta allineata al ruolo del piano di crescita per tutte le persone attive (cambia solo dove non corrisponde)
+setTimeout(async () => {
+  try { if (!crescita.hub.sp) return; const { assegnati } = await crescita.hub.sp.riepilogo();
+    for (const [uid, r] of Object.entries(assegnati)) if (r.ruolo) await crescita.hub.accessi.ruoloCambiato(uid, r.ruolo).catch(() => {}); }
+  catch (e) { console.warn('Piano di crescita, allineamento etichette:', e.message); }
+}, 45e3).unref();
 
 // riquadro in cui sta l'app nella pagina delle app (il gruppo "virtuale" più esterno), null se ha un riquadro suo
 function riquadroDi(a) {
@@ -711,6 +719,8 @@ app.patch('/api/admin/users/:id', needAdmin, wrap(async (req, res) => {
     await store.q(`update users set status = $2, approved_at = coalesce(approved_at, case when $2 = 'active' then now() end) where id = $1`, [u.id, b.status]);
     if (b.status === 'disabled') { await store.logoutEverywhere(u.id); revokeIn(u, SSO_KEYS); }
     if (b.status === 'active' && wasPending) sent = await sendActivation(await store.getUser(u.id), null);
+    // appena approvata: l'etichetta segue il ruolo del piano di crescita, se ne ha già uno
+    if (b.status === 'active' && crescita.hub.sp) { try { const r = (await crescita.hub.sp.riepilogo()).assegnati[u.id]; if (r?.ruolo) await crescita.hub.accessi.ruoloCambiato(u.id, r.ruolo); } catch (e) { console.warn('Piano di crescita, etichetta:', e.message); } }
   }
   const fresh = await store.getUser(u.id);
   // persona attiva: le app ricevono subito i dati aggiornati (o il nuovo profilo, appena approvata)

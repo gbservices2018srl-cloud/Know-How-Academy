@@ -2304,7 +2304,10 @@ module.exports = function sp(app, ctx) {
       test_invio = null, fisso_man = null, variabile_man = null, regole_man = null`, [uid, pid, n]);
     await rimettiRuolo(uid);
     await q(`update sp_passaggi set stato = 'superato' where user_id = $1 and stato = 'attesa'`, [uid]);
-    return { ok: true, ruolo: p.livelli.find(l => l.n === n)?.ruolo };
+    const ruolo = p.livelli.find(l => l.n === n)?.ruolo;
+    // il ruolo comanda l'etichetta (solo per chi è già approvato)
+    if (ruolo && crescita.hub.accessi) await crescita.hub.accessi.ruoloCambiato(uid, ruolo).catch(e => console.warn('Piano di crescita, figura:', e.message));
+    return { ok: true, ruolo };
   }
   app.put('/api/sp/admin/perf/:user', needAd, wrap(async (req, res) => {
     try { res.json(await assegna(req.params.user, str(req.body.piano, 64), req.body.livello)); } catch (e) { if (e.status) return bad(res, e.status, e.message); throw e; }
