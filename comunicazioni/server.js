@@ -501,8 +501,45 @@ app.use((err, req, res, next) => {
   bad(res, 500, 'Errore del server. Riprova.');
 });
 
+// UNA VOLTA (richiesta di Giancarlo, 07/12/2026): avviso del Pending a REC e RUL abilitati a Produzione di UL.
+// Mandato a nome del titolare; se esiste già una comunicazione con lo stesso oggetto non si rimanda.
+const AVVISO_PENDING = {
+  titolo: 'Nuova sezione PENDING attiva',
+  testo: `Da oggi in Gestione Receptionist → Produzione di UL → Pending trovate il pending della vostra sede: incassato meno eseguito, diviso per categoria, con i nomi dei pazienti.
+
+Il calcolo lo fa l'app da sola ogni notte da AlfaDocs.
+
+Cosa dovete fare voi, da subito:
+1. Aprite ogni colonna del grafico e controllate i pazienti.
+2. Per chi è già totalmente prodotto ma risulta ancora in pending, mettete la spunta «Escludi».
+3. Gli esclusi vanno in «Esclusi, da chiudere sul gestionale»: sistemateli in AlfaDocs. Quando incassato ed eseguito tornano pari, spariscono da soli.
+
+Il pending deve essere pulito e reale. Lo controlleremo insieme.` };
+async function avvisoPending() {
+  const { rows: gia } = await db.q('select 1 from messaggi where titolo = $1 limit 1', [AVVISO_PENDING.titolo]);
+  if (gia.length) return;
+  const store = require('../accessi/server').store;
+  const { rows: [aut] } = await store.q(`select id, first_name, last_name from users where owner and status = 'active' order by created_at limit 1`);
+  const { rows: ab } = await store.q(`select u.id from users u join user_apps a on a.user_id = u.id and a.app = 'produzione'
+    where u.status = 'active' and not u.owner and u.figura in ('REC', 'RUL')`);
+  const ok = new Set(ab.map(r => r.id));
+  const dest = (await persone()).filter(p => ok.has(p.id) && p.id !== aut?.id);
+  if (!aut || !dest.length) { console.log(`Comunicazioni: avviso Pending non mandato (${dest.length} REC/RUL abilitati)`); return; }
+  const id = db.newId(), autNome = `${aut.first_name || ''} ${aut.last_name || ''}`.trim();
+  const client = await db.pool.connect();
+  try {
+    await client.query('begin');
+    await client.query(`insert into messaggi (id, titolo, testo, importante, conferma, autore_id, autore_nome, a_chi, gruppi, retroattiva, cc_gruppi)
+      values ($1,$2,$3,true,true,$4,$5,$6,'[]',false,'[]')`, [id, AVVISO_PENDING.titolo, AVVISO_PENDING.testo, aut.id, autNome, 'REC e RUL abilitati a Produzione di UL']);
+    for (const p of dest) await client.query(`insert into destinatari (messaggio_id, user_id, nome, figura, sedi) values ($1,$2,$3,$4,$5)`, [id, p.id, p.nome, p.figura, p.sedi.join(', ')]);
+    await client.query('commit');
+  } catch (e) { await client.query('rollback').catch(() => {}); throw e; } finally { client.release(); }
+  const r = await invia(dest.map(p => p.id), { title: `❗ Nuova comunicazione: ${AVVISO_PENDING.titolo}`, body: `${corto(AVVISO_PENDING.testo)} — Conferma la lettura.`, url: `/?m=${id}`, tag: 'com-' + id });
+  console.log(`Comunicazioni: «${AVVISO_PENDING.titolo}» inviata a ${dest.length} REC/RUL (${dest.map(p => p.nome).join(', ')}), notifica arrivata a ${r.size}`);
+}
 async function start() {
   await db.migrate();
+  if (sso.enabled()) setTimeout(() => avvisoPending().catch(e => console.warn('Comunicazioni, avviso Pending:', e.message)), 90e3).unref();
   // retroattive: controllo un minuto dopo l'avvio e poi ogni 10 minuti (per chi è entrato o ha cambiato figura/sede)
   if (sso.enabled()) {
     const giro = () => allineaRetroattive(null, true).catch(e => console.warn('Comunicazioni retroattive:', e.message));
