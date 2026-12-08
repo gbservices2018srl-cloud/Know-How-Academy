@@ -499,7 +499,9 @@ app.post('/api/pending/escludi', needProd, wrap(async (req, res) => {
 }));
 /* ============ RIFACIMENTI (da AlfaDocs ogni notte + aggiunti a mano; vedi suite/rifacimenti.js) ============ */
 const RIF = require('../suite/rifacimenti');
-const TIPI_RIF = ['Protesico', 'Endodontico', 'Conservativo', 'Implantare', 'Ortodontico', 'Parodontale', 'Altro'];
+// tipi di rifacimento = categorie del Listino & margini (come nel Pending)
+const TIPI_RIF = RIF.CATEGORIE;
+setTimeout(() => RIF.allineaTipi().catch(e => console.warn('Rifacimenti, tipi:', e.message)), 50e3).unref();
 // medici (etichetta MEDICO) per sede, da Gestione accessi
 async function mediciPerSede(sedi) {
   const { rows } = await store.q(`select first_name, last_name, sedi from users where status = 'active' and figura = 'Medico'`);
