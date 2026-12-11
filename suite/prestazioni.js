@@ -35,19 +35,20 @@ async function righe(anno) {
 // Gruppi di prestazioni (dal nome della voce di listino, in quest'ordine: vale il primo che corrisponde).
 // I rifacimenti non contano qui (hanno la loro sezione).
 const GRUPPI = [
-  { id: 'allon4', nome: 'Protesi All-on-4', re: /all[\s-]*on|full[\s-]*arch|toronto/i },
-  { id: 'corone_imp', nome: 'Corone su impianti', re: /(corona|capsul)[^]*impiant|impiant[^]*(corona|capsul)/i },
-  { id: 'corone', nome: 'Corone su denti', re: /corona|capsul/i },
-  { id: 'impianti', nome: 'Impianti', re: /impiant|vite\s+intraosse/i, no: /rimoz|moncon|abutment|scopert|protesi|ponte|barra|guarigion|carico|controllo|manutenz/i },
-  { id: 'igiene', nome: 'Igiene', re: /igien|ablazion|detartras|levigat|scaling/i },
-  { id: 'otturazioni', nome: 'Otturazioni', re: /otturaz|ricostruz|restaur/i },
-  { id: 'endo', nome: 'Devitalizzazioni e ritrattamenti', re: /devitaliz|endodon|ritratt|canal/i },
+  { id: 'allon4', nome: 'Protesi All-on-4', re: /all[\s-]*on|all[\s-]*four|full[\s-]*arch|toronto/i },
+  { id: 'corone_imp', nome: 'Corone su impianti', re: /(corona|capsul)[^]*(impiant|impint)|(impiant|impint)[^]*(corona|capsul)/i },
+  { id: 'corone', nome: 'Corone su denti', re: /corona|capsul/i, no: /allungament/i },
+  { id: 'impianti', nome: 'Impianti', re: /impiant|vite\s+intraosse/i, no: /rimoz|estraz|moncon|abutment|scopert|protesi|ponte|barra|guarigion|carico|controllo|manutenz/i },
+  { id: 'igiene', nome: 'Igiene', re: /igien|ablazion|detart?rasi|detrartras|levigat|scaling/i, no: /lezione/i },
+  // prima di Otturazioni: «Devitalizzazione … con ricostruzione» è una devitalizzazione. Perni e sbiancamenti no.
+  { id: 'endo', nome: 'Devitalizzazioni e ritrattamenti', re: /devitali|endodon|ritratt|canal/i, no: /sbiancam|pern[oi]\b/i },
+  { id: 'otturazioni', nome: 'Otturazioni', re: /otturaz|ricostruz|restaur/i, no: /sbiancam/i },
   { id: 'orto', nome: 'Ortodonzia', re: /ortodon|allineator|apparecch/i },
-  { id: 'estrazioni', nome: 'Estrazioni', re: /estraz|avulsion/i },
+  { id: 'estrazioni', nome: 'Estrazioni', re: /estraz|avulsion/i, no: /impiant/i },
   // protesi mobili: totali, scheletrati e parziali da 3-6 elementi in su (non le parziali piccole fino a 2-3 elementi,
-  // non quelle su impianti, non ribasature e riparazioni)
+  // non quelle su impianti, non ribasature, riparazioni e accessori)
   { id: 'mobili', nome: 'Protesi mobili', re: /scheletrat|protesi[^]*(total|parzial|mobil)|(total|parzial|mobil)[^]*protesi/i,
-    no: /impiant|ribas|ripar|aggiunt|riadatt|riattacc|(fino\s+a\s*|\b1\s*[-–\/a]\s*)[23]\b/i },
+    no: /impiant|ribas|ripar|aggiunt|riadatt|riattacc|gancio\s+estetic|(fino\s+a\s*|\b1\s*[-–\/a]\s*)[23]\b/i },
 ];
 // ordine in cui si mostrano (come chiesto): impianti, corone su denti, corone su impianti, All-on-4, igiene, otturazioni, endo, ortodonzia
 const ORDINE = ['impianti', 'corone', 'corone_imp', 'allon4', 'igiene', 'otturazioni', 'endo', 'orto', 'estrazioni', 'mobili'].map(id => GRUPPI.find(g => g.id === id));
