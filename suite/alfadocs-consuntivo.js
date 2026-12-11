@@ -186,6 +186,7 @@ async function recuperaPrestazioni() {
     }).catch(e => console.warn(`Prestazioni analitiche: ${x.k} · ${x.sede} · errore: ${e.message}`));
   }
   console.log('Prestazioni analitiche: recupero finito');
+  await PREST.riepilogo(anno).catch(() => {});
 }
 // ogni 10 minuti: alle 03:30 (ora italiana) parte l'aggiornamento della notte, una volta al giorno
 let fattoIl = '';

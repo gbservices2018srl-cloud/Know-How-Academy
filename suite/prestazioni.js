@@ -51,4 +51,10 @@ function gruppo(voce) {
   for (const g of GRUPPI) if (g.re.test(voce) && !(g.no && g.no.test(voce))) return g.id;
   return null;
 }
-module.exports = { migrate, salva, fatti, righe, ORDINE, gruppo };
+// a fine recupero: nel registro i nomi delle voci di listino per gruppo (solo voci e numeri), per controllare i gruppi
+async function riepilogo(anno) {
+  const T = new Map();
+  for (const r of await righe(anno)) { const g = gruppo(r.voce) || 'altre'; const m = T.get(g) || new Map(); m.set(r.voce, (m.get(r.voce) || 0) + r.n); T.set(g, m); }
+  for (const [g, m] of T) console.log(`Prestazioni analitiche ${anno} · ${g}: ${[...m].sort((a, b) => b[1] - a[1]).slice(0, 80).map(([v, n]) => `${v}×${n}`).join(' | ')}`);
+}
+module.exports = { migrate, salva, fatti, righe, ORDINE, gruppo, riepilogo };
