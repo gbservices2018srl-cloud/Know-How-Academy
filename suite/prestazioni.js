@@ -43,9 +43,14 @@ const GRUPPI = [
   { id: 'otturazioni', nome: 'Otturazioni', re: /otturaz|ricostruz|restaur/i },
   { id: 'endo', nome: 'Devitalizzazioni e ritrattamenti', re: /devitaliz|endodon|ritratt|canal/i },
   { id: 'orto', nome: 'Ortodonzia', re: /ortodon|allineator|apparecch/i },
+  { id: 'estrazioni', nome: 'Estrazioni', re: /estraz|avulsion/i },
+  // protesi mobili: totali, scheletrati e parziali da 3-6 elementi in su (non le parziali piccole fino a 2-3 elementi,
+  // non quelle su impianti, non ribasature e riparazioni)
+  { id: 'mobili', nome: 'Protesi mobili', re: /scheletrat|protesi[^]*(total|parzial|mobil)|(total|parzial|mobil)[^]*protesi/i,
+    no: /impiant|ribas|ripar|aggiunt|riadatt|riattacc|(fino\s+a\s*|\b1\s*[-–\/a]\s*)[23]\b/i },
 ];
 // ordine in cui si mostrano (come chiesto): impianti, corone su denti, corone su impianti, All-on-4, igiene, otturazioni, endo, ortodonzia
-const ORDINE = ['impianti', 'corone', 'corone_imp', 'allon4', 'igiene', 'otturazioni', 'endo', 'orto'].map(id => GRUPPI.find(g => g.id === id));
+const ORDINE = ['impianti', 'corone', 'corone_imp', 'allon4', 'igiene', 'otturazioni', 'endo', 'orto', 'estrazioni', 'mobili'].map(id => GRUPPI.find(g => g.id === id));
 function gruppo(voce) {
   if (/rifac/i.test(voce)) return null;
   for (const g of GRUPPI) if (g.re.test(voce) && !(g.no && g.no.test(voce))) return g.id;
