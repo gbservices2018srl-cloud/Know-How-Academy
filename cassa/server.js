@@ -27,7 +27,7 @@ const addG = (g, n) => { const d = new Date(g + 'T12:00:00Z'); d.setUTCDate(d.ge
 const euro = v => { let s = String(v ?? '').trim().replace(/[€\s]/g, ''); if (s === '') return 0; s = s.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s; const n = Number(s); return isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null; };
 const num = v => Number(v) || 0;
 const PUB = path.join(__dirname, 'public');
-const KEY = 'cassa', KEY_P = 'produzione';
+const KEY = 'cassa', KEY_P = 'produzione', KEY_K = 'kpi';
 const METODI = { contanti: 'Contanti', pos: 'POS', assegno: 'Assegno' };
 // voci del Consuntivo (Gestione finanziaria, To Smile) a cui l'amministratore associa le spese di cassa
 const VOCI = ['Spese per unità locali', 'Cancelleria', 'Farmacia', 'Marche da bollo', 'Sponsor territoriali'];
@@ -63,7 +63,7 @@ app.use(wrap(async (req, res, next) => {
   // Gestione Cassa: l'operatore inserisce per le sue sedi; l'amministratore guarda il pannello (tutte le sedi), non inserisce
   const pc = owner ? null : await permDi(KEY);
   const pan = owner || c.apps[KEY] === 'admin' ? { admin: true, sedi: tutte } : null;
-  req.me = { id: u.id, nome: `${u.first_name || ''} ${u.last_name || ''}`.trim() || u.email, perm: pc && !pc.admin ? pc : null, pan, prod: await permDi(KEY_P) };
+  req.me = { id: u.id, nome: `${u.first_name || ''} ${u.last_name || ''}`.trim() || u.email, perm: pc && !pc.admin ? pc : null, pan, prod: await permDi(KEY_P), kpi: await permDi(KEY_K), u, apps: c.apps };
   next();
 }));
 const needUser = (req, res, next) => req.me?.perm ? next() : bad(res, req.me ? 403 : 401, req.me ? 'Non sei abilitato a Gestione Cassa UL.' : 'Accesso richiesto');
@@ -445,6 +445,13 @@ app.get('/api/produzione', needProd, wrap(async (req, res) => {
 /* ============ PENDING (da AlfaDocs: incassato − eseguito dei piani di cura, vedi suite/alfadocs-pending.js) ============ */
 const CAT_BASE = ['Generalistica', 'Implantologia', 'Ortodonzia', 'Igiene', 'Protesi generale', 'Protesi implantare'];
 const CAT_FINE = ['Polispecialistica', 'Senza categoria', 'VOCI VECCHIE NON ASSOCIABILI AL LISTINO ATTUALE'];
+// sede di AlfaDocs (es. «CABRAS», «POLIMEDICA CABRAS») → sede dell'app; la Polimedica senza sede sua va nella sede dentale
+function sedeAlfa(sedi, n) {
+  // «POLIMEDICA CAPOTERRA» → la sede della Polimedica (es. «POLIMED CAPOT»), se c'è; altrimenti la sede dentale
+  const m = String(n).match(/^POLIMEDICA\s+(.+)$/i);
+  if (m) { const luogo = finanza.normSede(m[1]).slice(0, 5); const p = sedi.filter(x => /^polimed/.test(finanza.normSede(x.nome)) && finanza.normSede(x.nome).includes(luogo)); if (p.length === 1) return p[0]; }
+  return finanza.trova(sedi, n) || null;
+}
 app.get('/api/pending', needProd, wrap(async (req, res) => {
   const sedi = req.me.prod.sedi;
   let righe = [], info = [];
@@ -452,13 +459,7 @@ app.get('/api/pending', needProd, wrap(async (req, res) => {
     righe = (await db.q(`select sede, paziente, nome, tipo, categoria, euro::float8 as euro, eseguito::float8 as eseguito, incassato::float8 as incassato from suite.pending_righe where slug = 'tosmile' and abs(incassato - eseguito) > 5`)).rows; // differenze fino a 5 € (bollo, arrotondamenti) non contano
     info = (await db.q(`select sede, aggiornato, errore from suite.pending_sedi where slug = 'tosmile'`)).rows;
   } catch { /* tabelle non ancora create: il primo aggiornamento non è ancora finito */ }
-  // sede di AlfaDocs (es. «CABRAS», «POLIMEDICA CABRAS») → sede dell'app; la Polimedica senza sede sua va nella sede dentale
-  const sedeDi = n => {
-    // «POLIMEDICA CAPOTERRA» → la sede della Polimedica (es. «POLIMED CAPOT»), se c'è; altrimenti la sede dentale
-    const m = String(n).match(/^POLIMEDICA\s+(.+)$/i);
-    if (m) { const luogo = finanza.normSede(m[1]).slice(0, 5); const p = sedi.filter(x => /^polimed/.test(finanza.normSede(x.nome)) && finanza.normSede(x.nome).includes(luogo)); if (p.length === 1) return p[0]; }
-    return finanza.trova(sedi, n) || null;
-  };
+  const sedeDi = n => sedeAlfa(sedi, n);
   // pazienti esclusi dai totali (restano in elenco finché in AlfaDocs incassato ed eseguito non tornano pari)
   await db.q(`create table if not exists pending_esclusi (k text primary key, da text not null default '', quando timestamptz not null default now())`);
   const esc = new Set((await db.q('select k from pending_esclusi')).rows.map(r => r.k));
@@ -541,7 +542,74 @@ app.put('/api/rifacimenti/:id', needProd, wrap(async (req, res) => {
   await db.q('update suite.rifacimenti set medico_orig = $2 where id = $1', [req.params.id, String(req.body.medico_orig || '').slice(0, 120)]);
   res.json({ ok: true });
 }));
+/* ============ KPI DI STUDIO (solo lettura: numeri presi dalle altre app) ============ */
+// Fatturato, produzione, margine e costi: Consuntivo della Gestione finanziaria (anno aperto).
+// Pending: Gestione Receptionist (a oggi, senza gli esclusi). Rifacimenti: Gestione Receptionist.
+// Ticket medio e % concretizzazione: CRM (stesse regole della Dashboard dati). Ticket attivati e costi: Ticket assistenza.
+const crmDb = require('../crm/lib/db');
+const needKpi = (req, res, next) => req.me?.kpi ? next() : bad(res, req.me ? 403 : 401, req.me ? 'Non sei abilitato a KPI di studio.' : 'Accesso richiesto');
+const kpiCache = new Map();
+async function inCache(k, fn) { const c = kpiCache.get(k); if (c && Date.now() - c.t < 120000) return c.v; const v = await fn(); kpiCache.set(k, { t: Date.now(), v }); return v; }
+app.get('/api/kpi', needKpi, wrap(async (req, res) => {
+  const P = req.me.kpi, tutte = P.sedi, anno = /^\d{4}$/.test(req.query.anno || '') ? +req.query.anno : +oggi().slice(0, 4);
+  const mese = Math.min(12, Math.max(0, parseInt(req.query.mese, 10) || 0)); // 0 = tutto l'anno
+  const sid = str(req.query.sede, 60), una = sid && sid !== 'tutte' ? tutte.find(s => s.id === sid) : null;
+  if (sid && sid !== 'tutte' && !una) return bad(res, 403, 'Sede non tua.');
+  const sedi = una ? [una] : tutte, ids = sedi.map(s => s.id), intera = !una && P.admin;
+  const nelPeriodo = m => mese ? m === mese : true;
+  const out = { anno, mese, sede: una?.id || 'tutte', errori: [] };
+  // Consuntivo
+  try {
+    const az = await finanza.aziendaToSmile();
+    const K = az && await inCache('fin', () => finanza.chiama(`/api/_appgestione/kpi?azienda=${encodeURIComponent(az)}`));
+    if (K && K.anno === anno) {
+      const fin = intera ? K.sedi : [...new Map(sedi.map(s => sedeFin(K, s.nome)).filter(Boolean).map(f => [f.id, f])).values()];
+      const t = { fatturato: 0, produzione: 0, costi: 0, medici: 0, laboratorio: 0, materiale: 0, personale: 0 };
+      for (const f of fin) f.mesi.forEach((x, i) => { if (nelPeriodo(i + 1)) for (const k in t) t[k] += num(x[k]); });
+      out.fin = t; out.voci = K.voci;
+    } else out.errori.push(`Nella Gestione finanziaria il Consuntivo aperto non è del ${anno}.`);
+  } catch (e) { out.errori.push('Gestione finanziaria: ' + finanza.messaggio(e)); }
+  // Pending (a oggi), senza i pazienti esclusi
+  try {
+    const { rows } = await db.q(`select sede, paziente, euro::float8 as euro from suite.pending_righe where slug = 'tosmile' and tipo = 'pending' and abs(incassato - eseguito) > 5`);
+    await db.q(`create table if not exists pending_esclusi (k text primary key, da text not null default '', quando timestamptz not null default now())`);
+    const esc = new Set((await db.q('select k from pending_esclusi')).rows.map(r => r.k));
+    out.pending = rows.filter(r => !esc.has(`${r.sede}|${r.paziente}`) && sedeAlfa(sedi, r.sede)).reduce((a, r) => a + r.euro, 0);
+  } catch { out.pending = null; }
+  // Rifacimenti
+  try {
+    await RIF.migrate();
+    const { rows } = await db.q(`select sede, extract(month from data)::int as m from suite.rifacimenti where not tolto and extract(year from data) = $1`, [anno]);
+    out.rifacimenti = rows.filter(r => nelPeriodo(r.m) && finanza.trova(sedi, r.sede)).length;
+  } catch { out.rifacimenti = null; }
+  // CRM: ticket medio = incassato ÷ accettati; % concretizzazione = accettati ÷ presentati (senza i pagamenti dilazionati)
+  try {
+    const { rows: [c] } = await crmDb.q(`select count(*)::int as presentati, count(*) filter (where esito = 'A')::int as accettati,
+        coalesce(sum(pagato) filter (where esito = 'A'), 0)::float8 as pagato from preventivi
+      where sede_id = any($1) and anno = $2 and ($3 = 0 or mese = $3) and upper(trim(coalesce(tipo_ov, ''))) <> 'PAGAMENTO DILAZIONATO'`, [ids, anno, mese]);
+    out.crm = { presentati: c.presentati, accettati: c.accettati, ticket: c.accettati ? c.pagato / c.accettati : null, perc: c.presentati ? c.accettati / c.presentati : null };
+  } catch (e) { out.errori.push('CRM: lettura non riuscita.'); }
+  // Ticket assistenza: ticket aperti nel periodo e somma dei loro costi
+  try {
+    const righe = await inCache('tk' + anno, () => accessi.ticketKpi(req.me.u, anno));
+    const qui = righe.filter(r => nelPeriodo(r.mese) && (intera || ids.includes(r.sede)));
+    out.ticket = { n: qui.reduce((a, r) => a + r.n, 0), costo: qui.reduce((a, r) => a + num(r.costo), 0) };
+  } catch (e) { out.errori.push(e.message || 'Ticket assistenza non raggiungibile.'); }
+  // dove porta ogni riquadro: si apre solo se la persona è abilitata a quella sezione
+  const A = req.me.apps || {}, home = accessi.publicUrl();
+  out.link = { finanza: A.finanza ? 'https://finanza.appgestione.it' : null, produzione: req.me.prod ? './?v=produzione' : null,
+    pending: req.me.prod ? './?v=pending' : null, rifacimenti: req.me.prod ? './?v=rifacimenti' : null,
+    crm: A.crm_dashboard ? '../crm/?v=dashboard' : null, ticket: A.ticket ? `${home}/sso/ticket` : null };
+  res.set('Cache-Control', 'no-store').json(out);
+}));
+app.get('/api/kpi/stato', needKpi, (req, res) => res.json({ sedi: req.me.kpi.sedi, admin: req.me.kpi.admin, oggi: oggi(), home: accessi.publicUrl(), nome: req.me.nome }));
 /* ---------- pagine ---------- */
+app.get('/kpi', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!req.me) return res.redirect(accessi.loginUrl(`${req.protocol}://${req.get('host')}${req.originalUrl}`));
+  if (!req.me.kpi) return res.redirect(`${accessi.publicUrl()}/?noaccess=kpi`);
+  res.sendFile(path.join(PUB, 'kpi.html'));
+});
 app.get('/', (req, res) => {
   res.set('Cache-Control', 'no-store');
   if (!req.me) return res.redirect(accessi.loginUrl(`${req.protocol}://${req.get('host')}${req.originalUrl}`));

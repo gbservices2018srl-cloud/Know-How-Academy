@@ -36,6 +36,15 @@ module.exports = require('../lib/suite').filtraApps([
       { key: 'operatore', label: 'Operatore (vede la sua sede)', ente: 'sedi', enteLabel: 'Quale sede', multi: true },
     ],
     desc: 'Produzione del mese di ogni sede, Pending e Rifacimenti, presi da soli da AlfaDocs.' },
+  // KPI di studio: cruscotto con i numeri principali delle altre app (per mese o anno, per sede o azienda);
+  // ogni riquadro apre la sezione da cui arriva, solo se la persona è abilitata a quella sezione
+  { key: 'kpi', name: 'KPI di studio', url: 'https://appgestione.it/cassa/kpi', color: 'teal',
+    enti: 'sedi',
+    livelli: [
+      { key: 'admin', label: 'Amministratore (tutte le sedi e tutta l\'azienda)', role: 'admin' },
+      { key: 'operatore', label: 'Operatore (vede le sue sedi)', ente: 'sedi', enteLabel: 'Quale sede', multi: true },
+    ],
+    desc: 'Fatturato, produzione, pending, ticket medio, concretizzazione, margine, ticket, rifacimenti e costi, per mese o anno e per sede.' },
   // Compenso medici: l'amministrazione scrive i compensi del mese (medici × sedi); il medico li approva o li rifiuta;
   // pagati, vanno da soli nel Consuntivo della Gestione finanziaria. I medici la trovano da soli (solo i loro compensi).
   { key: 'compensi', name: 'Compenso medici', url: 'https://appgestione.it/compensi/', color: 'purple', dentro: 'controllo',

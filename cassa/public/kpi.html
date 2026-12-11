@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#4CAAAA">
+<base href="/cassa/">
+<title>KPI di studio · To Smile</title>
+<link rel="icon" href="logo.png">
+<link rel="stylesheet" href="/fonts/tosmile.css?f=fira-sans:400,500,600,700,800">
+<style>
+/* Colori e caratteri To Smile (gli stessi di Comunicazioni, Calendario e Turni), con tema scuro automatico */
+:root{
+  --bg:#EFF5F5; --dot:#D3E2E2; --surface:#FFFFFF; --surface-2:#F5F9F9; --surface-3:#EAF1F1; --fg:#1F2A2B; --muted:#5E6B6C;
+  --line:#DCE7E7; --accent:#2B8384; --accent-soft:#DCEFEF; --accent-fg:#FFFFFF;
+  --brand-teal:#4CAAAA; --brand-purple:#8C6898; --brand-yellow:#E8E564; --purple-soft:#EFE7F2;
+  --danger:#B42318; --danger-soft:#FBE3E0; --ok:#1F7A4D; --ok-soft:#DDF1E6; --warn:#8A4A12; --warn-soft:#FBEBDD;
+  --shadow:0 1px 2px rgba(20,48,48,.05),0 8px 28px rgba(20,48,48,.09);
+  --f-display:"Fira Sans",system-ui,sans-serif; --f-body:"Fira Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#101818; --dot:#1E2B2B; --surface:#172121; --surface-2:#1D2929; --surface-3:#223030; --fg:#E7F0F0; --muted:#9FB0B0;
+  --line:#2A3939; --accent:#62C3C3; --accent-soft:#163536; --accent-fg:#062222;
+  --brand-teal:#62C3C3; --brand-purple:#B597C2; --purple-soft:#2E2433;
+  --danger:#FF8A7A; --danger-soft:#3A1D1A; --ok:#6FD39C; --ok-soft:#173326; --warn:#F0B07A; --warn-soft:#3A2817;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px rgba(0,0,0,.35); color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:var(--bg);background-image:radial-gradient(var(--dot) 1.2px,transparent 1.3px);background-size:22px 22px;background-attachment:fixed;
+  color:var(--fg);font:15px/1.5 var(--f-body);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+svg.i{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+[hidden]{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;padding:10px max(16px,env(safe-area-inset-left));
+  background:color-mix(in srgb,var(--surface) 92%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);box-shadow:inset 0 -3px 0 -1px color-mix(in srgb,var(--brand-yellow) 70%,transparent)}
+.brand{display:flex;align-items:center;gap:10px;min-width:0;text-decoration:none;color:inherit}
+.brand .logo{height:40px;width:auto;flex:none;display:block}
+.brand .sep{width:1px;height:26px;background:var(--line);flex:none}
+.brand h1{font:600 16px/1.1 var(--f-display);margin:0;white-space:nowrap;color:var(--muted)}
+@media (max-width:900px){.brand h1,.brand .sep{display:none}.who b{display:none}.who{padding:3px}}
+.tabs{display:flex;gap:4px;overflow-x:auto;flex:1;scrollbar-width:none;min-width:0;padding:2px}
+.tabs::-webkit-scrollbar{display:none}
+.tab{display:inline-flex;align-items:center;gap:7px;border:1px solid transparent;background:none;padding:7px 13px;border-radius:999px;white-space:nowrap;color:var(--muted);font-weight:600;font-size:14px;min-height:40px;text-decoration:none}
+.tab:hover{background:var(--surface-2)}
+.tab.on{background:var(--accent-soft);color:var(--fg);border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
+.spacer{flex:1}
+.who{display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--surface-2);border-radius:999px;padding:3px 12px 3px 3px;font-size:13px;flex:none;min-height:40px;text-decoration:none;color:inherit}
+.av{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:12px;background:var(--accent-soft);color:var(--accent);flex:none}
+.mieapp{display:inline-flex;align-items:center;gap:4px;flex:none;padding:7px 12px;border:1px solid #DADAD3;border-radius:999px;background:#fff;color:#2B3033;font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap;min-height:36px}.mieapp:hover{border-color:#2A7C7D;color:#2A7C7D}.mieapp .c{display:none}@media (max-width:480px){.mieapp{padding:6px 10px}.mieapp .t{display:none}.mieapp .c{display:inline}}
+main{max-width:1100px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-left)) max(48px,env(safe-area-inset-bottom))}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:4px 0 18px}
+.bar select{padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);min-height:44px;font-weight:600;font-size:15px}
+h2.tit{font:800 clamp(26px,4vw,34px)/1.1 var(--f-display);margin:6px 0 14px;letter-spacing:-.01em}
+.big{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:14px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:14px}
+.k{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px 18px 14px;text-align:left;color:inherit;display:flex;flex-direction:column;gap:5px;min-height:124px;box-shadow:var(--shadow);text-decoration:none;min-width:0}
+a.k:hover{border-color:var(--accent)}
+.k .l{font-size:14px;color:var(--muted);font-weight:600;display:flex;justify-content:space-between;gap:8px}
+.k .v{font:800 clamp(24px,3.2vw,32px)/1.1 var(--f-display);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.big .k .v{font-size:clamp(28px,4.2vw,40px)}
+.k .d{font-size:13px;color:var(--muted)}
+.k .go{font-size:13px;color:var(--accent);font-weight:700;margin-top:auto}
+.k.no{opacity:.7;cursor:not-allowed}.k.no .go{color:var(--muted)}
+.pill{display:inline-block;font-size:13px;font-weight:800;padding:1px 8px;border-radius:99px}
+.pill.ok{background:var(--ok-soft);color:var(--ok)}.pill.ko{background:var(--danger-soft);color:var(--danger)}
+.costi{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px 18px;margin-top:14px;box-shadow:var(--shadow)}
+.costi h3{font-size:16px;margin:0 0 8px}
+.r{display:grid;grid-template-columns:minmax(100px,170px) minmax(0,1fr) 64px;gap:12px;align-items:center;padding:6px 0;color:inherit;text-decoration:none}
+.r .t{height:14px;background:var(--surface-3);border-radius:7px;overflow:hidden}.r .t i{display:block;height:100%;background:var(--accent);border-radius:7px}
+.r b{text-align:right;font-variant-numeric:tabular-nums}
+.err{background:var(--warn-soft);color:var(--warn);border-radius:12px;padding:10px 14px;margin-bottom:14px;font-size:14px}
+.empty{color:var(--muted);padding:30px;text-align:center}
+.nota{font-size:13px;color:var(--muted);margin-top:12px}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="kpi" aria-label="KPI di studio"><img class="logo" src="logo.png" alt="To Smile" width="543" height="162"><span class="sep"></span><h1>KPI di studio</h1></a>
+  <span class="spacer"></span>
+  <a class="mieapp" href="/" title="Torna alle tue app">← <span class="t">Le mie app</span><span class="c">App</span></a>
+  <a class="who" id="who" href="/" title="Torna alle app"></a>
+</header>
+<main>
+  <h2 class="tit">KPI di studio</h2>
+  <div class="bar"><select id="per" aria-label="Periodo"></select><select id="sede" aria-label="Sede"></select></div>
+  <div id="out"><div class="empty">Caricamento…</div></div>
+</main>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const MESI = ['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'];
+const eur = v => v == null ? '—' : Number(v).toLocaleString('it-IT', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0, useGrouping: 'always' });
+const pct = v => v == null || !isFinite(v) ? '—' : (v * 100).toLocaleString('it-IT', { maximumFractionDigits: 1 }) + '%';
+async function api(url) {
+  const r = await fetch(url, { credentials: 'include' }); const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { location.href = '/accedi?next=' + encodeURIComponent(location.href); throw new Error('Accesso richiesto'); }
+  if (!r.ok) throw new Error(j.error || 'Errore, riprova.'); return j;
+}
+let ST;
+const tile = (l, v, d, link, dove) => link
+  ? `<a class="k" href="${esc(link)}"><span class="l">${esc(l)}</span><span class="v">${v}</span><span class="d">${d}</span><span class="go">Apri ${esc(dove)} →</span></a>`
+  : `<div class="k no" title="Non sei abilitato a ${esc(dove)}"><span class="l">${esc(l)}<span aria-label="Non autorizzato">🔒</span></span><span class="v">${v}</span><span class="d">${d}</span><span class="go">Dettaglio non autorizzato</span></div>`;
+async function carica() {
+  const [anno, mese] = $('#per').value.split('-'), sede = $('#sede').value;
+  $('#out').innerHTML = '<div class="empty">Caricamento…</div>';
+  let K; try { K = await api(`api/kpi?anno=${anno}&mese=${mese}&sede=${encodeURIComponent(sede)}`); } catch (e) { $('#out').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  const f = K.fin, L = K.link, fat = f?.fatturato || 0, su = v => f && fat ? v / fat : null;
+  const quando = +mese ? 'Nel mese' : "Nell'anno";
+  const big = [
+    tile('Fatturato', f ? eur(fat) : '—', 'Dal Consuntivo', L.finanza, 'Gestione finanziaria'),
+    tile('Produzione', f ? eur(f.produzione) : '—', f && fat ? `<span class="pill ${f.produzione / fat >= .85 ? 'ok' : 'ko'}">${pct(f.produzione / fat)}</span> sul fatturato` : '&nbsp;', L.produzione, 'Produzione di UL'),
+    tile('Pending totale', eur(K.pending), 'A oggi', L.pending, 'Pending'),
+  ];
+  const marg = f && fat ? (fat - f.costi) / fat : null;
+  const small = [
+    tile('Ticket medio di vendita', eur(K.crm?.ticket), K.crm ? `${K.crm.accettati} preventivi accettati` : '&nbsp;', L.crm, 'CRM'),
+    tile('% concretizzazione', pct(K.crm?.perc), K.crm ? `${K.crm.accettati} su ${K.crm.presentati} presentati` : '&nbsp;', L.crm, 'CRM'),
+    tile('Margine', `<span style="color:${marg == null ? 'inherit' : marg >= 0 ? 'var(--ok)' : 'var(--danger)'}">${pct(marg)}</span>`, f ? `${eur(fat - f.costi)} dopo tutti i costi` : '&nbsp;', L.finanza, 'Gestione finanziaria'),
+    tile('Ticket attivati', K.ticket ? K.ticket.n : '—', K.ticket ? `Costo di gestione ${eur(K.ticket.costo)}` : '&nbsp;', L.ticket, 'Ticket assistenza'),
+    tile('Rifacimenti', K.rifacimenti ?? '—', quando, L.rifacimenti, 'Rifacimenti'),
+  ];
+  const C = [['Medici', 'medici'], ['Personale (lordo)', 'personale'], ['Laboratorio', 'laboratorio'], ['Materiale di consumo', 'materiale']];
+  const max = Math.max(.01, ...C.map(([, k]) => su(f?.[k]) || 0));
+  const riga = ([n, k]) => { const v = su(f?.[k]), tit = (K.voci?.[k] || []).join(', ') || 'Voce non trovata nel Consuntivo', inner = `<span title="${esc(tit)}">${esc(n)}${L.finanza ? '' : ' 🔒'}</span><span class="t"><i style="width:${v ? Math.min(100, v / max * 100) : 0}%"></i></span><b>${pct(v)}</b>`;
+    return L.finanza ? `<a class="r" href="${esc(L.finanza)}">${inner}</a>` : `<div class="r" title="Non sei abilitato a Gestione finanziaria">${inner}</div>`; };
+  $('#out').innerHTML = (K.errori.length ? `<div class="err">${K.errori.map(esc).join('<br>')}</div>` : '')
+    + `<div class="big">${big.join('')}</div><div class="grid">${small.join('')}</div>`
+    + `<div class="costi"><h3>Costi in % sul fatturato</h3>${C.map(riga).join('')}</div>`
+    + `<p class="nota">Il pending è quello di oggi; gli altri numeri sono del periodo scelto.</p>`;
+}
+(async () => {
+  try { ST = await api('api/kpi/stato'); } catch (e) { $('#out').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  const n = ST.nome || '';
+  $('#who').innerHTML = `<span class="av">${esc(n.split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase())}</span><b>${esc(n.split(' ')[0])}</b>`;
+  $('#who').href = ST.home || '/';
+  const [y, m] = ST.oggi.split('-').map(Number);
+  $('#per').innerHTML = Array.from({ length: m }, (_, i) => m - i).map(x => `<option value="${y}-${x}">${MESI[x - 1]} ${y}</option>`).join('') + `<option value="${y}-0">Anno ${y}</option>`;
+  $('#sede').innerHTML = (ST.sedi.length > 1 ? `<option value="tutte">${ST.admin ? "Tutta l'azienda" : 'Tutte le mie sedi'}</option>` : '') + ST.sedi.map(s => `<option value="${esc(s.id)}">${esc(s.nome)}</option>`).join('');
+  if (!ST.sedi.length) { $('#out').innerHTML = '<div class="empty">Nessuna sede assegnata: chiedi all\'amministrazione.</div>'; return; }
+  $('#per').onchange = carica; $('#sede').onchange = carica;
+  carica();
+})();
+}
+</script>
+</body>
+</html>

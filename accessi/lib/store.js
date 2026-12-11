@@ -105,7 +105,7 @@ async function migrate() {
     alter table user_apps add column if not exists ente_nome text;
     alter table user_apps add column if not exists enti jsonb; -- più studi: [{ id, nome }], il primo è anche in "ente"
     alter table sso_tickets drop constraint if exists sso_tickets_purpose_check;
-    alter table sso_tickets add constraint sso_tickets_purpose_check check (purpose in ('login','revoke','catalog','sync','sedi'));`);
+    alter table sso_tickets add constraint sso_tickets_purpose_check check (purpose in ('login','revoke','catalog','sync','sedi','kpi'));`);
   // Sospensioni (il permesso resta, ma non vale finché non si riattiva), app spente per tutti tranne gli amministratori, storico
   await q(`alter table user_apps add column if not exists sospesa boolean not null default false;
     create table if not exists app_stato (app text primary key, spenta boolean not null default false, cambiata_il timestamptz, cambiata_da text);
@@ -536,6 +536,7 @@ async function redeemTicket(token, app) {
         && (await q(`select 1 from migrazioni where k = 'medici-sedi-da-anagrafica'`).catch(() => ({ rows: [] }))).rows.length ? u.sedi.map(String) : null };
   }
   if (t.purpose === 'sedi') return { purpose: 'sedi', email: t.email, sedi: t.data?.sedi || [] };
+  if (t.purpose === 'kpi') return { purpose: 'kpi', email: t.email, anno: Number(t.data?.anno) || null }; // KPI di studio: solo numeri
   return { purpose: t.purpose, ssoId: t.user_id || null, email: t.email };
 }
 const nomiRiuniti = r => Array.from({ length: r.riuniti || 0 }, (_, i) => String((r.riuniti_nomi || [])[i] || '').trim() || `Riunito ${i + 1}`);

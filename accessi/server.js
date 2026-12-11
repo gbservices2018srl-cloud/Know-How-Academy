@@ -1695,7 +1695,16 @@ async function logoutFromApp(req, res) {
   await store.endSession(readCookie(req));
   clearSessionCookie(req, res);
 }
+// KPI di studio: dall'app Ticket assistenza, ticket aperti e somma dei loro costi per sede e mese (solo numeri)
+async function ticketKpi(u, anno) {
+  const a = APPS.find(x => x.key === 'ticket' && x.sso); if (!a) return null;
+  const ticket = await store.createTicket(u, a.key, 'kpi', null, { anno });
+  const r = await fetch(a.sso, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticket }), signal: AbortSignal.timeout(20000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !Array.isArray(j.righe)) throw new Error('Ticket assistenza non raggiungibile in questo momento.');
+  return j.righe;
+}
 module.exports = {
-  app, start, store, readCookie, COOKIE, logoutFromApp, publicUrl: PUBLIC_URL, cancello, gateAzzera,
+  app, start, ticketKpi, store, readCookie, COOKIE, logoutFromApp, publicUrl: PUBLIC_URL, cancello, gateAzzera,
   loginUrl: next => `${PUBLIC_URL()}/accedi?next=${encodeURIComponent(next)}`,
 };
