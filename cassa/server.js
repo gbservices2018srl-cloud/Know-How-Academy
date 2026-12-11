@@ -555,6 +555,18 @@ app.get('/api/prestazioni', needProd, wrap(async (req, res) => {
   const anni = []; for (let y = 2026; y <= +ora.slice(0, 4); y++) anni.push(y);
   res.set('Cache-Control', 'no-store').json({ anno, anni, sedi, gruppi: PREST.ORDINE.map(g => ({ id: g.id, nome: g.nome })), righe: R.filter(r => r.g || req.me.prod.admin), mancano, ultimo, admin: !!req.me.prod.admin });
 }));
+/* ============ ORE BUCA (agende AlfaDocs: spazi vuoti + assenti sulle ore aperte; vedi lib/alfadocs.js · oreBuca) ============ */
+const BUCA = require('../suite/ore-buca');
+app.get('/api/orebuca', needProd, wrap(async (req, res) => {
+  const sedi = req.me.prod.sedi, ora = oggi(), anno = Math.max(2026, /^\d{4}$/.test(req.query.anno || '') ? +req.query.anno : +ora.slice(0, 4));
+  const R = [];
+  for (const r of await BUCA.righe(anno)) { const s = finanza.trova(sedi, r.sede); if (s) R.push({ s: s.id, m: +r.mese.slice(5, 7), op: r.operatore, giorni: r.giorni, liberi: r.liberi, lavorate: r.lavorate, assenti: r.assenti, disdette: r.disdette }); }
+  const fatti = await BUCA.fatti(), ultimo = anno === +ora.slice(0, 4) ? +ora.slice(5, 7) : 12;
+  const sediAD = require('../lib/alfadocs').chiavi().filter(k => finanza.trova(sedi, k));
+  let mancano = 0; for (let m = 1; m < ultimo; m++) for (const k of sediAD) if (!fatti.has(`${k}|${anno}-${String(m).padStart(2, '0')}`)) mancano++;
+  const anni = []; for (let y = 2026; y <= +ora.slice(0, 4); y++) anni.push(y);
+  res.set('Cache-Control', 'no-store').json({ anno, anni, ultimo, mancano, sedi: sedi.filter(s => sediAD.some(k => finanza.trova([s], k))), righe: R });
+}));
 /* ============ KPI DI STUDIO (solo lettura: numeri presi dalle altre app) ============ */
 // Fatturato, produzione, margine e costi: Consuntivo della Gestione finanziaria (anno aperto).
 // Pending: Gestione Receptionist (a oggi, senza gli esclusi). Rifacimenti: Gestione Receptionist.
