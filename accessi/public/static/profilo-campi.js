@@ -16,9 +16,11 @@
         <label class="field" for="${id}-pr">Prov.<input id="${id}-pr" data-sub="provincia" maxlength="2" style="text-transform:uppercase" value="${esc(v.provincia || '')}" placeholder="CA"></label></div></fieldset>`;
     }
     if (c.tipo === 'iban') {
-      const ph = o.ibanFine ? `•••• ${o.ibanFine} (lascia vuoto per non cambiarlo)` : 'IT00 X000 0000 0000 0000 0000 000';
-      return `<label class="field" for="${id}"><span>${esc(c.nome)}${seg}</span>${aiuto(c)}<input id="${id}" data-pc="${c.k}" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="42"
-        style="text-transform:uppercase;letter-spacing:.03em" value="${esc(v || '')}" placeholder="${esc(ph)}"></label>`;
+      // IBAN: esattamente 27 caratteri (senza spazi), né uno di più né uno di meno
+      const ph = o.ibanFine ? `•••• ${o.ibanFine} (lascia vuoto per non cambiarlo)` : 'IT00X0000000000000000000000';
+      const n = String(v || '').replace(/\s+/g, '').length;
+      return `<label class="field" for="${id}"><span>${esc(c.nome)}${seg}</span>${aiuto(c)}<input id="${id}" data-pc="${c.k}" data-iban="1" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="27"
+        style="text-transform:uppercase;letter-spacing:.03em" value="${esc(String(v || '').replace(/\s+/g, ''))}" placeholder="${esc(ph)}"><span class="pc-iban" style="font-size:13px;color:var(--muted)">${n ? `${n} su 27 caratteri` : 'Servono 27 caratteri'}</span></label>`;
     }
     if (c.tipo === 'contratto') {
       v = v || {};
@@ -44,6 +46,13 @@
     },
     // dopo aver messo l'html nella pagina: le ore compaiono solo per i dipendenti
     attiva(root) {
+      // IBAN: solo lettere e cifre, massimo 27, con il conteggio sotto
+      root.addEventListener('input', e => {
+        const i = e.target.closest('input[data-iban]'); if (!i) return;
+        const pulito = i.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 27);
+        if (pulito !== i.value) i.value = pulito;
+        const c = i.parentElement.querySelector('.pc-iban'); if (c) { c.textContent = `${pulito.length} su 27 caratteri`; c.style.color = pulito.length === 27 ? 'var(--ok)' : pulito.length ? 'var(--danger, #b3261e)' : ''; }
+      });
       root.addEventListener('change', e => {
         const r = e.target.closest('[data-tipo="contratto"] input[data-sub="tipo"]'); if (!r) return;
         const box = r.closest('fieldset'), ore = box.querySelector('.pc-ore');

@@ -43,7 +43,7 @@ function decifra(s) {
 const str = (v, max = 200) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 function ibanValido(iban) {
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban)) return false;
-  if (iban.startsWith('IT') && iban.length !== 27) return false;
+  if (iban.length !== 27) return false; // sempre 27 caratteri, né uno di più né uno di meno
   const n = (iban.slice(4) + iban.slice(0, 4)).replace(/[A-Z]/g, ch => String(ch.charCodeAt(0) - 55));
   let r = 0; for (const ch of n) r = (r * 10 + +ch) % 97;
   return r === 1;
@@ -68,7 +68,7 @@ function leggi(c, v) {
   }
   if (c.tipo === 'iban') {
     const i = String(v).replace(/\s+/g, '').toUpperCase();
-    if (!ibanValido(i)) return { errore: "L'IBAN non è corretto: controlla lettere e cifre (in Italia sono 27, inizia con IT)." };
+    if (!ibanValido(i)) return { errore: i.length !== 27 ? `L'IBAN deve avere 27 caratteri: ne hai scritti ${i.length}.` : "L'IBAN non è corretto: controlla lettere e cifre." };
     return { set: { iban_cifrato: cifra(i), iban_fine: i.slice(-4) } };
   }
   if (c.tipo === 'contratto') {
