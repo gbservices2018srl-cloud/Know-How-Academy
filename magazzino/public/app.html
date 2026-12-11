@@ -245,7 +245,7 @@ async function load() {
 const pendingCount = () => S.prenotazioni.filter(p => p.stato === 'in_attesa').length;
 function tabsFor() {
   if (isAdmin()) return [['richieste', 'Richieste', pendingCount()], ['catalogo', 'Ordina'], ['articoli', 'Articoli'],
-    ['riordino', 'Riordino', S.carrello.length + S.ordini.filter(o => o.stato === 'da_inviare').length], ['fornitori', 'Fornitori']];
+    ['riordino', 'Riordino', S.carrello.length + S.ordini.filter(o => o.stato === 'da_inviare').length], ['fornitori', 'Fornitori'], ['impianti', 'Impianti per studio']];
   return [['catalogo', 'Nuovo ordine'], ['mie', 'I miei ordini', pendingCount()]];
 }
 function renderTop() {
@@ -264,7 +264,7 @@ document.addEventListener('click', async e => {
 function go(v) { view = v; store.set('view_' + (isAdmin() ? 'a' : 'c'), v); history.replaceState(null, '', '/?vista=' + v); render(); window.scrollTo({top: 0}); }
 function render() {
   renderTop();
-  ({ catalogo: renderCatalogo, mie: renderMie, richieste: renderRichieste, articoli: renderArticoli, riordino: renderRiordino, fornitori: renderFornitori }[view] || (() => {}))();
+  ({ catalogo: renderCatalogo, mie: renderMie, richieste: renderRichieste, articoli: renderArticoli, riordino: renderRiordino, fornitori: renderFornitori, impianti: renderImpianti }[view] || (() => {}))();
   renderCartbar();
 }
 
@@ -1042,6 +1042,27 @@ function stampa(o) {
 }
 
 /* ---- fornitori ---- */
+// Impianti per studio: impianti delle richieste confermate, per sede, nel periodo scelto (anno o più mesi)
+const IMP = { anno: null, mesi: new Set() };
+const MESI_IMP = ['Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu', 'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic'];
+async function renderImpianti() {
+  let d; try { d = await api('/api/impianti-studi' + (IMP.anno ? '?anno=' + IMP.anno : '')); } catch (x) { return toast(x.message); }
+  if (view !== 'impianti') return;
+  IMP.anno = d.anno;
+  const R = d.righe.filter(r => !IMP.mesi.size || IMP.mesi.has(r.m));
+  const per = {}; for (const r of R) per[r.sede] = (per[r.sede] || 0) + r.n;
+  const L = Object.entries(per).sort((a, b) => (a[0].startsWith('Da attribuire') - b[0].startsWith('Da attribuire')) || b[1] - a[1]);
+  const tot = L.reduce((a, x) => a + x[1], 0);
+  $('#main').innerHTML = `<div class="head"><div><h1>Impianti per studio</h1><p>Impianti delle richieste confermate, per la sede di chi li ha chiesti.</p></div>
+    ${d.anni.length > 1 ? `<select id="impAnno" aria-label="Anno">${d.anni.map(a => `<option${a === d.anno ? ' selected' : ''}>${a}</option>`).join('')}</select>` : ''}</div>
+    <div class="chips" style="margin-bottom:14px"><button class="chip" aria-pressed="${!IMP.mesi.size}" data-impm="0">Anno ${d.anno}</button>${MESI_IMP.map((m, i) => `<button class="chip" aria-pressed="${IMP.mesi.has(i + 1)}" data-impm="${i + 1}">${m}</button>`).join('')}</div>
+    ${L.length ? `<div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Studio</th><th class="num">Impianti</th></tr></thead><tbody>
+      ${L.map(([s, n]) => `<tr><td>${esc(s)}</td><td class="num"><b>${n}</b></td></tr>`).join('')}
+      <tr><td><b>Totale</b></td><td class="num"><b>${tot}</b></td></tr></tbody></table></div>`
+    : '<div class="card empty"><b>Nessun impianto</b>Nessuna richiesta confermata di impianti nel periodo scelto.</div>'}`;
+  document.querySelectorAll('[data-impm]').forEach(b => b.onclick = () => { const m = +b.dataset.impm; if (!m) IMP.mesi.clear(); else IMP.mesi.has(m) ? IMP.mesi.delete(m) : IMP.mesi.add(m); renderImpianti(); });
+  const sa = $('#impAnno'); if (sa) sa.onchange = () => { IMP.anno = +sa.value; IMP.mesi.clear(); renderImpianti(); };
+}
 function renderFornitori() {
   $('#main').innerHTML = `<div class="head"><div><h1>Fornitori</h1><p>Associa a ogni articolo il suo fornitore: gli ordini di riordino partono già divisi per fornitore.</p></div>
     <button class="btn primary" data-new-for>+ Fornitore</button></div>

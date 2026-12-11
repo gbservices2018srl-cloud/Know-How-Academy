@@ -636,6 +636,25 @@ app.post('/api/ordini/:id/annulla', needAdmin, wrap(async (req, res) => {
 }));
 
 /* ---------- notifiche sul dispositivo ---------- */
+// Impianti per studio (amministratore): impianti delle richieste CONFERMATE, per mese e per sede di chi ha chiesto
+// (la sede è quella della persona in Gestione accessi; chi ha più sedi o nessuna resta a parte, col nome). Serve a imputare il costo delle fatture.
+const accessiStore = require('../accessi/lib/store');
+app.get('/api/impianti-studi', needAdmin, wrap(async (req, res) => {
+  const anno = /^\d{4}$/.test(String(req.query.anno || '')) ? +req.query.anno : +new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date()).slice(0, 4);
+  const { rows } = await db.q(`select extract(month from coalesce(p.gestita_il, p.creata_il) at time zone 'Europe/Rome')::int as m, u.sso_id, u.name, sum(r.quantita)::int as n
+    from prenotazioni p join prenotazione_righe r on r.prenotazione_id = p.id join users u on u.id = p.utente_id
+      join articoli a on a.id = r.articolo_id join categorie c on c.id = a.categoria_id
+    where p.stato = 'confermata' and c.nome ilike '%impiant%' and extract(year from coalesce(p.gestita_il, p.creata_il) at time zone 'Europe/Rome') = $1
+    group by 1, 2, 3`, [anno]);
+  const { rows: anni } = await db.q(`select distinct extract(year from coalesce(gestita_il, creata_il) at time zone 'Europe/Rome')::int as a from prenotazioni where stato = 'confermata' order by 1`);
+  const ids = [...new Set(rows.map(r => r.sso_id).filter(Boolean))];
+  const { rows: us } = ids.length ? await accessiStore.q('select id, sedi from users where id = any($1)', [ids]) : { rows: [] };
+  const sediDi = Object.fromEntries(us.map(u => [String(u.id), (u.sedi || []).map(String)]));
+  const nomi = Object.fromEntries((await accessiStore.listSedi()).map(s => [String(s.id), s.nome]));
+  const righe = rows.map(r => { const ss = sediDi[String(r.sso_id)] || [];
+    return { m: r.m, n: r.n, sede: ss.length === 1 && nomi[ss[0]] ? nomi[ss[0]] : `Da attribuire · ${r.name}${ss.length > 1 ? ' (più sedi)' : ''}` }; });
+  res.set('Cache-Control', 'no-store').json({ anno, anni: [...new Set([...anni.map(x => x.a), anno])].sort(), righe });
+}));
 app.get('/api/push/key', needUser, wrap(async (req, res) => res.json({ key: await push.publicKey() })));
 app.post('/api/push/subscribe', needUser, wrap(async (req, res) => {
   const s = req.body.subscription || {};
