@@ -565,12 +565,13 @@ const kpiCache = new Map();
 async function inCache(k, fn) { const c = kpiCache.get(k); if (c && Date.now() - c.t < 120000) return c.v; const v = await fn(); kpiCache.set(k, { t: Date.now(), v }); return v; }
 app.get('/api/kpi', needKpi, wrap(async (req, res) => {
   const P = req.me.kpi, tutte = P.sedi, anno = /^\d{4}$/.test(req.query.anno || '') ? +req.query.anno : +oggi().slice(0, 4);
-  const mese = Math.min(12, Math.max(0, parseInt(req.query.mese, 10) || 0)); // 0 = tutto l'anno
+  // mesi scelti (es. «1,3,5»); nessuno = tutto l'anno
+  const mesi = [...new Set(String(req.query.mesi || req.query.mese || '').split(',').map(x => parseInt(x, 10)).filter(m => m >= 1 && m <= 12))];
   const sid = str(req.query.sede, 60), una = sid && sid !== 'tutte' ? tutte.find(s => s.id === sid) : null;
   if (sid && sid !== 'tutte' && !una) return bad(res, 403, 'Sede non tua.');
   const sedi = una ? [una] : tutte, ids = sedi.map(s => s.id), intera = !una && P.admin;
-  const nelPeriodo = m => mese ? m === mese : true;
-  const out = { anno, mese, sede: una?.id || 'tutte', errori: [] };
+  const nelPeriodo = m => !mesi.length || mesi.includes(m);
+  const out = { anno, mesi, sede: una?.id || 'tutte', errori: [] };
   // Consuntivo
   try {
     const az = await finanza.aziendaToSmile();
@@ -599,7 +600,7 @@ app.get('/api/kpi', needKpi, wrap(async (req, res) => {
   try {
     const { rows: [c] } = await crmDb.q(`select count(*)::int as presentati, count(*) filter (where esito = 'A')::int as accettati,
         coalesce(sum(pagato) filter (where esito = 'A'), 0)::float8 as pagato from preventivi
-      where sede_id = any($1) and anno = $2 and ($3 = 0 or mese = $3) and upper(trim(coalesce(tipo_ov, ''))) <> 'PAGAMENTO DILAZIONATO'`, [ids, anno, mese]);
+      where sede_id = any($1) and anno = $2 and (cardinality($3::int[]) = 0 or mese = any($3::int[])) and upper(trim(coalesce(tipo_ov, ''))) <> 'PAGAMENTO DILAZIONATO'`, [ids, anno, mesi]);
     out.crm = { presentati: c.presentati, accettati: c.accettati, ticket: c.accettati ? c.pagato / c.accettati : null, perc: c.presentati ? c.accettati / c.presentati : null };
   } catch (e) { out.errori.push('CRM: lettura non riuscita.'); }
   // Ticket assistenza: ticket aperti nel periodo e somma dei loro costi

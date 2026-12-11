@@ -53,6 +53,9 @@ svg.i{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .mieapp{display:inline-flex;align-items:center;gap:4px;flex:none;padding:7px 12px;border:1px solid #DADAD3;border-radius:999px;background:#fff;color:#2B3033;font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap;min-height:36px}.mieapp:hover{border-color:#2A7C7D;color:#2A7C7D}.mieapp .c{display:none}@media (max-width:480px){.mieapp{padding:6px 10px}.mieapp .t{display:none}.mieapp .c{display:inline}}
 main{max-width:1100px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-left)) max(48px,env(safe-area-inset-bottom))}
 .bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:4px 0 18px}
+.mesi{display:flex;gap:6px;flex-wrap:wrap;margin:-6px 0 18px}
+.mesi button{border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:999px;padding:6px 14px;font:600 14px var(--f-body,inherit);cursor:pointer;min-height:40px}
+.mesi button.on{background:var(--fg);color:var(--bg);border-color:var(--fg)}
 .bar select{padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);min-height:44px;font-weight:600;font-size:15px}
 h2.tit{font:800 clamp(26px,4vw,34px)/1.1 var(--f-display);margin:6px 0 14px;letter-spacing:-.01em}
 .big{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:14px;margin-bottom:14px}
@@ -60,7 +63,7 @@ h2.tit{font:800 clamp(26px,4vw,34px)/1.1 var(--f-display);margin:6px 0 14px;lett
 .k{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px 18px 14px;text-align:left;color:inherit;display:flex;flex-direction:column;gap:5px;min-height:124px;box-shadow:var(--shadow);text-decoration:none;min-width:0}
 a.k:hover{border-color:var(--accent)}
 .k .l{font-size:14px;color:var(--muted);font-weight:600;display:flex;justify-content:space-between;gap:8px}
-.k .v{font:800 clamp(24px,3.2vw,32px)/1.1 var(--f-display);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.k .v{font:800 clamp(22px,2.6vw,30px)/1.1 var(--f-display);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .big .k .v{font-size:clamp(28px,4.2vw,40px)}
 .k .d{font-size:13px;color:var(--muted)}
 .k .go{font-size:13px;color:var(--accent);font-weight:700;margin-top:auto}
@@ -86,7 +89,8 @@ a.k:hover{border-color:var(--accent)}
 </header>
 <main>
   <h2 class="tit">KPI di studio</h2>
-  <div class="bar"><select id="per" aria-label="Periodo"></select><select id="sede" aria-label="Sede"></select></div>
+  <div class="bar"><select id="sede" aria-label="Sede"></select></div>
+  <div class="mesi" id="per" aria-label="Periodo"></div>
   <div id="out"><div class="empty">Caricamento…</div></div>
 </main>
 <script>
@@ -101,16 +105,16 @@ async function api(url) {
   if (r.status === 401) { location.href = '/accedi?next=' + encodeURIComponent(location.href); throw new Error('Accesso richiesto'); }
   if (!r.ok) throw new Error(j.error || 'Errore, riprova.'); return j;
 }
-let ST;
+let ST; const SEL = new Set();
 const tile = (l, v, d, link, dove) => link
   ? `<a class="k" href="${esc(link)}"><span class="l">${esc(l)}</span><span class="v">${v}</span><span class="d">${d}</span><span class="go">Apri ${esc(dove)} →</span></a>`
   : `<div class="k no" title="Non sei abilitato a ${esc(dove)}"><span class="l">${esc(l)}<span aria-label="Non autorizzato">🔒</span></span><span class="v">${v}</span><span class="d">${d}</span><span class="go">Dettaglio non autorizzato</span></div>`;
 async function carica() {
-  const [anno, mese] = $('#per').value.split('-'), sede = $('#sede').value;
+  const anno = ST.anno, sede = $('#sede').value, mesi = [...SEL].sort((a, b) => a - b);
   $('#out').innerHTML = '<div class="empty">Caricamento…</div>';
-  let K; try { K = await api(`api/kpi?anno=${anno}&mese=${mese}&sede=${encodeURIComponent(sede)}`); } catch (e) { $('#out').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  let K; try { K = await api(`api/kpi?anno=${anno}&mesi=${mesi.join(',')}&sede=${encodeURIComponent(sede)}`); } catch (e) { $('#out').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   const f = K.fin, L = K.link, fat = f?.fatturato || 0, su = v => f && fat ? v / fat : null;
-  const quando = +mese ? 'Nel mese' : "Nell'anno";
+  const quando = !mesi.length ? "Nell'anno" : mesi.length === 1 ? 'Nel mese' : `In ${mesi.length} mesi`;
   const big = [
     tile('Fatturato', f ? eur(fat) : '—', 'Dal Consuntivo', L.finanza, 'Gestione finanziaria'),
     tile('Produzione', f ? eur(f.produzione) : '—', f && fat ? `<span class="pill ${f.produzione / fat >= .85 ? 'ok' : 'ko'}">${pct(f.produzione / fat)}</span> sul fatturato` : '&nbsp;', L.produzione, 'Produzione di UL'),
@@ -140,10 +144,14 @@ async function carica() {
   $('#who').innerHTML = `<span class="av">${esc(n.split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase())}</span><b>${esc(n.split(' ')[0])}</b>`;
   $('#who').href = ST.home || '/';
   const [y, m] = ST.oggi.split('-').map(Number);
-  $('#per').innerHTML = Array.from({ length: m }, (_, i) => m - i).map(x => `<option value="${y}-${x}">${MESI[x - 1]} ${y}</option>`).join('') + `<option value="${y}-0">Anno ${y}</option>`;
+  ST.anno = y; SEL.add(m);
+  const disegna = () => { $('#per').innerHTML = `<button class="${SEL.size ? '' : 'on'}" data-m="0">Anno ${y}</button>` + Array.from({ length: m }, (_, i) => i + 1).map(x => `<button class="${SEL.has(x) ? 'on' : ''}" data-m="${x}" aria-pressed="${SEL.has(x)}">${MESI[x - 1].slice(0, 3)}</button>`).join(''); };
+  disegna();
+  // tocca più mesi per sommarli; «Anno» li toglie tutti
+  $('#per').onclick = e => { const b = e.target.closest('[data-m]'); if (!b) return; const x = +b.dataset.m; if (!x) SEL.clear(); else SEL.has(x) ? SEL.delete(x) : SEL.add(x); disegna(); carica(); };
   $('#sede').innerHTML = (ST.sedi.length > 1 ? `<option value="tutte">${ST.admin ? "Tutta l'azienda" : 'Tutte le mie sedi'}</option>` : '') + ST.sedi.map(s => `<option value="${esc(s.id)}">${esc(s.nome)}</option>`).join('');
   if (!ST.sedi.length) { $('#out').innerHTML = '<div class="empty">Nessuna sede assegnata: chiedi all\'amministrazione.</div>'; return; }
-  $('#per').onchange = carica; $('#sede').onchange = carica;
+  $('#sede').onchange = carica;
   carica();
 })();
 }
