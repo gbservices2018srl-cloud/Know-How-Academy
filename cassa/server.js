@@ -577,7 +577,7 @@ app.get('/api/kpi', needKpi, wrap(async (req, res) => {
     const K = az && await inCache('fin', () => finanza.chiama(`/api/_appgestione/kpi?azienda=${encodeURIComponent(az)}`));
     if (K && K.anno === anno) {
       const fin = intera ? K.sedi : [...new Map(sedi.map(s => sedeFin(K, s.nome)).filter(Boolean).map(f => [f.id, f])).values()];
-      const t = { fatturato: 0, produzione: 0, costi: 0, medici: 0, laboratorio: 0, materiale: 0, personale: 0 };
+      const t = { fatturato: 0, produzione: 0, costi: 0, fissi: 0, variabili: 0, medici: 0, laboratorio: 0, materiale: 0, personale: 0 };
       for (const f of fin) f.mesi.forEach((x, i) => { if (nelPeriodo(i + 1)) for (const k in t) t[k] += num(x[k]); });
       out.fin = t; out.voci = K.voci;
     } else out.errori.push(`Nella Gestione finanziaria il Consuntivo aperto non è del ${anno}.`);

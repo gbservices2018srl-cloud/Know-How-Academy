@@ -121,6 +121,7 @@ async function carica() {
     tile('Ticket medio di vendita', eur(K.crm?.ticket), K.crm ? `${K.crm.accettati} preventivi accettati` : '&nbsp;', L.crm, 'CRM'),
     tile('% concretizzazione', pct(K.crm?.perc), K.crm ? `${K.crm.accettati} su ${K.crm.presentati} presentati` : '&nbsp;', L.crm, 'CRM'),
     tile('Margine', `<span style="color:${marg == null ? 'inherit' : marg >= 0 ? 'var(--ok)' : 'var(--danger)'}">${pct(marg)}</span>`, f ? `${eur(fat - f.costi)} dopo tutti i costi` : '&nbsp;', L.finanza, 'Gestione finanziaria'),
+    tile('Costi totali', f ? eur(f.costi) : '—', f ? `Fissi ${eur(f.fissi)} · Variabili ${eur(f.variabili)}` : '&nbsp;', L.finanza, 'Gestione finanziaria'),
     tile('Ticket attivati', K.ticket ? K.ticket.n : '—', K.ticket ? `Costo di gestione ${eur(K.ticket.costo)}` : '&nbsp;', L.ticket, 'Ticket assistenza'),
     tile('Rifacimenti', K.rifacimenti ?? '—', quando, L.rifacimenti, 'Rifacimenti'),
   ];
