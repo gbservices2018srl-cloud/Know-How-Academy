@@ -7,6 +7,7 @@ const AD = require('../lib/alfadocs');
 const FIN = require('../lib/finanza');
 const PENDING = require('./alfadocs-pending');
 const RIF = require('./rifacimenti');
+const PREST = require('./prestazioni');
 
 const url = process.env.DATABASE_URL || '';
 const pool = new Pool({ connectionString: url, ssl: process.env.PGSSL === 'true' || /\.render\.com/.test(url) ? { rejectUnauthorized: false } : false, max: 2 });
@@ -66,6 +67,7 @@ async function aggiornaMese(anno, mese, finoA) {
       console.log(`AlfaDocs → Consuntivo: ${chiaveMese} · ${sede} · fatto in ${Math.round((Date.now() - t0) / 1000)} s (${r.pazienti} pazienti, ${r.piani} piani di cura, ${r.prestazioni} prestazioni eseguite)`);
       await PENDING.ricordaPiani(sede, r.pianiIds).catch(e => console.warn('Pending (piani):', e.message));
       await RIF.salvaAlfaDocs(sede, r.rifacimenti).catch(e => console.warn('Rifacimenti:', e.message));
+      if (anno >= 2026) await PREST.salva(sede, chiaveMese, r.voci).catch(e => console.warn('Prestazioni analitiche:', e.message));
       // nel Consuntivo il «fatturato» è il fatturato NETTO delle fatture (non gli incassi); la polispecialistica è tolta e va nella sua sede
       daScrivere.push({ sede, siteId: site.id, incassato: r.fatturato, produzione: r.produzione, prestazioni: r.prestazioni });
       for (const l of r.poli.listini) await q(`insert into suite.alfadocs_poli_listini (slug, sede, listino) values ($1,$2,$3)
@@ -97,10 +99,13 @@ async function aggiornaMese(anno, mese, finoA) {
   try { await require('../cassa/server').allineaProduzione(anno, true); } catch (e) { console.warn('AlfaDocs → REC produzione:', e.message); }
   console.log(`AlfaDocs → Consuntivo: ${chiaveMese} aggiornato per ${daScrivere.length} sedi (${daScrivere.map(x => x.sede).join(', ')})${(r.differenze || []).length ? `, ${r.differenze.length} differenze da vedere` : ''}`);
 }
+// una lettura di AlfaDocs alla volta (aggiornamento e recupero dei mesi passati non si sovrappongono)
+let fila = Promise.resolve();
+const inFila = fn => { const p = fila.then(fn); fila = p.catch(() => {}); return p; };
 function aggiorna(ancheMesePrima = false) {
   if (corsa) return corsa;
   stato.inCorso = true; stato.errore = ''; stato.iniziato = new Date().toISOString();
-  corsa = (async () => {
+  corsa = inFila(async () => {
     await migrate();
     const oggi = roma(), anno = +oggi.slice(0, 4), mese = +oggi.slice(5, 7);
     // il giorno 1 (e il 2, se la notte prima non è andata) si chiude il mese appena finito
@@ -108,7 +113,7 @@ function aggiorna(ancheMesePrima = false) {
     await aggiornaMese(anno, mese, oggi);
     // poi il Pending dell'app REC (stessi dati AlfaDocs)
     stato.sedeInCorso = 'Pending'; await PENDING.aggiorna(f => { stato.fase = f; }).catch(e => console.error('Pending:', e.message));
-  })().catch(e => { stato.errore = e.message; console.error('AlfaDocs → Consuntivo:', e.message); }).finally(() => { corsa = null; stato.inCorso = false; stato.sedeInCorso = ''; stato.fase = ''; stato.finito = new Date().toISOString(); });
+  }).catch(e => { stato.errore = e.message; console.error('AlfaDocs → Consuntivo:', e.message); }).finally(() => { corsa = null; stato.inCorso = false; stato.sedeInCorso = ''; stato.fase = ''; stato.finito = new Date().toISOString(); });
   return corsa;
 }
 
@@ -158,10 +163,35 @@ function monta(app, { wrap, bad }) {
     res.json({ ok: true });
   }));
 }
+// Prestazioni analitiche: i mesi del 2026 già chiusi (prima che esistesse la sezione) si leggono da AlfaDocs una volta sola,
+// sede per sede, senza scrivere niente nel Consuntivo. Se il servizio riparte, riprende da dove era arrivato.
+async function recuperaPrestazioni() {
+  if (S.TENANT || !AD.configurato()) return;
+  const oggi = roma(), anno = +oggi.slice(0, 4), meseOra = +oggi.slice(5, 7);
+  if (anno < 2026) return;
+  const noti = await PREST.fatti();
+  const da = [];
+  for (let y = 2026; y <= anno; y++) for (let m = 1; m <= (y === anno ? meseOra : 12); m++) for (const sede of AD.chiavi()) {
+    const k = `${y}-${String(m).padStart(2, '0')}`; if (!noti.has(`${sede}|${k}`)) da.push({ sede, y, m, k });
+  }
+  if (!da.length) return;
+  console.log(`Prestazioni analitiche: recupero di ${da.length} mesi-sede da AlfaDocs`);
+  for (const x of da) {
+    await inFila(async () => {
+      const t0 = Date.now(), corrente = x.y === anno && x.m === meseOra;
+      const lis = (await q('select listino from suite.alfadocs_poli_listini where slug = $1 and sede = $2', [SLUG, x.sede])).rows.map(r => r.listino);
+      const r = await AD.calcola(AD.chiaveDi(x.sede), `${x.k}-01`, corrente ? oggi : fineMese(x.y, x.m), () => {}, lis, x.sede);
+      await PREST.salva(x.sede, x.k, r.voci);
+      console.log(`Prestazioni analitiche: ${x.k} · ${x.sede} · ${r.voci.reduce((a, v) => a + v.n, 0)} prestazioni in ${Math.round((Date.now() - t0) / 1000)} s`);
+    }).catch(e => console.warn(`Prestazioni analitiche: ${x.k} · ${x.sede} · errore: ${e.message}`));
+  }
+  console.log('Prestazioni analitiche: recupero finito');
+}
 // ogni 10 minuti: alle 03:30 (ora italiana) parte l'aggiornamento della notte, una volta al giorno
 let fattoIl = '';
 function pianifica() {
   if (S.TENANT) return;
+  setTimeout(() => recuperaPrestazioni().catch(e => console.warn('Prestazioni analitiche (recupero):', e.message)), 4 * 60000).unref();
   setInterval(() => {
     if (!AD.configurato()) return;
     const ora = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());

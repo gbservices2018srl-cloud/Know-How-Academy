@@ -542,6 +542,19 @@ app.put('/api/rifacimenti/:id', needProd, wrap(async (req, res) => {
   await db.q('update suite.rifacimenti set medico_orig = $2 where id = $1', [req.params.id, String(req.body.medico_orig || '').slice(0, 120)]);
   res.json({ ok: true });
 }));
+/* ============ PRESTAZIONI ANALITICHE (prestazioni eseguite in AlfaDocs per gruppo, dal 2026; vedi suite/prestazioni.js) ============ */
+const PREST = require('../suite/prestazioni');
+app.get('/api/prestazioni', needProd, wrap(async (req, res) => {
+  const sedi = req.me.prod.sedi, anno = Math.max(2026, /^\d{4}$/.test(req.query.anno || '') ? +req.query.anno : +oggi().slice(0, 4));
+  const R = [];
+  for (const r of await PREST.righe(anno)) { const s = finanza.trova(sedi, r.sede); if (s) R.push({ s: s.id, m: +r.mese.slice(5, 7), voce: r.voce, n: r.n, euro: r.euro, g: PREST.gruppo(r.voce) }); }
+  // mesi ancora da leggere da AlfaDocs (il primo recupero dei mesi passati richiede qualche ora)
+  const fatti = await PREST.fatti(), ora = oggi(), ultimo = anno === +ora.slice(0, 4) ? +ora.slice(5, 7) : 12;
+  const sediAD = require('../lib/alfadocs').chiavi().filter(k => finanza.trova(sedi, k));
+  let mancano = 0; for (let m = 1; m <= ultimo; m++) for (const k of sediAD) if (!fatti.has(`${k}|${anno}-${String(m).padStart(2, '0')}`)) mancano++;
+  const anni = []; for (let y = 2026; y <= +ora.slice(0, 4); y++) anni.push(y);
+  res.set('Cache-Control', 'no-store').json({ anno, anni, sedi, gruppi: PREST.ORDINE.map(g => ({ id: g.id, nome: g.nome })), righe: R.filter(r => r.g || req.me.prod.admin), mancano, ultimo, admin: !!req.me.prod.admin });
+}));
 /* ============ KPI DI STUDIO (solo lettura: numeri presi dalle altre app) ============ */
 // Fatturato, produzione, margine e costi: Consuntivo della Gestione finanziaria (anno aperto).
 // Pending: Gestione Receptionist (a oggi, senza gli esclusi). Rifacimenti: Gestione Receptionist.

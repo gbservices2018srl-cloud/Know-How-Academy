@@ -129,6 +129,11 @@ dialog.dlg::backdrop{background:rgba(10,30,30,.45);backdrop-filter:blur(2px)}
 .rtipo{display:grid;grid-template-columns:minmax(90px,150px) 1fr 34px;gap:10px;align-items:center;margin:4px 0;border:0;background:none;padding:6px 4px;border-radius:8px;cursor:pointer;width:100%;font:inherit;color:inherit;text-align:left}
 .rtipo:hover,.rtipo.on{background:color-mix(in srgb,var(--fg) 6%,transparent)}
 .rtipo .tr{height:14px;background:color-mix(in srgb,var(--line) 70%,transparent);border-radius:7px;overflow:hidden}.rtipo .tr i{display:block;height:100%;border-radius:7px}
+.pgr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:12px}
+.pgk{border:1px solid var(--line);background:var(--surface);border-radius:14px;padding:14px 16px;text-align:left;display:flex;flex-direction:column;gap:2px;cursor:pointer;color:inherit;font:inherit;box-shadow:var(--shadow);min-width:0}
+.pgk:hover{border-color:var(--accent)}.pgk.on{outline:3px solid var(--accent);outline-offset:1px}
+.pgk .l{font-size:13.5px;color:var(--muted);font-weight:600}.pgk .v{font-size:30px;font-weight:800;line-height:1.15;font-variant-numeric:tabular-nums}
+.pgk .e{font-size:14px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
 .rform{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end}
 .rform label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
 .rform input,.rform select,select[data-rorig]{font:inherit;font-size:16px;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--fg);min-height:44px;width:100%}
@@ -268,9 +273,9 @@ const rigaVers = (v, admin) => `<div class="riga"><div class="gr"><div class="t"
   <div class="imp">${fE(v.totale)}</div><span class="tag ${STATO_V[v.stato]?.[1] || 'plain'}">${STATO_V[v.stato]?.[0] || v.stato}</span>
   ${v.puoiAnnullare && !admin ? `<button class="btn sm danger" data-vann="${esc(v.id)}">Annulla</button>` : ''}
   ${admin && v.stato === 'attesa' ? `<span class="az"><button class="btn sm danger" data-vno="${esc(v.id)}">Rifiuta</button><button class="btn sm primary" data-vok="${esc(v.id)}">Approva</button></span>` : ''}</div>`;
-const SEZ = [['uscite', 'Uscite di cassa'], ['chiusura', 'Chiusura di cassa'], ['pannello', 'Pannello cassa'], ['produzione', 'Produzione di UL'], ['pending', 'Pending'], ['rifacimenti', 'Rifacimenti']];
+const SEZ = [['uscite', 'Uscite di cassa'], ['chiusura', 'Chiusura di cassa'], ['pannello', 'Pannello cassa'], ['produzione', 'Produzione di UL'], ['pending', 'Pending'], ['rifacimenti', 'Rifacimenti'], ['prestazioni', 'Prestazioni analitiche']];
 const S = { st: null, v: null, sede: '', periodo: '', gruppo: 'cassa' };
-const GRUPPO_PROD = ['produzione', 'pending', 'rifacimenti'];
+const GRUPPO_PROD = ['produzione', 'pending', 'rifacimenti', 'prestazioni'];
 
 async function boot() {
   try { S.st = await api('GET', 'api/stato'); } catch (x) { $('#main').innerHTML = `<div class="err">${esc(x.message)}</div>`; return; }
@@ -290,7 +295,7 @@ function go(v, replace) {
   const u = new URL(location.href); u.searchParams.set('v', v);
   history[replace ? 'replaceState' : 'pushState']({ v }, '', u);
   $('#tabs').innerHTML = visibili().map(([k, t]) => `<button class="tab ${k === v ? 'on' : ''}" data-go="${k}">${esc(t)}</button>`).join('');
-  ({ uscite: vUscite, chiusura: vChiusura, pannello: vPannello, produzione: vProduzione, pending: vPending, rifacimenti: vRifacimenti })[v]();
+  ({ uscite: vUscite, chiusura: vChiusura, pannello: vPannello, produzione: vProduzione, pending: vPending, rifacimenti: vRifacimenti, prestazioni: vPrestazioni })[v]();
 }
 window.addEventListener('popstate', e => { if (e.state?.v) go(e.state.v, true); });
 document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); });
@@ -699,6 +704,36 @@ async function vPending() {
 }
 /* ================= RIFACIMENTI ================= */
 // da AlfaDocs (voci «rifacimento…» eseguite, ogni notte) e aggiunti a mano; per mese → tipo → pazienti
+const PA = { sede: '', anno: null, mese: 0, g: '' };
+async function vPrestazioni() {
+  const pr = S.st.prod;
+  if (!pr.sedi.length) return nessunaSede();
+  let d; try { d = await api('GET', 'api/prestazioni' + (PA.anno ? '?anno=' + PA.anno : '')); } catch (x) { return toast(x.message); }
+  PA.anno = d.anno;
+  const tutte = !PA.sede || !d.sedi.some(s => s.id === PA.sede);
+  const L = d.righe.filter(r => (tutte || r.s === PA.sede) && (!PA.mese || r.m === PA.mese));
+  const eur0 = n => fE(n).replace(/,\d\d €$/, ' €');
+  const somma = (X, k) => X.reduce((a, r) => a + r[k], 0);
+  const perVoce = X => { const m = new Map(); for (const r of X) { const v = m.get(r.voce) || { voce: r.voce, n: 0, euro: 0 }; v.n += r.n; v.euro += r.euro; m.set(r.voce, v); } return [...m.values()].sort((a, b) => b.n - a.n); };
+  const tile = g => { const X = L.filter(r => r.g === g.id); return `<button class="pgk ${PA.g === g.id ? 'on' : ''}" data-pag="${g.id}"><span class="l">${esc(g.nome)}</span><span class="v">${somma(X, 'n').toLocaleString('it-IT')}</span><span class="e">${eur0(somma(X, 'euro'))}</span></button>`; };
+  const tab = X => `<div class="tw"><table class="t"><thead><tr><th>Voce di listino</th><th class="n">Eseguite</th><th class="n">Prodotto</th></tr></thead><tbody>${perVoce(X).map(v => `<tr><td>${esc(v.voce)}</td><td class="n">${v.n}</td><td class="n">${eur0(v.euro)}</td></tr>`).join('')}</tbody></table></div>`;
+  const G = d.gruppi.find(g => g.id === PA.g);
+  const fuori = L.filter(r => !r.g);
+  $('#main').innerHTML = `
+  <div class="head"><div><h2 class="view">Prestazioni analitiche</h2><p>Prestazioni eseguite in AlfaDocs e valore prodotto. Tocca un riquadro per vedere le voci.</p></div>
+    ${d.anni.length > 1 ? `<div class="seg">${d.anni.map(a => `<button class="${a === d.anno ? 'on' : ''}" data-paanno="${a}">${a}</button>`).join('')}</div>` : ''}</div>
+  <div class="pchips">${pr.sedi.length > 1 ? `<button class="pchip ${tutte ? 'on' : ''}" data-pasede="">Tutta l'azienda</button>` : ''}${d.sedi.map(s => `<button class="pchip ${!tutte && s.id === PA.sede ? 'on' : ''}" data-pasede="${esc(s.id)}">${esc(s.nome)}</button>`).join('')}</div>
+  <div class="pchips"><button class="pchip ${!PA.mese ? 'on' : ''}" data-pamese="0">Anno ${d.anno}</button>${MESI_R.slice(0, d.ultimo).map((m, i) => `<button class="pchip ${PA.mese === i + 1 ? 'on' : ''}" data-pamese="${i + 1}">${m}</button>`).join('')}</div>
+  ${d.mancano ? `<div class="card pad" style="margin-bottom:12px;font-size:14px">Sto ancora leggendo da AlfaDocs i mesi passati (${d.mancano} mesi-sede da leggere): i numeri crescono man mano.</div>` : ''}
+  <div class="pgr">${d.gruppi.map(tile).join('')}</div>
+  ${G ? `<div class="card pad" style="margin-top:14px"><b>${esc(G.nome)}</b> · voci${tab(L.filter(r => r.g === G.id))}</div>` : ''}
+  ${d.admin && fuori.length ? `<details class="card pad" style="margin-top:14px"><summary style="cursor:pointer"><b>Altre prestazioni</b> (non in questi gruppi) · ${somma(fuori, 'n').toLocaleString('it-IT')}</summary>${tab(fuori)}</details>` : ''}`;
+  const M = $('#main');
+  M.querySelectorAll('[data-pag]').forEach(b => b.onclick = () => { PA.g = PA.g === b.dataset.pag ? '' : b.dataset.pag; vPrestazioni(); });
+  M.querySelectorAll('[data-pasede]').forEach(b => b.onclick = () => { PA.sede = b.dataset.pasede; vPrestazioni(); });
+  M.querySelectorAll('[data-pamese]').forEach(b => b.onclick = () => { PA.mese = +b.dataset.pamese; vPrestazioni(); });
+  M.querySelectorAll('[data-paanno]').forEach(b => b.onclick = () => { PA.anno = +b.dataset.paanno; PA.mese = 0; vPrestazioni(); });
+}
 const RF = { sede: '', anno: null, mese: null, tipo: '' };
 const MESI_R = ['Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu', 'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic'];
 const COL_RIF = ['#4F81BD', '#F79646', '#9BBB59', '#2E5C8A', '#4BACC6', '#8E7CC3', '#A6A6A6', '#C0504D', '#D4A017', '#2BA88E'];
