@@ -442,6 +442,13 @@ app.post('/api/events/:id/attendance/:userId/assente', needAdmin, wrap(async (re
   const { rowCount } = await db.q(`update rsvp set status = 'no', da_riconfermare = false, updated_at = now() where event_id = $1 and user_id = $2 and status = 'yes'`, [req.params.id, req.params.userId]);
   if (!rowCount) return bad(res, 404, 'Questa persona non risulta presente.');
   console.log(`Calendario: presenza tolta dall'amministrazione (evento ${req.params.id}) da ${req.user.name}`);
+  // avviso alla persona
+  try {
+    const { rows: evs } = await db.q(`select ${EVENT_COLS} from events e where e.id = $1`, [req.params.id]);
+    const ev = evs[0];
+    if (ev) await push.sendToUsers([req.params.userId], { title: 'Presenza tolta', body: `Sei stato passato ad assente per l'evento «${ev.title}» (${quando(ev)}).`,
+      url: `/?event=${ev.id}`, tag: 'assente-' + ev.id });
+  } catch (e) { console.warn('Calendario, avviso assente:', e.message); }
   res.json({ ok: true });
 }));
 // Promemoria: notifica sul telefono/computer di chi non ha ancora risposto (o delle persone scelte).
