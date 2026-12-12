@@ -778,7 +778,8 @@ const lavTag = r => { const l = r.lavoro || {}; if (LAV[l.stato]) return `<span 
 const waLink = tel => { let d = String(tel || '').replace(/\D/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.length <= 10) d = '39' + d; return 'https://wa.me/' + d; };
 // nome mostrato del lead: cognome e nome, come sono salvati
 const nomeLead = r => `${r.cognome || ''} ${r.nome || ''}`.trim();
-const nuovoLead = () => ({ nome: '', cognome: '', telefono: '', marketing: '', dataLead: S.st.oggi, info: '' });
+const nuovoLead = () => ({ nome: '', cognome: '', telefono: '', marketing: '', sede: LE.nuovo?.sede || '', dataLead: S.st.oggi, info: '' });
+const sediLead = () => LE.d?.sedi || LE.dash?.sedi || [];
 async function vLead() {
   if (!LE.nuovo) LE.nuovo = nuovoLead();
   $('#main').innerHTML = leadHead() + '<div class="empty">Caricamento…</div>';
@@ -798,6 +799,7 @@ function drawLead(full) {
         <div class="field"><label for="ln-cog">Cognome <span class="req">*</span></label><input id="ln-cog" name="cognome" autocomplete="off" value="${esc(N.cognome)}"></div>
         <div class="field"><label for="ln-tel">Numero di telefono <span class="req">*</span></label><input id="ln-tel" name="telefono" type="tel" inputmode="tel" autocomplete="off" value="${esc(N.telefono)}"></div>
         <div class="field"><label for="ln-mk">Canale marketing di arrivo <span class="req">*</span></label><select id="ln-mk" name="marketing"><option value="">— Scegli —</option>${canaliAtt().map(x => opt(x.valore, x.valore, x.valore === N.marketing)).join('')}</select></div>
+        <div class="field"><label for="ln-sede">Sede per cui ha lasciato il lead</label><select id="ln-sede" name="sede"><option value="">— Non indicata —</option>${sediLead().map(x => opt(x.id, x.nome, x.id === N.sede)).join('')}</select></div>
         <div class="field"><label for="ln-dl">Arrivato il</label><input id="ln-dl" name="dataLead" type="date" value="${esc(N.dataLead)}" max="${esc(S.st.oggi)}"></div></div>
       <div class="field"><label for="ln-info">Info aggiuntive</label><textarea id="ln-info" name="info" rows="2" placeholder="Cosa ha chiesto, orari in cui chiamarlo…">${esc(N.info)}</textarea></div>
       <div id="ln-err"></div><button class="btn primary" id="ln-save" type="submit">Salva lead</button></form></div>
@@ -810,19 +812,19 @@ function drawLead(full) {
   <div class="fil" id="l-fil"></div><div id="l-out"></div>`;
   const val = k => [...new Set(d.righe.map(r => r[k]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
   const sel = (k, t, opts) => `<select data-lf="${k}" class="${LE.f[k] ? 'on' : ''}" aria-label="${esc(t)}"><option value="">${esc(t)}: tutti</option>${opts.map(([v, l]) => opt(v, l, LE.f[k] === v)).join('')}</select>`;
-  $('#l-fil').innerHTML = sel('lav', 'Lavorazione', [['rossi', 'Da lavorare (rossi)'], ['pausa', 'In pausa (6 chiamate)'], ['esaurito', 'Esauriti (viola)']]) + sel('esito', 'Esito chiamata', d.esiti.map(e => [e, e])) + sel('setter_nome', 'Setter', val('setter_nome').map(v => [v, v])) + sel('marketing', 'Canale', val('marketing').map(v => [v, v]))
+  $('#l-fil').innerHTML = sel('lav', 'Lavorazione', [['rossi', 'Da lavorare (rossi)'], ['pausa', 'In pausa (6 chiamate)'], ['esaurito', 'Esauriti (viola)']]) + sel('esito', 'Esito chiamata', d.esiti.map(e => [e, e])) + sel('setter_nome', 'Setter', val('setter_nome').map(v => [v, v])) + sel('marketing', 'Canale', val('marketing').map(v => [v, v])) + sel('sede_nome', 'Sede', [...val('sede_nome').map(v => [v, v]), ...(d.righe.some(r => !r.sede_nome) ? [['-', 'Non indicata']] : [])])
     + `<div style="grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px"><span style="font-size:13px;font-weight:600">Arrivati nel periodo:</span>${periodoHtml('lista', LE.f)}</div>`;
   const q = LE.q.trim().toLowerCase(), qd = q.replace(/\D/g, '');
   const rows = d.righe.filter(r => (!q || `${r.nome} ${r.cognome}`.toLowerCase().includes(q) || `${r.cognome} ${r.nome}`.toLowerCase().includes(q) || (qd.length >= 3 && r.telefono.replace(/\D/g, '').includes(qd)))
-    && ['esito', 'setter_nome', 'marketing'].every(k => !LE.f[k] || r[k] === LE.f[k]) && (!(LE.f.dal || LE.f.al) || inPeriodo(LE.f, r.data_lead))
+    && ['esito', 'setter_nome', 'marketing'].every(k => !LE.f[k] || r[k] === LE.f[k]) && (!LE.f.sede_nome || (LE.f.sede_nome === '-' ? !r.sede_nome : r.sede_nome === LE.f.sede_nome)) && (!(LE.f.dal || LE.f.al) || inPeriodo(LE.f, r.data_lead))
     && (!LE.f.lav || (LE.f.lav === 'rossi' ? ['fermo', 'settima'].includes(r.lavoro?.stato) : r.lavoro?.stato === LE.f.lav)));
   const cnt = k => rows.filter(r => r.esito === k).length, cntL = (...k) => rows.filter(r => k.includes(r.lavoro?.stato)).length;
   const setOpts = (r) => { const v = d.setter.slice(); if (r.setter_id && !v.some(s => s.user_id === r.setter_id)) v.unshift({ user_id: r.setter_id, nome: r.setter_nome }); return `<option value="">—</option>` + v.map(s => opt(s.user_id, s.nome, s.user_id === r.setter_id)).join(''); };
   const vis = rows.slice(0, LE.quanti);
-  $('#l-out').innerHTML = `<div class="tot"><span><b>${rows.length.toLocaleString('it-IT')}</b> lead</span><span>Da chiamare <b>${cnt('DA CHIAMARE')}</b></span><span>Appuntamenti <b>${cnt('APPUNTAMENTO FISSATO')}</b></span><span>Da richiamare <b>${cnt('DA RICHIAMARE')}</b></span><span>Non risponde <b>${cnt('NON RISPONDE')}</b></span><span style="color:var(--danger)">Da lavorare <b>${cntL('fermo', 'settima')}</b></span><span>In pausa <b>${cntL('pausa')}</b></span><span style="color:#7c4dbe">Esauriti <b>${cntL('esaurito')}</b></span></div>
-  ${rows.length ? `<div class="card tw"><table class="t"><thead><tr><th>Lead</th><th>Telefono</th><th>Canale</th><th>Arrivato il</th><th>Esito chiamata</th><th>Chiamate</th><th>Fissato il</th><th>Appuntamento</th><th>Setter</th><th>Note</th></tr></thead><tbody>
+  $('#l-out').innerHTML = `<div class="tot"><span><b>${rows.length.toLocaleString('it-IT')}</b> lead</span><span>Da chiamare <b>${cnt('DA CHIAMARE')}</b></span><span>Appuntamenti <b>${cnt('APPUNTAMENTO FISSATO')}</b></span><span>Disdetti <b>${cnt('DISDETTO')}</b></span><span>Da richiamare <b>${cnt('DA RICHIAMARE')}</b></span><span>Non risponde <b>${cnt('NON RISPONDE')}</b></span><span style="color:var(--danger)">Da lavorare <b>${cntL('fermo', 'settima')}</b></span><span>In pausa <b>${cntL('pausa')}</b></span><span style="color:#7c4dbe">Esauriti <b>${cntL('esaurito')}</b></span></div>
+  ${rows.length ? `<div class="card tw"><table class="t"><thead><tr><th>Lead</th><th>Telefono</th><th>Canale</th><th>Sede</th><th>Arrivato il</th><th>Esito chiamata</th><th>Chiamate</th><th>Fissato il</th><th>Appuntamento</th><th>Setter</th><th>Note</th></tr></thead><tbody>
     ${vis.map(r => `<tr class="${LAV[r.lavoro?.stato]?.[0] || ES_LEAD_CL[r.esito] || ''}"><td><button class="edr" data-lmod="${esc(r.id)}" title="Modifica il lead"><b>${esc(nomeLead(r))}</b><span class="pen">✎</span>${r.info ? `<span class="amb" style="white-space:normal;max-width:260px">${esc(r.info.slice(0, 90))}${r.info.length > 90 ? '…' : ''}</span>` : ''}</button>${lavTag(r) ? `<div>${lavTag(r)}</div>` : ''}</td>
-      <td><a href="tel:${esc(r.telefono.replace(/[^\d+]/g, ''))}" style="color:var(--accent);font-weight:600">${esc(r.telefono)}</a><br><a href="${esc(waLink(r.telefono))}" target="_blank" rel="noopener" style="font-size:12px;color:#1f8f4e;font-weight:600">WhatsApp</a></td><td>${esc(r.marketing)}</td><td>${fD(r.data_lead)}</td>
+      <td><a href="tel:${esc(r.telefono.replace(/[^\d+]/g, ''))}" style="color:var(--accent);font-weight:600">${esc(r.telefono)}</a><br><a href="${esc(waLink(r.telefono))}" target="_blank" rel="noopener" style="font-size:12px;color:#1f8f4e;font-weight:600">WhatsApp</a></td><td>${esc(r.marketing)}</td><td>${r.sede_nome ? esc(r.sede_nome.replace(/^to\s*smile\s*/i, '')) : '<span class="muted">—</span>'}</td><td>${fD(r.data_lead)}</td>
       <td><select class="es" data-lset="esito" data-id="${esc(r.id)}" aria-label="Esito chiamata">${d.esiti.map(e => opt(e, e, e === r.esito)).join('')}</select></td>
       <td><div class="chm"><span><b>${r.chiamate || 0}</b>${r.ultima_chiamata ? `<small>ultima ${fDT(r.ultima_chiamata)}</small>` : '<small>mai chiamato</small>'}</span><button class="btn sm" type="button" data-lchiama="${esc(r.id)}" title="Segna una chiamata con l'esito attuale">📞 Chiamato</button></div></td>
       <td><input type="date" class="es" data-lset="dataFissato" data-id="${esc(r.id)}" value="${esc(r.data_fissato || '')}" aria-label="Fissato il"></td>
@@ -838,6 +840,7 @@ const leadRiga = id => LE.d.righe.find(x => x.id === id);
 function msgChiamata(r) {
   const n = r.chiamate || 0;
   if (r.esito === 'APPUNTAMENTO FISSATO') return `Chiamata n. ${n}: appuntamento fissato, scrivi la data dell'appuntamento.`;
+  if (r.esito === 'DISDETTO') return `Chiamata n. ${n}: appuntamento disdetto. Conta come non presentato; richiamalo per fissarne un altro.`;
   if (r.lavoro?.stato === 'pausa') return `6ª chiamata: il lead si ferma. Riprendilo il ${fD(r.lavoro.riprendi.slice(0, 10))} con la 7ª chiamata e un messaggio WhatsApp.`;
   if (r.lavoro?.stato === 'esaurito') return `Chiamata n. ${n}: lead esaurito. Se non l'hai già fatto, manda il messaggio WhatsApp.`;
   return `Chiamata n. ${n} segnata.`;
@@ -907,7 +910,7 @@ document.addEventListener('click', async e => {
   const m = e.target.closest('[data-lmod]'); if (m) return apriModLead(leadRiga(m.dataset.lmod));
   if (e.target.id === 'lm-ok') {
     const d = $('#dlg'), v = id => $('#' + id).value;
-    try { const o = await api('PATCH', 'api/lead/' + d.dataset.lid, { nome: v('lm-nome'), cognome: v('lm-cog'), telefono: v('lm-tel'), marketing: v('lm-mk'), dataLead: v('lm-dl'), info: v('lm-info'),
+    try { const o = await api('PATCH', 'api/lead/' + d.dataset.lid, { nome: v('lm-nome'), cognome: v('lm-cog'), telefono: v('lm-tel'), marketing: v('lm-mk'), sede: v('lm-sede'), dataLead: v('lm-dl'), info: v('lm-info'),
         esito: v('lm-es'), dataFissato: v('lm-df'), dataApp: v('lm-da'), setter: v('lm-set'), note: v('lm-note'), chiamata: v('lm-es') !== leadRiga(d.dataset.lid).esito });
       aggiornaLead(o.riga); d.close(); drawLead(false); toast('Lead salvato.'); } catch (x) { toast(x.message, 5000); }
     return;
@@ -929,7 +932,7 @@ document.addEventListener('click', async e => {
     const mappa = {}; document.querySelectorAll('[data-lcol]').forEach(s => { if (s.value) mappa[s.dataset.lcol] = s.value; });
     e.target.disabled = true; e.target.textContent = 'Caricamento…';
     try {
-      const o = await api('POST', 'api/lead/importa/conferma', { token: LE.imp.token, mappa, canale: $('#li-can').value });
+      const o = await api('POST', 'api/lead/importa/conferma', { token: LE.imp.token, mappa, canale: $('#li-can').value, sede: $('#li-sede').value });
       LE.imp = null; toast(`Caricati ${o.inseriti} lead` + (o.doppioni ? `, ${o.doppioni} numeri già presenti saltati` : '') + (o.scartate ? `, ${o.scartate} righe senza nome o telefono saltate` : '') + '.', 7000); vLead();
     } catch (x) { e.target.disabled = false; e.target.textContent = 'Carica i lead'; toast(x.message, 6000); }
   }
@@ -941,6 +944,7 @@ function drawImpLead() {
   ${p.colonne.map(c => `<tr><td><b>${esc(c.titolo)}</b></td><td class="wrap muted">${c.esempi.filter(Boolean).map(esc).join(' · ')}</td>
     <td><select data-lcol="${c.i}"><option value="">— Non usare —</option>${Object.entries(p.campi).map(([k, t]) => opt(k, t, k === c.campo)).join('')}</select></td></tr>`).join('')}</tbody></table></div>
   <div class="field" style="margin-top:10px"><label for="li-can">Canale marketing quando nel file manca (o non è nell'elenco)</label><select id="li-can"><option value="">— Nessuno: salta quelle righe —</option>${canaliAtt().map(x => opt(x.valore, x.valore)).join('')}</select></div>
+  <div class="field"><label for="li-sede">Sede quando nel file manca</label><select id="li-sede"><option value="">— Non indicata —</option>${sediLead().map(x => opt(x.id, x.nome)).join('')}</select></div>
   <button class="btn primary" id="li-ok" type="button">Carica i lead</button>`;
 }
 function apriModLead(r) {
@@ -951,6 +955,7 @@ function apriModLead(r) {
     <p class="muted" style="margin:0 0 10px;font-size:13px">Chiamate: <b>${r.chiamate || 0}</b>${r.ultima_chiamata ? ` · ultima ${fDT(r.ultima_chiamata)}` : ''} ${lavTag(r)}<br>Se cambi l'esito qui conta come una chiamata.</p>
     <div class="ed2"><div class="field"><label for="lm-nome">Nome</label><input id="lm-nome" value="${esc(r.nome)}"></div><div class="field"><label for="lm-cog">Cognome</label><input id="lm-cog" value="${esc(r.cognome)}"></div>
       <div class="field"><label for="lm-tel">Telefono</label><input id="lm-tel" type="tel" value="${esc(r.telefono)}"></div><div class="field"><label for="lm-mk">Canale marketing</label><select id="lm-mk">${mk.map(x => opt(x, x, x === r.marketing)).join('')}</select></div>
+      <div class="field"><label for="lm-sede">Sede</label><select id="lm-sede"><option value="">— Non indicata —</option>${sediLead().map(x => opt(x.id, x.nome, x.id === r.sede_id)).join('')}</select></div>
       <div class="field"><label for="lm-dl">Arrivato il</label><input id="lm-dl" type="date" value="${esc(r.data_lead || '')}"></div><div class="field"><label for="lm-es">Esito chiamata</label><select id="lm-es">${L.esiti.map(e => opt(e, e, e === r.esito)).join('')}</select></div>
       <div class="field"><label for="lm-df">Appuntamento fissato il</label><input id="lm-df" type="date" value="${esc(r.data_fissato || '')}"></div><div class="field"><label for="lm-da">Data dell'appuntamento</label><input id="lm-da" type="date" value="${esc(r.data_app || '')}"></div>
       <div class="field"><label for="lm-set">Setter che l'ha fissato</label><select id="lm-set"><option value="">—</option>${st.map(s => opt(s.user_id, s.nome, s.user_id === r.setter_id)).join('')}</select></div></div>
@@ -967,15 +972,18 @@ async function vLeadDash() {
   if (LE.df.per === '' && !LE.df.dal && !LE.df.al && !LE.df.init) { LE.df.init = true; LE.df.per = 'anno'; [LE.df.dal, LE.df.al] = periodoDa('anno', LE.dash.oggi); }
   drawLeadDash();
 }
-const STATO_V = { trovato: 'Presentato', attesa: 'In attesa', senza_data: 'Manca la data dell\'appuntamento', non_trovato: 'Non trovato nel CRM' };
+const STATO_V = { trovato: 'Presentato', disdetto: 'Disdetto (non presentato)', attesa: 'In attesa', senza_data: 'Manca la data dell\'appuntamento', non_trovato: 'Non trovato nel CRM' };
 function drawLeadDash() {
   const D2 = LE.dash, F2 = LE.df;
   // periodo da–a: giorno di arrivo del lead (lead e profilazione), giorno della chiamata (chiamate), giorno in cui è stato fissato l'appuntamento (appuntamenti)
   const inPer = d => inPeriodo(F2, d);
-  const filt = r => (!F2.setter || r.setter_nome === F2.setter) && (!F2.canale || r.marketing === F2.canale);
-  const arrivati = D2.righe.filter(r => inPer(r.data_lead) && (!F2.canale || r.marketing === F2.canale));
+  const sOk = r => !F2.sede || (F2.sede === '-' ? !r.sede_nome : r.sede_nome === F2.sede);
+  const filt = r => (!F2.setter || r.setter_nome === F2.setter) && (!F2.canale || r.marketing === F2.canale) && sOk(r);
+  const arrivati = D2.righe.filter(r => inPer(r.data_lead) && (!F2.canale || r.marketing === F2.canale) && sOk(r));
   const lavorati = arrivati.filter(r => r.esito !== 'DA CHIAMARE' || r.n_chiamate > 0);
-  const app = D2.righe.filter(r => r.esito === 'APPUNTAMENTO FISSATO' && inPer(r.data_fissato || r.data_lead) && filt(r));
+  // appuntamenti fissati nel periodo, compresi quelli poi disdetti
+  const app = D2.righe.filter(r => ['APPUNTAMENTO FISSATO', 'DISDETTO'].includes(r.esito) && inPer(r.data_fissato || r.data_lead) && filt(r));
+  const dis = app.filter(r => r.visita?.stato === 'disdetto');
   const vis = app.filter(r => r.visita?.stato === 'trovato'), att = app.filter(r => ['attesa', 'senza_data'].includes(r.visita?.stato)), nt = app.filter(r => r.visita?.stato === 'non_trovato');
   const acc = vis.filter(r => r.visita.esito === 'A');
   const inc = vis.reduce((a, r) => a + r.visita.incassato, 0);
@@ -984,7 +992,7 @@ function drawLeadDash() {
   const gruppo = (key, rows) => { const m = new Map(); for (const r of rows) { const k = r[key] || 'Non indicato'; if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return m; };
   const RISP = D2.risposte || ['APPUNTAMENTO FISSATO', 'DA RICHIAMARE', 'NON INTERESSATO'];
   // chiamate nel periodo, con esito: per setter (chi ha chiamato) e canale del lead
-  const chPer = (D2.chiamate || []).filter(c => inPer(c.data) && (!F2.setter || c.chi_nome === F2.setter) && (!F2.canale || c.marketing === F2.canale));
+  const chPer = (D2.chiamate || []).filter(c => inPer(c.data) && (!F2.setter || c.chi_nome === F2.setter) && (!F2.canale || c.marketing === F2.canale) && (!F2.sede || (F2.sede === '-' ? !c.sede : c.sede === F2.sede)));
   const somma = (rs, f = () => true) => rs.filter(f).reduce((a, c) => a + c.n, 0);
   const es = e => c => c.esito === e, ri = c => RISP.includes(c.esito);
   const chTot = somma(chPer), chRisp = somma(chPer, ri);
@@ -993,12 +1001,12 @@ function drawLeadDash() {
   const esauriti = D2.righe.filter(r => r.lavoro === 'esaurito' && (!F2.canale || r.marketing === F2.canale)).length;
   const setterNomi = [...new Set([...D2.righe.map(r => r.setter_nome), ...(D2.chiamate || []).map(c => c.chi_nome)].filter(Boolean))].sort();
   const canali = [...new Set(D2.righe.map(r => r.marketing).filter(Boolean))].sort();
-  const cl = r => r.visita?.stato === 'non_trovato' ? 'eR' : r.visita?.stato === 'attesa' ? '' : r.visita?.esito === 'A' ? 'eA' : r.visita?.esito === 'S' ? 'eS' : '';
+  const cl = r => ['non_trovato', 'disdetto'].includes(r.visita?.stato) ? 'eR' : r.visita?.stato === 'attesa' ? '' : r.visita?.esito === 'A' ? 'eA' : r.visita?.esito === 'S' ? 'eS' : '';
   const ordinati = app.slice().sort((a, b) => (b.data_app || b.data_fissato || '').localeCompare(a.data_app || a.data_fissato || ''));
   const n1 = x => x == null ? '—' : x.toLocaleString('it-IT', { maximumFractionDigits: 1 });
   const cella = (n, tot, low) => `<td class="n ${low ? 'low' : ''}">${fN(n)}<small class="muted" style="display:block;font-size:11.5px">${fPct(pct(n, tot))}</small></td>`;
   // barra a segmenti degli esiti delle chiamate
-  const SEG = [['APPUNTAMENTO FISSATO', 'Appuntamento', 'var(--ok)'], ['DA RICHIAMARE', 'Da richiamare', '#d9a400'], ['NON INTERESSATO', 'Non interessato', '#8a94a6'], ['NON RISPONDE', 'Non risponde', 'var(--danger)'], ['NUMERO ERRATO', 'Numero errato', '#5b3a8c']];
+  const SEG = [['APPUNTAMENTO FISSATO', 'Appuntamento', 'var(--ok)'], ['DISDETTO', 'Disdetto', '#e07b1a'], ['DA RICHIAMARE', 'Da richiamare', '#d9a400'], ['NON INTERESSATO', 'Non interessato', '#8a94a6'], ['NON RISPONDE', 'Non risponde', 'var(--danger)'], ['NUMERO ERRATO', 'Numero errato', '#5b3a8c']];
   const barra = (vals, tot) => tot ? `<div style="display:flex;height:16px;border-radius:8px;overflow:hidden;background:var(--line);margin:8px 0 6px">${SEG.map(([k, , col]) => vals[k] ? `<div title="${esc(k)}: ${vals[k]}" style="width:${(vals[k] / tot * 100).toFixed(2)}%;background:${col}"></div>` : '').join('')}</div>
     <div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px">${SEG.map(([k, l, col]) => `<span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${col};margin-right:5px"></i>${l} <b>${fN(vals[k] || 0)}</b> · ${fPct(pct(vals[k] || 0, tot))}</span>`).join('')}</div>` : '<p class="muted">Nessuna chiamata nel periodo.</p>';
   const valsCh = Object.fromEntries(SEG.map(([k]) => [k, somma(chPer, es(k))]));
@@ -1011,7 +1019,7 @@ function drawLeadDash() {
     const ch = chPer.filter(c => c.chi_nome === n), t = somma(ch), rsp = somma(ch, ri), ap = perSetApp.get(n) || [];
     const v = ap.filter(r => r.visita?.stato === 'trovato'), a = v.filter(r => r.visita.esito === 'A');
     return { n, t, rsp, nor: somma(ch, es('NON RISPONDE')), ric: somma(ch, es('DA RICHIAMARE')), noi: somma(ch, es('NON INTERESSATO')), err: somma(ch, es('NUMERO ERRATO')), appCh: somma(ch, es('APPUNTAMENTO FISSATO')),
-      ap: ap.length, v: v.length, a: a.length, inc: v.reduce((s, r) => s + r.visita.incassato, 0) };
+      ap: ap.length, dis: ap.filter(r => r.visita?.stato === 'disdetto').length, v: v.length, a: a.length, inc: v.reduce((s, r) => s + r.visita.incassato, 0) };
   }).sort((x, y) => y.ap - x.ap || y.t - x.t);
   // profilazione per canale: lead arrivati nel periodo, cosa è successo a quei lead
   const perCanArr = gruppo('marketing', arrivati), perCanApp = gruppo('marketing', app);
@@ -1020,14 +1028,22 @@ function drawLeadDash() {
     const v = ap.filter(r => r.visita?.stato === 'trovato'), a = v.filter(r => r.visita.esito === 'A');
     const k = e => ls.filter(r => r.esito === e).length;
     return { n, l: ls.length, ch: somma(ch), chiamati: ls.filter(r => r.esito !== 'DA CHIAMARE' || r.n_chiamate > 0).length, ragg: ls.filter(r => r.risposto).length,
-      app: k('APPUNTAMENTO FISSATO'), ric: k('DA RICHIAMARE'), noi: k('NON INTERESSATO'), nor: k('NON RISPONDE'), err: k('NUMERO ERRATO'), esa: ls.filter(r => r.lavoro === 'esaurito').length,
+      app: k('APPUNTAMENTO FISSATO') + k('DISDETTO'), dis: k('DISDETTO'), ric: k('DA RICHIAMARE'), noi: k('NON INTERESSATO'), nor: k('NON RISPONDE'), err: k('NUMERO ERRATO'), esa: ls.filter(r => r.lavoro === 'esaurito').length,
       apP: ap.length, v: v.length, a: a.length, inc: v.reduce((s, r) => s + r.visita.incassato, 0) };
   }).sort((x, y) => y.l - x.l);
+  const sedeK = r => r.sede_nome || 'Sede non indicata', perSedeArr = new Map(), perSedeApp = new Map();
+  for (const r of arrivati) { const k = sedeK(r); if (!perSedeArr.has(k)) perSedeArr.set(k, []); perSedeArr.get(k).push(r); }
+  for (const r of app) { const k = sedeK(r); if (!perSedeApp.has(k)) perSedeApp.set(k, []); perSedeApp.get(k).push(r); }
+  const righeSede = [...new Set([...perSedeArr.keys(), ...perSedeApp.keys()])].map(n => {
+    const ls = perSedeArr.get(n) || [], ap = perSedeApp.get(n) || [], v = ap.filter(r => r.visita?.stato === 'trovato');
+    return { n, l: ls.length, ragg: ls.filter(r => r.risposto).length, ap: ap.length, dis: ap.filter(r => r.visita?.stato === 'disdetto').length, v: v.length,
+      nt: ap.filter(r => r.visita?.stato === 'non_trovato').length, a: v.filter(r => r.visita.esito === 'A').length, inc: v.reduce((s, r) => s + r.visita.incassato, 0) };
+  }).sort((x, y) => (x.n === 'Sede non indicata') - (y.n === 'Sede non indicata') || y.l - x.l);
   const tot = (rs, k) => rs.reduce((s, r) => s + r[k], 0);
   // Velocità: dal caricamento nel CRM alla prima chiamata. Solo canali con la scadenza di 48 ore (esclusi i database grossi),
   // lead caricati nel periodo e da quando c'è il contatore delle chiamate.
   const oraMs = Date.parse(D2.ora || new Date().toISOString()), iniMs = D2.inizio_conteggio ? Date.parse(D2.inizio_conteggio) : null;
-  const vel = D2.righe.filter(r => !r.senza48 && iniMs && Date.parse(r.creato_il) >= iniMs && inPer(r.caricato) && (!F2.canale || r.marketing === F2.canale));
+  const vel = D2.righe.filter(r => !r.senza48 && iniMs && Date.parse(r.creato_il) >= iniMs && inPer(r.caricato) && (!F2.canale || r.marketing === F2.canale) && sOk(r));
   const oreP = r => Math.max(0, (Date.parse(r.prima_chiamata) - Date.parse(r.creato_il)) / 36e5);
   const velCh = vel.filter(r => r.prima_chiamata && (!F2.setter || r.prima_chi === F2.setter)), velNo = vel.filter(r => !r.prima_chiamata);
   const velFuori = velNo.filter(r => (oraMs - Date.parse(r.creato_il)) / 36e5 > 48);
@@ -1043,9 +1059,10 @@ function drawLeadDash() {
   $('#main').innerHTML = leadHead() + `
   <div class="bar" style="flex-wrap:wrap">${periodoHtml('dash', F2)}
     <select data-dsf="setter" aria-label="Setter"><option value="">Tutti i setter</option>${setterNomi.map(n => opt(n, n, n === F2.setter)).join('')}</select>
-    <select data-dsf="canale" aria-label="Canale"><option value="">Tutti i canali</option>${canali.map(n => opt(n, n, n === F2.canale)).join('')}</select></div>
+    <select data-dsf="canale" aria-label="Canale"><option value="">Tutti i canali</option>${canali.map(n => opt(n, n, n === F2.canale)).join('')}</select>
+    <select data-dsf="sede" aria-label="Sede"><option value="">Tutte le sedi</option>${[...new Set(D2.righe.map(r => r.sede_nome).filter(Boolean))].sort().map(n => opt(n, n, n === F2.sede)).join('')}${D2.righe.some(r => !r.sede_nome) ? opt('-', 'Sede non indicata', F2.sede === '-') : ''}</select></div>
 
-  <p class="muted" style="margin:2px 0 8px;font-size:13.5px">Periodo: <b>${esc(periodoTesto(F2))}</b>${F2.setter ? ` · setter <b>${esc(F2.setter)}</b>` : ''}${F2.canale ? ` · canale <b>${esc(F2.canale)}</b>` : ''}</p>
+  <p class="muted" style="margin:2px 0 8px;font-size:13.5px">Periodo: <b>${esc(periodoTesto(F2))}</b>${F2.setter ? ` · setter <b>${esc(F2.setter)}</b>` : ''}${F2.canale ? ` · canale <b>${esc(F2.canale)}</b>` : ''}${F2.sede ? ` · sede <b>${esc(F2.sede === '-' ? 'non indicata' : F2.sede)}</b>` : ''}</p>
   <h3 class="dsec" style="margin-top:4px">Chiamate</h3>
   <div class="tiles">
     ${tile('Chiamate effettuate', fN(chTot), `Media ${n1(pct(chTot, lavorati.length))} per lead chiamato`)}
@@ -1078,32 +1095,39 @@ function drawLeadDash() {
 
   <h3 class="dsec">Appuntamenti e visite</h3>
   <div class="tiles">
-    ${tile('Appuntamenti fissati', fN(app.length), `${fPct(pct(arrivati.filter(r => r.esito === 'APPUNTAMENTO FISSATO').length, lavorati.length))} dei lead chiamati arrivati nel periodo`)}
-    ${tile('Presentati (trovati nel CRM)', fN(vis.length), `${fPct(pct(vis.length, app.length - att.length))} degli appuntamenti già passati`)}
-    ${tile('Non trovati nel CRM', fN(nt.length), 'Appuntamento passato, nessun preventivo con quel nome', nt.length > 0)}
+    ${tile('Appuntamenti fissati', fN(app.length), `Compresi i disdetti · ${fPct(pct(arrivati.filter(r => ['APPUNTAMENTO FISSATO', 'DISDETTO'].includes(r.esito)).length, lavorati.length))} dei lead chiamati arrivati nel periodo`)}
+    ${tile('Presentati (trovati nel CRM)', fN(vis.length), `${fPct(pct(vis.length, app.length - att.length))} degli appuntamenti già passati o disdetti`)}
+    ${tile('Disdetti', fN(dis.length), `${fPct(pct(dis.length, app.length))} degli appuntamenti fissati`, dis.length > 0)}
+    ${tile('Non trovati nel CRM', fN(nt.length), 'Appuntamento passato, non disdetto, nessun preventivo con quel nome', nt.length > 0)}
+    ${tile('Non presentati in totale', fN(dis.length + nt.length), `Disdetti + non trovati · ${fPct(pct(dis.length + nt.length, app.length - att.length))} degli appuntamenti già passati o disdetti`, dis.length + nt.length > 0)}
     ${tile('Accettati', fN(acc.length), `${fPct(pct(acc.length, vis.length))} dei presentati`)}
     ${tile('Incassato dai lead', fE(inc), `Media ${fE(pct(inc, vis.length))} per lead presentato`)}
   </div>
-  <p class="legend"><b>Hanno risposto</b> = chiamate con esito appuntamento fissato, da richiamare o non interessato. Ogni esito scelto nella tabella dei lead (anche uguale al precedente) o il pulsante «Chiamato» è una chiamata. Dopo 6 chiamate il lead si ferma 10 giorni; alla 7ª (con WhatsApp) è esaurito.<br>Ogni appuntamento si cerca nel CRM per nome e cognome (tutte le parole, in qualsiasi ordine) tra i preventivi dalla settimana prima in poi, in tutte le sedi. <span style="color:var(--danger);font-weight:700">In rosso</span>: appuntamento passato e nessun preventivo con quel nome, come se non si fosse presentato. «In attesa»: appuntamento non ancora arrivato; senza la data dell'appuntamento il lead non si considera non presentato. Incassato = tutto il pagato del paziente nel CRM da quella data (anche rate dei dilazionati).</p>
+  <p class="legend"><b>Hanno risposto</b> = chiamate con esito appuntamento fissato, disdetto, da richiamare o non interessato. <b>Disdetto</b> = aveva l'appuntamento e l'ha disdetto: conta tra gli appuntamenti e come non presentato (se poi compare nel CRM, conta come presentato). Ogni esito scelto nella tabella dei lead (anche uguale al precedente) o il pulsante «Chiamato» è una chiamata. Dopo 6 chiamate il lead si ferma 10 giorni; alla 7ª (con WhatsApp) è esaurito.<br>Ogni appuntamento si cerca nel CRM per nome e cognome (tutte le parole, in qualsiasi ordine) tra i preventivi dalla settimana prima in poi, in tutte le sedi. <span style="color:var(--danger);font-weight:700">In rosso</span>: appuntamento passato e nessun preventivo con quel nome, come se non si fosse presentato. «In attesa»: appuntamento non ancora arrivato; senza la data dell'appuntamento il lead non si considera non presentato. Incassato = tutto il pagato del paziente nel CRM da quella data (anche rate dei dilazionati).</p>
 
   <h3 class="dsec">Performance setter</h3>
   <p class="dnote" style="margin:-4px 0 8px">Chiamate fatte nel periodo per esito (sotto, la % sulle chiamate del setter; per da richiamare, non interessati e appuntamenti la % su chi ha risposto). Appuntamenti, presentati e incassato: lead che il setter ha fissato nel periodo.</p>
-  <div class="card dcard tw scroll"><table class="t"><thead><tr><th>Setter</th><th class="n">Chiamate</th><th class="n">Risposto</th><th class="n">Non risponde</th><th class="n">Numero errato</th><th class="n">Da richiamare</th><th class="n">Non interessati</th><th class="n">App. al telefono</th><th class="n">Chiamate per app.</th><th class="n">1ª chiamata: tempo medio</th><th class="n">Appuntamenti</th><th class="n">Presentati</th><th class="n">Accettati</th><th class="n">Incassato</th></tr></thead>
+  <div class="card dcard tw scroll"><table class="t"><thead><tr><th>Setter</th><th class="n">Chiamate</th><th class="n">Risposto</th><th class="n">Non risponde</th><th class="n">Numero errato</th><th class="n">Da richiamare</th><th class="n">Non interessati</th><th class="n">App. al telefono</th><th class="n">Chiamate per app.</th><th class="n">1ª chiamata: tempo medio</th><th class="n">Appuntamenti</th><th class="n">Disdetti</th><th class="n">Presentati</th><th class="n">Accettati</th><th class="n">Incassato</th></tr></thead>
     <tbody>${righeSet.map(r => `<tr><td><b>${esc(r.n)}</b></td><td class="n">${fN(r.t)}</td>${cella(r.rsp, r.t)}${cella(r.nor, r.t, pct(r.nor, r.t) > 0.5)}${cella(r.err, r.t)}${cella(r.ric, r.rsp)}${cella(r.noi, r.rsp)}${cella(r.appCh, r.rsp)}<td class="n">${n1(pct(r.t, r.appCh))}</td>
       <td class="n ${media(velDi('prima_chi', r.n)) > 48 ? 'low' : ''}">${fOre(media(velDi('prima_chi', r.n)))}<small class="muted" style="display:block;font-size:11.5px">${velDi('prima_chi', r.n).length ? `${fN(velDi('prima_chi', r.n).length)} lead · ${fPct(pct(entro(velDi('prima_chi', r.n)), velDi('prima_chi', r.n).length))} entro 48 h` : ''}</small></td>
-      <td class="n">${fN(r.ap)}</td>${cella(r.v, r.ap)}${cella(r.a, r.v)}<td class="n"><b>${fE(r.inc)}</b></td></tr>`).join('') || '<tr><td colspan="14" class="muted">Nessuna chiamata nel periodo.</td></tr>'}
-    ${righeSet.length > 1 ? `<tr style="font-weight:700"><td>Totale</td><td class="n">${fN(tot(righeSet, 't'))}</td>${cella(tot(righeSet, 'rsp'), tot(righeSet, 't'))}${cella(tot(righeSet, 'nor'), tot(righeSet, 't'))}${cella(tot(righeSet, 'err'), tot(righeSet, 't'))}${cella(tot(righeSet, 'ric'), tot(righeSet, 'rsp'))}${cella(tot(righeSet, 'noi'), tot(righeSet, 'rsp'))}${cella(tot(righeSet, 'appCh'), tot(righeSet, 'rsp'))}<td class="n">${n1(pct(tot(righeSet, 't'), tot(righeSet, 'appCh')))}</td><td class="n">${fOre(media(velCh))}</td><td class="n">${fN(tot(righeSet, 'ap'))}</td>${cella(tot(righeSet, 'v'), tot(righeSet, 'ap'))}${cella(tot(righeSet, 'a'), tot(righeSet, 'v'))}<td class="n">${fE(tot(righeSet, 'inc'))}</td></tr>` : ''}</tbody></table></div>
+      <td class="n">${fN(r.ap)}</td>${cella(r.dis, r.ap, pct(r.dis, r.ap) > 0.2)}${cella(r.v, r.ap)}${cella(r.a, r.v)}<td class="n"><b>${fE(r.inc)}</b></td></tr>`).join('') || '<tr><td colspan="15" class="muted">Nessuna chiamata nel periodo.</td></tr>'}
+    ${righeSet.length > 1 ? `<tr style="font-weight:700"><td>Totale</td><td class="n">${fN(tot(righeSet, 't'))}</td>${cella(tot(righeSet, 'rsp'), tot(righeSet, 't'))}${cella(tot(righeSet, 'nor'), tot(righeSet, 't'))}${cella(tot(righeSet, 'err'), tot(righeSet, 't'))}${cella(tot(righeSet, 'ric'), tot(righeSet, 'rsp'))}${cella(tot(righeSet, 'noi'), tot(righeSet, 'rsp'))}${cella(tot(righeSet, 'appCh'), tot(righeSet, 'rsp'))}<td class="n">${n1(pct(tot(righeSet, 't'), tot(righeSet, 'appCh')))}</td><td class="n">${fOre(media(velCh))}</td><td class="n">${fN(tot(righeSet, 'ap'))}</td>${cella(tot(righeSet, 'dis'), tot(righeSet, 'ap'))}${cella(tot(righeSet, 'v'), tot(righeSet, 'ap'))}${cella(tot(righeSet, 'a'), tot(righeSet, 'v'))}<td class="n">${fE(tot(righeSet, 'inc'))}</td></tr>` : ''}</tbody></table></div>
 
   <h3 class="dsec">Profilazione per canale</h3>
   <p class="dnote" style="margin:-4px 0 8px">Lead arrivati nel periodo da ogni canale e dove sono ora (esito attuale; sotto, la % sui lead del canale). Raggiunti = hanno risposto almeno una volta.</p>
-  <div class="card dcard tw scroll"><table class="t"><thead><tr><th>Canale</th><th class="n">Lead</th><th class="n">Chiamate</th><th class="n">Chiamate per lead</th><th class="n">1ª chiamata: tempo medio</th><th class="n">Raggiunti</th><th class="n">Non risponde</th><th class="n">Numero errato</th><th class="n">Da richiamare</th><th class="n">Non interessati</th><th class="n">Esauriti</th><th class="n">Appuntamenti</th><th class="n">Presentati</th><th class="n">Accettati</th><th class="n">Incassato</th></tr></thead>
-    <tbody>${righeCan.map(r => `<tr><td><b>${esc(r.n)}</b></td><td class="n">${fN(r.l)}</td><td class="n">${fN(r.ch)}</td><td class="n">${n1(pct(r.ch, r.chiamati))}</td>${righeCanVel(r.n)}${cella(r.ragg, r.l)}${cella(r.nor, r.l)}${cella(r.err, r.l, pct(r.err, r.l) > 0.15)}${cella(r.ric, r.l)}${cella(r.noi, r.l)}${cella(r.esa, r.l)}${cella(r.app, r.l)}
-      ${cella(r.v, r.apP)}${cella(r.a, r.v)}<td class="n"><b>${fE(r.inc)}</b></td></tr>`).join('') || '<tr><td colspan="15" class="muted">Nessun lead nel periodo.</td></tr>'}</tbody></table></div>
+  <div class="card dcard tw scroll"><table class="t"><thead><tr><th>Canale</th><th class="n">Lead</th><th class="n">Chiamate</th><th class="n">Chiamate per lead</th><th class="n">1ª chiamata: tempo medio</th><th class="n">Raggiunti</th><th class="n">Non risponde</th><th class="n">Numero errato</th><th class="n">Da richiamare</th><th class="n">Non interessati</th><th class="n">Esauriti</th><th class="n">Appuntamenti</th><th class="n">Disdetti</th><th class="n">Presentati</th><th class="n">Accettati</th><th class="n">Incassato</th></tr></thead>
+    <tbody>${righeCan.map(r => `<tr><td><b>${esc(r.n)}</b></td><td class="n">${fN(r.l)}</td><td class="n">${fN(r.ch)}</td><td class="n">${n1(pct(r.ch, r.chiamati))}</td>${righeCanVel(r.n)}${cella(r.ragg, r.l)}${cella(r.nor, r.l)}${cella(r.err, r.l, pct(r.err, r.l) > 0.15)}${cella(r.ric, r.l)}${cella(r.noi, r.l)}${cella(r.esa, r.l)}${cella(r.app, r.l)}${cella(r.dis, r.app, pct(r.dis, r.app) > 0.2)}
+      ${cella(r.v, r.apP)}${cella(r.a, r.v)}<td class="n"><b>${fE(r.inc)}</b></td></tr>`).join('') || '<tr><td colspan="16" class="muted">Nessun lead nel periodo.</td></tr>'}</tbody></table></div>
+
+  <h3 class="dsec">Per sede</h3>
+  <p class="dnote" style="margin:-4px 0 8px">Sede per cui il lead ha lasciato il contatto. Lead arrivati nel periodo; appuntamenti fissati nel periodo (compresi i disdetti).</p>
+  <div class="card dcard tw scroll"><table class="t"><thead><tr><th>Sede</th><th class="n">Lead</th><th class="n">Raggiunti</th><th class="n">Appuntamenti</th><th class="n">Disdetti</th><th class="n">Presentati</th><th class="n">Non trovati</th><th class="n">Accettati</th><th class="n">Incassato</th></tr></thead>
+    <tbody>${righeSede.map(r => `<tr><td><b>${esc(r.n)}</b></td><td class="n">${fN(r.l)}</td>${cella(r.ragg, r.l)}<td class="n">${fN(r.ap)}</td>${cella(r.dis, r.ap, pct(r.dis, r.ap) > 0.2)}${cella(r.v, r.ap)}${cella(r.nt, r.ap, r.nt > 0)}${cella(r.a, r.v)}<td class="n"><b>${fE(r.inc)}</b></td></tr>`).join('') || '<tr><td colspan="9" class="muted">Nessun lead nel periodo.</td></tr>'}</tbody></table></div>
 
   <h3 class="dsec">Appuntamenti e visita nel CRM</h3>
   ${ordinati.length ? `<div class="card tw scroll"><table class="t"><thead><tr><th>Lead</th><th>Canale</th><th>Setter</th><th>Fissato il</th><th>Appuntamento</th><th>Visita nel CRM</th><th>Esito visita</th><th class="n">Piano di cura</th><th class="n">Incassato</th><th>Sede</th></tr></thead><tbody>
     ${ordinati.map(r => { const v = r.visita || {}; return `<tr class="${cl(r)}"><td><b>${esc(nomeLead(r))}</b></td><td>${esc(r.marketing)}</td><td>${esc(r.setter_nome || '—')}</td><td>${fD(r.data_fissato)}</td><td>${fD(r.data_app)}</td>
-      <td>${v.stato === 'non_trovato' ? `<b style="color:var(--danger)">${STATO_V[v.stato]}</b>` : v.stato === 'trovato' ? `${STATO_V[v.stato]} · ${fD(v.data)}${v.preventivi > 1 ? ` · ${v.preventivi} preventivi` : ''}` : `<span class="muted">${STATO_V[v.stato] || '—'}</span>`}</td>
+      <td>${['non_trovato', 'disdetto'].includes(v.stato) ? `<b style="color:var(--danger)">${STATO_V[v.stato]}</b>` : v.stato === 'trovato' ? `${STATO_V[v.stato]} · ${fD(v.data)}${v.preventivi > 1 ? ` · ${v.preventivi} preventivi` : ''}` : `<span class="muted">${STATO_V[v.stato] || '—'}</span>`}</td>
       <td>${v.esito ? `<b>${esc(v.esito)} — ${ESITI[v.esito]}</b>` : '—'}</td><td class="n">${v.stato === 'trovato' ? fE(v.pdc) : '—'}</td><td class="n"><b>${v.stato === 'trovato' ? fE(v.incassato) : '—'}</b></td><td>${esc(v.sede || '')}</td></tr>`; }).join('')}
     <tr><td colspan="8"><b>Totale incassato dai lead</b></td><td class="n"><b>${fE(inc)}</b></td><td></td></tr></tbody></table></div>`
     : '<div class="card empty"><b>Nessun appuntamento nel periodo</b>Cambia le date in alto. Gli appuntamenti compaiono quando l\'esito della chiamata è «APPUNTAMENTO FISSATO».</div>'}`;

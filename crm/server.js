@@ -561,7 +561,7 @@ app.post('/api/liste/importa/conferma', needUser, need('liste'), wrap(async (req
 /* ============ GESTIONE LEAD (setter) ============ */
 // Nomi, telefoni, info e note dei lead sono dati personali: restano qui (database su Render) e nella sezione, mai nei KPI di vendita, nell'AI o nei log.
 const LEAD_COL = `id, nome, cognome, telefono, info, marketing, note, esito, to_char(data_lead, 'YYYY-MM-DD') as data_lead, to_char(data_fissato, 'YYYY-MM-DD') as data_fissato,
-  to_char(data_app, 'YYYY-MM-DD') as data_app, setter_id, setter_nome, origine, chiamate, ultima_chiamata, creato_il`;
+  to_char(data_app, 'YYYY-MM-DD') as data_app, setter_id, setter_nome, origine, chiamate, ultima_chiamata, creato_il, sede_id, sede_nome`;
 const conLavoro = r => r && ({ ...r, lavoro: LD.statoLavoro(r) });
 const puoCancLead = req => req.me.cancella;
 const leadUno = async id => conLavoro((await db.q(`select ${LEAD_COL} from leads where id = $1`, [id])).rows[0] || null);
@@ -584,6 +584,12 @@ async function campiLead(b, req, r = {}) {
     set[c] = v || null;
   }
   if (b.esito !== undefined) { const e = str(b.esito, 40).toUpperCase(); if (!LD.ESITI.includes(e)) throw fail(400, 'Esito della chiamata non valido.'); set.esito = e; }
+  // sede per cui ha lasciato il lead (facoltativa; vuota = non indicata)
+  if (b.sede !== undefined) {
+    const sid = str(b.sede, 60);
+    if (!sid) { set.sede_id = null; set.sede_nome = ''; }
+    else if (sid !== r.sede_id) { const s = (await tutteLeSedi()).find(x => x.id === sid); if (!s) throw fail(400, 'Sede non valida.'); set.sede_id = s.id; set.sede_nome = s.nome; }
+  }
   if (b.setter !== undefined) {
     const sid = str(b.setter, 60);
     if (!sid) { set.setter_id = null; set.setter_nome = ''; }
@@ -604,7 +610,7 @@ async function campiLead(b, req, r = {}) {
 app.get('/api/lead', needUser, need('lead'), wrap(async (req, res) => {
   const { rows } = await db.q(`select ${LEAD_COL} from leads order by data_lead desc, creato_il desc`);
   res.set('Cache-Control', 'no-store');
-  res.json({ righe: rows.map(conLavoro), setter: await setterList(), esiti: LD.ESITI, cancella: puoCancLead(req) });
+  res.json({ righe: rows.map(conLavoro), sedi: await tutteLeSedi(), setter: await setterList(), esiti: LD.ESITI, cancella: puoCancLead(req) });
 }));
 app.post('/api/lead', needUser, need('lead'), wrap(async (req, res) => {
   const b = req.body || {};
@@ -670,9 +676,10 @@ app.post('/api/lead/importa/conferma', needUser, need('lead'), wrap(async (req, 
   if (def && !canali.has(def)) return bad(res, 400, 'Canale di riserva non valido.');
   const { rows: esist } = await db.q('select telefono from leads');
   const visti = new Set(esist.map(r => LD.normTel(r.telefono)).filter(Boolean));
-  const p = LD.preparaImport(a.tab, mappa, { canali, def, oggi: oggi(), visti });
+  const sedi = await tutteLeSedi(), sedeDef = sedi.find(s => s.id === str(req.body.sede, 60)) || null;
+  const p = LD.preparaImport(a.tab, mappa, { canali, def, oggi: oggi(), visti, sedi, sedeDef });
   if (p.errore) return bad(res, 400, p.errore);
-  const impId = db.newId(), C = ['id', 'nome', 'cognome', 'telefono', 'info', 'marketing', 'note', 'data_lead', 'origine', 'import_id', 'creato_da', 'aggiornato_da'];
+  const impId = db.newId(), C = ['id', 'nome', 'cognome', 'telefono', 'info', 'marketing', 'note', 'data_lead', 'sede_id', 'sede_nome', 'origine', 'import_id', 'creato_da', 'aggiornato_da'];
   const client = await db.pool.connect();
   try {
     await client.query('begin');
@@ -680,7 +687,7 @@ app.post('/api/lead/importa/conferma', needUser, need('lead'), wrap(async (req, 
       const parte = p.righe.slice(i, i + 400), vals = [], ph = [];
       parte.forEach((r, j) => {
         ph.push('(' + C.map((_, k) => '$' + (j * C.length + k + 1)).join(',') + ')');
-        vals.push(db.newId(), r.nome, r.cognome, r.telefono, r.info, r.marketing, r.note, r.data_lead, 'excel', impId, req.me.id, req.me.id);
+        vals.push(db.newId(), r.nome, r.cognome, r.telefono, r.info, r.marketing, r.note, r.data_lead, r.sede_id, r.sede_nome, 'excel', impId, req.me.id, req.me.id);
       });
       await client.query(`insert into leads (${C.join(',')}) values ${ph.join(',')}`, vals);
     }
@@ -692,8 +699,9 @@ app.post('/api/lead/importa/conferma', needUser, need('lead'), wrap(async (req, 
 // dashboard dei setter: chiamate, appuntamenti e, per chi ha l'appuntamento, cosa dice il CRM (cercato per nome e cognome)
 app.get('/api/lead/dashboard', needUser, need('lead'), wrap(async (req, res) => {
   const { rows: leads } = await db.q(`select id, nome, cognome, marketing, esito, to_char(data_lead, 'YYYY-MM-DD') as data_lead, to_char(data_fissato, 'YYYY-MM-DD') as data_fissato,
-    to_char(data_app, 'YYYY-MM-DD') as data_app, setter_id, setter_nome, creato_il, to_char(creato_il at time zone 'Europe/Rome', 'YYYY-MM-DD') as caricato from leads`);
-  const fiss = leads.filter(l => l.esito === LD.FISSATO);
+    to_char(data_app, 'YYYY-MM-DD') as data_app, setter_id, setter_nome, sede_nome, creato_il, to_char(creato_il at time zone 'Europe/Rome', 'YYYY-MM-DD') as caricato from leads`);
+  // appuntamenti: fissati e disdetti (il disdetto si cerca lo stesso nel CRM: se c'è, si è presentato comunque)
+  const fiss = leads.filter(l => LD.CON_APP.includes(l.esito));
   const date = fiss.flatMap(l => [l.data_fissato, l.data_app, l.data_lead]).filter(Boolean).sort();
   let prev = [];
   if (date.length) prev = (await db.q(`select sede_nome, to_char(data, 'YYYY-MM-DD') as data, paziente, esito, pagato::float, pdc::float, tipo_ov from preventivi where data >= $1`, [LD.giorni(date[0], -7)])).rows;
@@ -701,8 +709,8 @@ app.get('/api/lead/dashboard', needUser, need('lead'), wrap(async (req, res) => 
   res.set('Cache-Control', 'no-store');
   const { rows: lav } = await db.q(`select ${LEAD_COL} from leads`);
   // chiamate per giorno, chi ha chiamato, esito dato in quella chiamata e canale del lead (per esiti, performance setter e profilazione)
-  const { rows: chiamate } = await db.q(`select to_char(c.quando at time zone 'Europe/Rome', 'YYYY-MM-DD') as data, c.chi_nome, c.esito, coalesce(l.marketing, '') as marketing, count(*)::int as n
-    from lead_chiamate c left join leads l on l.id = c.lead_id group by 1, 2, 3, 4`);
+  const { rows: chiamate } = await db.q(`select to_char(c.quando at time zone 'Europe/Rome', 'YYYY-MM-DD') as data, c.chi_nome, c.esito, coalesce(l.marketing, '') as marketing, coalesce(l.sede_nome, '') as sede, count(*)::int as n
+    from lead_chiamate c left join leads l on l.id = c.lead_id group by 1, 2, 3, 4, 5`);
   // lead che hanno risposto almeno una volta (una chiamata con esito appuntamento, da richiamare o non interessato)
   const { rows: risp } = await db.q(`select distinct lead_id from lead_chiamate where esito = any($1)`, [LD.RISPOSTE]);
   const risposto = new Set(risp.map(r => r.lead_id));
@@ -712,7 +720,7 @@ app.get('/api/lead/dashboard', needUser, need('lead'), wrap(async (req, res) => 
   const { rows: prime } = await db.q(`select lead_id, min(quando) as prima, (array_agg(chi_nome order by quando))[1] as chi from lead_chiamate group by lead_id`);
   const prima = new Map(prime.map(p => [p.lead_id, p]));
   const { rows: [ini] } = await db.q('select min(quando) as t from lead_chiamate');
-  res.json({ oggi: oggi(), ora: new Date().toISOString(), setter: await setterList(), chiamate, risposte: LD.RISPOSTE, inizio_conteggio: ini?.t || null, senza48: LD.CANALI_SENZA_48H,
+  res.json({ oggi: oggi(), ora: new Date().toISOString(), sedi: await tutteLeSedi(), setter: await setterList(), chiamate, risposte: LD.RISPOSTE, inizio_conteggio: ini?.t || null, senza48: LD.CANALI_SENZA_48H,
     righe: leads.map(l => ({ ...l, senza48: LD.senza48(l.marketing), prima_chiamata: prima.get(l.id)?.prima || null, prima_chi: prima.get(l.id)?.chi || '', lavoro: stati.get(l.id)?.stato, n_chiamate: stati.get(l.id)?.n || 0, risposto: risposto.has(l.id) || LD.RISPOSTE.includes(l.esito), visita: visite.get(l.id) || null })) });
 }));
 

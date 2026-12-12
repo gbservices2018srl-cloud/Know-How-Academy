@@ -2,11 +2,15 @@
 // Nomi, telefoni, info e note dei lead sono dati personali: restano nel database e nella sezione Gestione lead,
 // mai nei KPI di vendita, nell'AI o nei log. Il file caricato si legge in memoria e non si salva.
 const { leggiFogli, dataIso } = require('./importa');
+const normSede = x => String(x || '').toLowerCase().replace(/to\s*smile|studio|sede|ambulatorio/g, '').replace(/[^a-z0-9]/g, '');
 
-const ESITI = ['DA CHIAMARE', 'NON RISPONDE', 'DA RICHIAMARE', 'APPUNTAMENTO FISSATO', 'NON INTERESSATO', 'NUMERO ERRATO'];
+const ESITI = ['DA CHIAMARE', 'NON RISPONDE', 'DA RICHIAMARE', 'APPUNTAMENTO FISSATO', 'DISDETTO', 'NON INTERESSATO', 'NUMERO ERRATO'];
 const FISSATO = 'APPUNTAMENTO FISSATO';
+// DISDETTO = aveva l'appuntamento e l'ha disdetto: conta tra gli appuntamenti, come non presentato (se non compare comunque nel CRM)
+const DISDETTO = 'DISDETTO';
+const CON_APP = [FISSATO, DISDETTO];
 // campi in cui può andare una colonna del file
-const CAMPI = { nome: 'Nome', cognome: 'Cognome', nominativo: 'Nome e cognome (insieme)', telefono: 'Telefono', canale: 'Canale marketing',
+const CAMPI = { nome: 'Nome', cognome: 'Cognome', nominativo: 'Nome e cognome (insieme)', telefono: 'Telefono', canale: 'Canale marketing', sede: 'Sede',
   data: 'Data arrivo lead', info: 'Info aggiuntive', note: 'Note' };
 
 const testo = (v, max = 200) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -67,6 +71,7 @@ function suggerisci(titolo) {
   if (/^nome\b|first.?name|^name$/.test(t)) return 'nome';
   if (/tel|cell|phone|mobile|whatsapp|numero|cellulare/.test(t)) return 'telefono';
   if (/canale|fonte|source|marketing|campagna|campaign|provenienza|origine|piattaforma/.test(t)) return 'canale';
+  if (/^sede|studio|clinica|citt[aà]|centro|location|presso/.test(t)) return 'sede';
   if (/^data|date|creat|ricevut|arriv|giorno/.test(t)) return 'data';
   if (/^note/.test(t)) return 'note';
   return t ? 'info' : '';
@@ -75,7 +80,9 @@ function suggerisci(titolo) {
 // righe del file → lead da salvare. mappa: { indiceColonna: campo }. opz: { canali: Set, def, oggi, visti: Set di telefoni già presenti }
 function preparaImport(tab, mappa, opz) {
   const col = c => Object.entries(mappa).filter(([, v]) => v === c).map(([k]) => Number(k)).filter(i => i >= 0 && i < tab.titoli.length);
-  const [cN, cC, cNC, cT, cK, cD, cI, cNo] = ['nome', 'cognome', 'nominativo', 'telefono', 'canale', 'data', 'info', 'note'].map(col);
+  const [cN, cC, cNC, cT, cK, cD, cI, cNo, cS] = ['nome', 'cognome', 'nominativo', 'telefono', 'canale', 'data', 'info', 'note', 'sede'].map(col);
+  // sede: dal file (nome della sede, anche solo «Cabras») o quella scelta per tutto il file
+  const sedeDi = t => { const n = normSede(t); return n ? (opz.sedi || []).find(s => normSede(s.nome) === n) || (opz.sedi || []).find(s => normSede(s.nome).includes(n) || n.includes(normSede(s.nome))) : null; };
   if (!cNC.length && !(cN.length && cC.length)) return { errore: 'Indica le colonne di nome e cognome (o una colonna con nome e cognome insieme).' };
   if (!cT.length) return { errore: 'Indica la colonna del telefono.' };
   const righe = [], visti = new Set(opz.visti);
@@ -97,10 +104,12 @@ function preparaImport(tab, mappa, opz) {
     if (k && opz.canali.has(k)) marketing = k;
     else { if (k) info.unshift(`Canale nel file: ${k}`); marketing = opz.def; }
     if (!marketing) { senzaCanale++; continue; }
+    const sRaw = v(cS), sede = (sRaw && sedeDi(sRaw)) || opz.sedeDef || null;
+    if (sRaw && !sedeDi(sRaw)) info.unshift(`Sede nel file: ${sRaw}`);
     const dRaw = cD.map(i => r[i]).find(x => testo(x));
     righe.push({ nome: nome.toUpperCase().slice(0, 80), cognome: cognome.toUpperCase().slice(0, 80), telefono: telefono.slice(0, 40), marketing,
       info: info.join(' · ').slice(0, 2000), note: cNo.map(i => testo(r[i], 2000)).filter(Boolean).join(' · ').slice(0, 4000),
-      data_lead: dataOk(dRaw != null ? dataIso(dRaw) : null) || opz.oggi });
+      data_lead: dataOk(dRaw != null ? dataIso(dRaw) : null) || opz.oggi, sede_id: sede?.id || null, sede_nome: sede?.nome || '' });
   }
   if (!righe.length) return { errore: senzaCanale ? 'Le righe non hanno un canale marketing dell\'elenco: scegli il canale da usare quando manca.' : 'Nessuna riga nuova da caricare (tutte senza nome/telefono o già presenti).' };
   return { righe, doppioni, scartate, senzaCanale };
@@ -108,7 +117,7 @@ function preparaImport(tab, mappa, opz) {
 
 // Lead con appuntamento → visita nel CRM, cercata per nome e cognome (tutte le parole del lead nel nome del paziente, in qualsiasi ordine),
 // tra i preventivi dalla settimana prima dell'appuntamento in poi. prev: righe dei preventivi (nomi dei pazienti: restano sul server).
-// stato: 'trovato' · 'attesa' (appuntamento ancora da venire) · 'senza_data' (manca la data dell'appuntamento) · 'non_trovato' (in rosso: come se non si fosse presentato)
+// stato: 'trovato' · 'disdetto' (ha disdetto: non presentato) · 'attesa' (appuntamento ancora da venire) · 'senza_data' (manca la data dell'appuntamento) · 'non_trovato' (in rosso: come se non si fosse presentato)
 function confronta(leads, prev, oggi) {
   const idx = new Map();
   for (const p of prev) {
@@ -127,7 +136,7 @@ function confronta(leads, prev, oggi) {
     }
     if (!trovati.length) {
       // senza la data dell'appuntamento non si può dire che non si è presentato
-      const stato = !l.data_app ? 'senza_data' : l.data_app >= oggi ? 'attesa' : 'non_trovato';
+      const stato = l.esito === DISDETTO ? 'disdetto' : !l.data_app ? 'senza_data' : l.data_app >= oggi ? 'attesa' : 'non_trovato';
       return { id: l.id, stato, esito: '', preventivi: 0, pdc: 0, incassato: 0, sede: '', data: '' };
     }
     const visite = trovati.filter(p => String(p.tipo_ov || '').toUpperCase() !== 'PAGAMENTO DILAZIONATO');
@@ -146,7 +155,7 @@ function confronta(leads, prev, oggi) {
 // settima (rosso: passati i 10 giorni, 7ª chiamata + WhatsApp) · esaurito (viola: 7 chiamate o più)
 const CHIUSI = new Set([FISSATO, 'NON INTERESSATO', 'NUMERO ERRATO']);
 // esiti in cui il lead ha risposto al telefono
-const RISPOSTE = [FISSATO, 'DA RICHIAMARE', 'NON INTERESSATO'];
+const RISPOSTE = [FISSATO, DISDETTO, 'DA RICHIAMARE', 'NON INTERESSATO'];
 const H48 = 48 * 36e5, G10 = 10 * 864e5;
 // canali senza la scadenza di 48 ore per la prima chiamata (database grossi); esclusi anche dal KPI «tempo alla prima chiamata»
 const CANALI_SENZA_48H = ['DORMIENTI', 'VECCHI LEAD ILA', 'CONVENZIONI', 'CONVENZIONE'];
@@ -162,4 +171,4 @@ function statoLavoro(l, ora = Date.now()) {
   return ora - rif > H48 ? { stato: 'fermo' } : { stato: 'ok' };
 }
 
-module.exports = { statoLavoro, senza48, CANALI_SENZA_48H, CHIUSI, RISPOSTE, ESITI, FISSATO, CAMPI, normTel, normNome, parole, giorni, leggiTabella, suggerisci, preparaImport, confronta, csv };
+module.exports = { DISDETTO, CON_APP, statoLavoro, senza48, CANALI_SENZA_48H, CHIUSI, RISPOSTE, ESITI, FISSATO, CAMPI, normTel, normNome, parole, giorni, leggiTabella, suggerisci, preparaImport, confronta, csv };

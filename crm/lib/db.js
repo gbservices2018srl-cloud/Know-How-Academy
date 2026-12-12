@@ -118,6 +118,9 @@ async function migrate() {
     alter table leads add column if not exists ultima_chiamata timestamptz;
     create table if not exists lead_chiamate (id bigserial primary key, lead_id text not null, quando timestamptz not null default now(), esito text not null default '', n integer not null default 0, chi_id text not null default '', chi_nome text not null default '');
     create index if not exists lead_chiamate_lead_idx on lead_chiamate(lead_id);
+    -- sede per cui il lead ha lasciato il contatto (facoltativa)
+    alter table leads add column if not exists sede_id text;
+    alter table leads add column if not exists sede_nome text not null default '';
     create table if not exists leads_cancellati (id text primary key, dati jsonb not null, cancellato_da text not null default '', cancellato_il timestamptz not null default now());
     -- lead arrivati da Meta: uno per id di Meta (niente doppioni se Meta avvisa due volte); esito = inserito / doppione / errore
     create table if not exists meta_lead (leadgen_id text primary key, lead_id text, pagina text not null default '', esito text not null default '',
