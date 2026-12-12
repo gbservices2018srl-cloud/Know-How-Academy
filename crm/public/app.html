@@ -510,7 +510,8 @@ async function vDash() {
   D.anno = D.anno || S.st.anni[0];
   if (!D.inizio) { D.inizio = true; const sp = sedePrima('dashboard'); if (sp) D.studio = sp.nome; }
   $('#main').innerHTML = `<div class="empty">Caricamento…</div>`;
-  try { D.data = await api('GET', 'api/dashboard?anno=' + D.anno); } catch (x) { $('#main').innerHTML = `<div class="err">${esc(x.message)}</div>`; return; }
+  try { [D.data, D.ref] = await Promise.all([api('GET', 'api/dashboard?anno=' + D.anno), api('GET', 'api/dashboard/referral?anno=' + D.anno).catch(() => null)]); }
+  catch (x) { $('#main').innerHTML = `<div class="err">${esc(x.message)}</div>`; return; }
   drawDash();
 }
 function bars(data, label, ref, val = d => d.perc, fmt = fPct) {
@@ -639,6 +640,7 @@ function drawDash() {
   <h3 class="dsec">Classifica tipologie di visita</h3>
   <div class="dgrid"><div class="card dcard"><p class="dnote">Tipologia = Tipo opportunità.</p>${tab('tipi', rowsTip, ['nome', ...base], bench('tipologia'), 'Tipologia')}</div>
     <div class="card dcard"><h4>% accettazione per tipologia${esc(where)}</h4>${bars(byPerc(rowsTip), d => d.nome, ref)}</div></div>
+  ${refBox(periodo, studio, where)}
   <h3 class="dsec">Andamento mensile dei KPI</h3>
   <p class="dnote">${esc(nome)}, mese per mese. La linea tratteggiata è la media ${anno}; i punti rossi sono sotto. Il punto più grande è il mese scelto.</p>
   <div class="dgrid sm">${[['presentati', 'Preventivi presentati', fN, bT && bT.presentati_mese], ['preventivato', 'Preventivato', fE, bT && bT.preventivato_mese], ['accettati', 'Preventivi accettati', fN, bT && bT.accettati_mese],
@@ -647,6 +649,39 @@ function drawDash() {
   $('#take').textContent = `${studio ? studio + ' · ' : ''}${perLabel(periodo, anno)}: ${fN(rete.presentati)} preventivi presentati, ${fN(rete.accettati)} accettati (${fPct(rete.perc)}).` + (best ? ` Studio con l'accettazione più alta: ${best.nome} (${fPct(best.perc)}).` : '');
   D.periodo = periodo;
 }
+// Classifiche ambassador (REFERRAL) e partner (CONVENZIONI): stesso periodo e studio della dashboard
+const FONTE = { campo: 'scritto nel preventivo', canale: 'dal nome del canale', note: 'ricavato dalle note', mancante: 'non indicato' };
+function refBox(periodo, studio, where) {
+  const R = D.ref; if (!R) return '';
+  const nelPer = m => periodo === 'anno' || (periodo[0] === 'm' ? m === +periodo.slice(1) : Math.ceil(m / 3) === +periodo.slice(1));
+  const rs = R.righe.filter(r => nelPer(r.mese) && (!studio || r.sede === studio));
+  const classifica = (t, gruppi, chiave, titolo, nota) => {
+    const mine = rs.filter(r => r.t === t), per = new Map();
+    for (const r of mine) { if (!per.has(r.g)) per.set(r.g, []); per.get(r.g).push(r); }
+    const G = new Map((gruppi || []).map(g => [g.id, g]));
+    const righe = [...per].map(([g, xs]) => {
+      const vis = xs.filter(r => !r.dil), acc = vis.filter(r => r.acc);
+      return { g, nome: g ? G.get(g)?.nome || '?' : `${chiave} non indicato`, vari: g ? G.get(g)?.varianti || [] : [], in_crm: G.get(g)?.in_crm,
+        paz: new Set(vis.map(r => r.paz)).size, vis: vis.length, acc: acc.length, val: acc.reduce((a, r) => a + r.pdc, 0), inc: xs.reduce((a, r) => a + r.pag, 0),
+        sedi: [...new Set(xs.map(r => r.sede.replace(/^to\s*smile\s*/i, '')))].join(', '), fonti: [...new Set(xs.map(r => r.f))] };
+    }).sort((a, b) => (a.g === 0) - (b.g === 0) || b.paz - a.paz || b.inc - a.inc);
+    const noti = righe.filter(r => r.g), tot = k => righe.reduce((a, r) => a + r[k], 0);
+    const dalle = mine.filter(r => r.f === 'note').length, man = mine.filter(r => r.f === 'mancante').length;
+    const tutti = D.refTutti?.[t], vis = tutti ? righe : righe.slice(0, 25);
+    return `<div class="card dcard"><h4>${titolo}${esc(where)}</h4><p class="dnote">${nota} ${fN(mine.length)} preventivi${dalle ? `, di cui ${fN(dalle)} con il nome ricavato dalle note` : ''}${man ? `, ${fN(man)} senza nome` : ''}. Nomi scritti in modo diverso uniti in una voce (sotto il nome, le scritture unite).</p>
+      ${righe.length ? `<div class="tw scroll"><table class="t"><thead><tr><th>#</th><th>${chiave}</th><th class="n">Nuovi pazienti</th><th class="n">Visite</th><th class="n">Accettati</th><th class="n">% acc.</th><th class="n">Valore accettato</th><th class="n">Incassato</th><th>Studi</th>${t === 'a' ? '<th>Già paziente</th>' : ''}</tr></thead><tbody>
+      ${vis.map((r, i) => `<tr${r.g ? '' : ' class="muted"'}><td class="n">${r.g ? noti.indexOf(r) + 1 : ''}</td><td><b>${esc(r.nome)}</b>${r.vari.length > 1 ? `<small class="muted" style="display:block;font-size:11.5px;max-width:320px;white-space:normal">unite: ${r.vari.map(v => esc(v.nome)).join(' · ')}</small>` : ''}${r.fonti.includes('note') || r.fonti.includes('canale') ? `<small class="muted" style="display:block;font-size:11.5px">${r.fonti.filter(f => f !== 'campo').map(f => FONTE[f]).join(', ')}</small>` : ''}</td>
+        <td class="n"><b>${fN(r.paz)}</b></td><td class="n">${fN(r.vis)}</td><td class="n">${fN(r.acc)}</td><td class="n">${fPct(r.vis ? r.acc / r.vis : null)}</td><td class="n">${fE(r.val)}</td><td class="n"><b>${fE(r.inc)}</b></td><td>${esc(r.sedi)}</td>${t === 'a' ? `<td>${r.g ? (r.in_crm ? '✓ sì' : '<span class="muted">non trovato</span>') : ''}</td>` : ''}</tr>`).join('')}
+      <tr style="font-weight:700"><td></td><td>Totale</td><td class="n">${fN(new Set(mine.filter(r => !r.dil).map(r => r.paz)).size)}</td><td class="n">${fN(tot('vis'))}</td><td class="n">${fN(tot('acc'))}</td><td class="n">${fPct(tot('vis') ? tot('acc') / tot('vis') : null)}</td><td class="n">${fE(tot('val'))}</td><td class="n">${fE(tot('inc'))}</td><td></td>${t === 'a' ? '<td></td>' : ''}</tr></tbody></table></div>
+      ${righe.length > 25 ? `<div style="text-align:center;margin-top:8px"><button class="btn sm" type="button" data-reftutti="${t}">${tutti ? 'Mostra i primi 25' : `Mostra tutti (${righe.length})`}</button></div>` : ''}`
+      : '<div class="empty" style="padding:14px">Nessun preventivo in questo periodo.</div>'}</div>`;
+  };
+  return `<h3 class="dsec">Classifica ambassador e partner</h3>
+  ${R.ambassador ? classifica('a', R.ambassador, 'Ambassador', 'Classifica ambassador (pazienti che ci mandano nuovi pazienti)', 'Canale REFERRAL (e PASSAPAROLA quando le note dicono chi l\'ha mandato):') : '<div class="card dcard"><p class="dnote">La classifica degli ambassador contiene nomi di pazienti: la vede chi ha accesso ai Richiami commerciali.</p></div>'}
+  ${classifica('p', R.partner, 'Partner', 'Classifica partner delle convenzioni', 'Canale CONVENZIONI e canali «CONVENZIONE …»:')}
+  <p class="legend">Nuovi pazienti = pazienti diversi arrivati tramite l'ambassador o il partner. Valore accettato = piani di cura accettati. Incassato = pagato sui preventivi accettati e rate dei pagamenti dilazionati. Ricostruzione a ritroso: per le righe del vecchio foglio l'ambassador si ricava dalle note («mandato da…», «amica di…», «referral …») e il partner dal nome del canale o dalle note; le righe non vengono modificate. Per correggere un nome, scrivilo in Richiami → Modifica (ambassador o partner).</p>`;
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-reftutti]'); if (b) { D.refTutti = { ...(D.refTutti || {}), [b.dataset.reftutti]: !D.refTutti?.[b.dataset.reftutti] }; drawDash(); } });
 // controllo dei dati dei medici: quanti preventivi da settembre non hanno il medico, quanti cognomi non sono nell'anagrafica
 function ctrlMed(c) {
   if (!c || !c.da_settembre) return '';

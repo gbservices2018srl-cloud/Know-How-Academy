@@ -11,6 +11,7 @@ const K = require('./lib/kpi');
 const importa = require('./lib/importa');
 const LD = require('./lib/lead');
 const META = require('./lib/meta');
+const RF = require('./lib/referral');
 const accessi = require('../accessi/server');
 const store = accessi.store;
 const consumo = require('../lib/consumo');
@@ -372,6 +373,41 @@ app.get('/api/dashboard', needUser, need('dashboard'), wrap(async (req, res) => 
   let fin; try { fin = await finanziamenti(sedi, anno); } catch (e) { fin = { errore: /fetch failed|aborted|timeout/i.test(e.message) ? 'Gestione finanziaria non raggiungibile in questo momento: riprova tra poco.' : e.message }; }
   res.set('Cache-Control', 'no-store');
   res.json({ anno, sedi: sedi.map(s => s.nome), ...K.dashboard(ds), finanziamenti: fin });
+}));
+
+// Classifiche ambassador (REFERRAL) e partner (CONVENZIONI), ricostruite anche a ritroso (canale e note del vecchio foglio).
+// Al browser vanno i gruppi (nomi uniti) e righe senza il nome del paziente (solo un numero per contare i pazienti diversi).
+// Gli ambassador sono pazienti: si vedono solo per le sedi in cui chi guarda ha i Richiami (dove vede già i nomi). Mai nell'AI o nei log.
+app.get('/api/dashboard/referral', needUser, need('dashboard'), wrap(async (req, res) => {
+  const sedi = sediDi(req, 'dashboard'), anno = parseInt(req.query.anno, 10) || Number(oggi().slice(0, 4));
+  const sediAmb = new Set((req.me.perm.richiami ? sediDi(req, 'richiami') : []).map(x => x.id));
+  const { rows } = await db.q(`select sede_id, sede_nome, mese, paziente, ambassador, canale_info, marketing, note, tipo_ov, pdc::float, esito, pagato::float
+    from preventivi where sede_id = any($1) and anno = $2`, [sedi.map(x => x.id), anno]);
+  const att = rows.map(r => ({ r, ...RF.attribuisci(r) }));
+  const conta = (k, ok) => { const m = new Map(); for (const a of att) if (a[k]?.nome && ok(a)) m.set(a[k].nome, (m.get(a[k].nome) || 0) + 1); return m; };
+  const okAmb = a => sediAmb.has(a.r.sede_id);
+  const GA = RF.raggruppa(conta('ambassador', okAmb)), GP = RF.raggruppa(conta('partner', () => true), RF.VUOTE_P);
+  // pazienti diversi: un numero per nome (il nome resta qui)
+  const pid = new Map(), idDi = p => { const k = RF.pulisci(p, RF.VUOTE).split(' ').sort().join(' '); if (!pid.has(k)) pid.set(k, pid.size + 1); return pid.get(k); };
+  const righe = [];
+  for (const a of att) {
+    const r = a.r, dil = String(r.tipo_ov || '').toUpperCase() === K.DILAZ, acc = r.esito === 'A';
+    const base = { sede: r.sede_nome, mese: r.mese, paz: idDi(r.paziente), dil: dil ? 1 : 0, acc: acc ? 1 : 0, pdc: dil ? 0 : r.pdc || 0, pag: acc || dil ? r.pagato || 0 : 0 };
+    if (a.ambassador && okAmb(a)) righe.push({ t: 'a', g: a.ambassador.nome ? GA.di(a.ambassador.nome)?.id || 0 : 0, f: a.ambassador.fonte, ...base });
+    if (a.partner) righe.push({ t: 'p', g: a.partner.nome ? GP.di(a.partner.nome)?.id || 0 : 0, f: a.partner.fonte, ...base });
+  }
+  // l'ambassador è già nostro paziente? (il suo nome tra i pazienti del CRM, in qualsiasi anno, nelle sedi che vede)
+  if (GA.gruppi.length) {
+    const { rows: pz } = await db.q(`select distinct paziente from preventivi where sede_id = any($1)`, [[...sediAmb]]);
+    const idx = new Map();
+    for (const p of pz) { const w = new Set(RF.pulisci(p.paziente, RF.VUOTE).split(' ').filter(Boolean)); for (const x of w) { if (!idx.has(x)) idx.set(x, []); idx.get(x).push(w); } }
+    for (const g of GA.gruppi) {
+      g.in_crm = g.varianti.some(v => { const w = RF.pulisci(v.nome, RF.VUOTE).split(' ').filter(Boolean); if (w.length < 2) return false;
+        return (idx.get(w.sort((a, b) => (idx.get(a)?.length || 0) - (idx.get(b)?.length || 0))[0]) || []).some(s => w.every(x => s.has(x))); });
+    }
+  }
+  res.set('Cache-Control', 'no-store');
+  res.json({ anno, ambassador: req.me.perm.richiami ? GA.gruppi : null, partner: GP.gruppi, righe });
 }));
 
 /* ============ CHIEDI AL CRM ============ */
