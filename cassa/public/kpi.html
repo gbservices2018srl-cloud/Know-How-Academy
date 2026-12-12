@@ -141,6 +141,7 @@ async function carica() {
     tile('Fatturato', f ? eur(fat) : '—', 'Dal Consuntivo', L.finanza, 'Gestione finanziaria'),
     tile('Produzione', f ? eur(f.produzione) : '—', f && fat ? `<span class="pill ${f.produzione / fat >= .85 ? 'ok' : 'ko'}">${pct(f.produzione / fat)}</span> sul fatturato` : '&nbsp;', L.produzione, 'Produzione di UL'),
     tile('Pending totale', eur(K.pending), 'A oggi', L.pending, 'Pending'),
+    ...(K.liquidita ? [tile('Liquidità aziendale totale', eur(K.liquidita.val), K.liquidita.mese ? `Saldo dei conti a ${MESI[K.liquidita.mese - 1].toLowerCase()} ${ST.anno}` : 'Saldi dei conti non compilati nel periodo', L.finanza, 'Gestione finanziaria')] : []),
   ];
   const marg = f && fat ? (fat - f.costi) / fat : null;
   const small = [

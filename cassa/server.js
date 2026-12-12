@@ -626,6 +626,11 @@ app.get('/api/kpi', needKpi, wrap(async (req, res) => {
     return o;
   };
   Object.assign(out, calcola(una ? [una] : tutte, !una && P.admin));
+  // liquidità: solo nel totale dell'azienda (amministratore, tutte le sedi): saldo dei conti dell'ultimo mese compilato del periodo
+  if (!una && P.admin && K && Array.isArray(K.liquidita)) {
+    const m = [...K.liquidita.keys()].filter(i => K.liquidita[i] != null && nelPeriodo(i + 1)).pop();
+    out.liquidita = m == null ? { val: null } : { val: K.liquidita[m], mese: m + 1 };
+  }
   // tabella in fondo: ogni sede con i suoi KPI (solo quando si guardano tutte le sedi)
   if (!una && tutte.length > 1) out.perSede = tutte.map(s => ({ id: s.id, nome: s.nome, ...calcola([s], false) }));
   // dove porta ogni riquadro: si apre solo se la persona è abilitata a quella sezione
