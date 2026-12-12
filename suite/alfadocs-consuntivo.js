@@ -29,8 +29,10 @@ const fineMese = (anno, mese) => new Date(Date.UTC(anno, mese, 0)).toISOString()
 const ieri = () => { const d = new Date(roma() + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
 // Ore buca di una sede in un mese: fino a ieri (oggi e i giorni dopo non sono ancora «buca»)
 async function salvaOreBuca(sede, da, a) {
-  const fino = a < ieri() ? a : ieri(); if (fino < da) return;
-  await BUCA.salva(sede, da.slice(0, 7), await AD.oreBuca(AD.chiaveDi(sede), da, fino), fino);
+  const fino = a < ieri() ? a : ieri(); if (fino < da) return null;
+  const R = await AD.oreBuca(AD.chiaveDi(sede), da, fino);
+  await BUCA.salva(sede, da, fino, R);
+  return R;
 }
 
 let corsa = null; // aggiornamento in corso (uno alla volta)
@@ -207,7 +209,8 @@ async function recuperaOreBuca() {
   if (!da.length) return;
   console.log(`Ore buca: recupero di ${da.length} mesi-sede da AlfaDocs`);
   for (const x of da) {
-    await inFila(async () => { const t0 = Date.now(); await salvaOreBuca(x.sede, `${x.k}-01`, x.fine); console.log(`Ore buca: ${x.k} · ${x.sede} · fatto in ${Math.round((Date.now() - t0) / 1000)} s`); })
+    await inFila(async () => { const t0 = Date.now(), R = await salvaOreBuca(x.sede, `${x.k}-01`, x.fine);
+      if (R) console.log(`Ore buca: ${x.k} · ${x.sede} · ${R.length} giorni-medico, spazi liberi letti ${R.spazi}, ore libere ${Math.round(R.reduce((t, r) => t + r.liberi, 0) / 60)}, lavorate ${Math.round(R.reduce((t, r) => t + r.lavorate, 0) / 60)} · ${Math.round((Date.now() - t0) / 1000)} s`); })
       .catch(e => console.warn(`Ore buca: ${x.k} · ${x.sede} · errore: ${e.message}`));
   }
   console.log('Ore buca: recupero finito');

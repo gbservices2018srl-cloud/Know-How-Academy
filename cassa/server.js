@@ -553,19 +553,22 @@ app.get('/api/prestazioni', needProd, wrap(async (req, res) => {
   const sediAD = require('../lib/alfadocs').chiavi().filter(k => finanza.trova(sedi, k));
   let mancano = 0; for (let m = 1; m <= ultimo; m++) for (const k of sediAD) if (!fatti.has(`${k}|${anno}-${String(m).padStart(2, '0')}`)) mancano++;
   const anni = []; for (let y = 2026; y <= +ora.slice(0, 4); y++) anni.push(y);
-  res.set('Cache-Control', 'no-store').json({ anno, anni, sedi, gruppi: PREST.ORDINE.map(g => ({ id: g.id, nome: g.nome })), righe: R.filter(r => r.g || req.me.prod.admin), mancano, ultimo, admin: !!req.me.prod.admin });
+  res.set('Cache-Control', 'no-store').json({ anno, anni, sedi, gruppi: PREST.ORDINE.map(g => ({ id: g.id, nome: g.nome })), righe: R, mancano, ultimo, admin: !!req.me.prod.admin });
 }));
 /* ============ ORE BUCA (agende AlfaDocs: spazi vuoti + assenti sulle ore aperte; vedi lib/alfadocs.js · oreBuca) ============ */
 const BUCA = require('../suite/ore-buca');
 app.get('/api/orebuca', needProd, wrap(async (req, res) => {
-  const sedi = req.me.prod.sedi, ora = oggi(), anno = Math.max(2026, /^\d{4}$/.test(req.query.anno || '') ? +req.query.anno : +ora.slice(0, 4));
-  const R = [];
-  for (const r of await BUCA.righe(anno)) { const s = finanza.trova(sedi, r.sede); if (s) R.push({ s: s.id, m: +r.mese.slice(5, 7), op: r.operatore, giorni: r.giorni, liberi: r.liberi, lavorate: r.lavorate, assenti: r.assenti, disdette: r.disdette }); }
-  const fatti = await BUCA.fatti(), ultimo = anno === +ora.slice(0, 4) ? +ora.slice(5, 7) : 12;
+  const sedi = req.me.prod.sedi, ora = oggi(), d0 = new Date(ora + 'T12:00:00Z'); d0.setUTCDate(d0.getUTCDate() - 1);
+  const ieri = d0.toISOString().slice(0, 10), giorno = x => /^\d{4}-\d{2}-\d{2}$/.test(x || '') ? x : null;
+  let da = giorno(req.query.da) || `${ora.slice(0, 4)}-01-01`, a = giorno(req.query.a) || ieri;
+  if (da < '2026-01-01') da = '2026-01-01'; if (a > ieri) a = ieri; if (a < da) a = da;
   const sediAD = require('../lib/alfadocs').chiavi().filter(k => finanza.trova(sedi, k));
-  let mancano = 0; for (let m = 1; m < ultimo; m++) for (const k of sediAD) if (!fatti.has(`${k}|${anno}-${String(m).padStart(2, '0')}`)) mancano++;
-  const anni = []; for (let y = 2026; y <= +ora.slice(0, 4); y++) anni.push(y);
-  res.set('Cache-Control', 'no-store').json({ anno, anni, ultimo, mancano, sedi: sedi.filter(s => sediAD.some(k => finanza.trova([s], k))), righe: R });
+  const { tot, mesi } = await BUCA.periodo(da, a), id = n => finanza.trova(sedi, n)?.id;
+  const fatti = await BUCA.fatti();
+  let mancano = 0; for (let m = '2026-01'; m < ora.slice(0, 7); m = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 1)).toISOString().slice(0, 7)) for (const k of sediAD) if (!fatti.has(`${k}|${m}`)) mancano++;
+  res.set('Cache-Control', 'no-store').json({ da, a, min: '2026-01-01', max: ieri, mancano, sedi: sedi.filter(s => sediAD.some(k => finanza.trova([s], k))),
+    righe: tot.filter(r => id(r.sede)).map(r => ({ s: id(r.sede), op: r.operatore, giorni: r.giorni, liberi: r.liberi, lavorate: r.lavorate, assenti: r.assenti, disdette: r.disdette })),
+    mesi: mesi.filter(r => id(r.sede)).map(r => ({ s: id(r.sede), mese: r.mese, liberi: r.liberi, lavorate: r.lavorate, assenti: r.assenti, disdette: r.disdette })) });
 }));
 /* ============ KPI DI STUDIO (solo lettura: numeri presi dalle altre app) ============ */
 // Fatturato, produzione, margine e costi: Consuntivo della Gestione finanziaria (anno aperto).

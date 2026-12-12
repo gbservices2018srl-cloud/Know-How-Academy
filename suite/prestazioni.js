@@ -37,13 +37,14 @@ async function righe(anno) {
 const GRUPPI = [
   { id: 'allon4', nome: 'Protesi All-on-4', re: /all[\s-]*on|all[\s-]*four|full[\s-]*arch|toronto/i },
   { id: 'corone_imp', nome: 'Corone su impianti', re: /(corona|capsul)[^]*(impiant|impint)|(impiant|impint)[^]*(corona|capsul)/i },
-  { id: 'corone', nome: 'Corone su denti', re: /corona|capsul/i, no: /allungament/i },
+  // senza le provvisorie e gli intarsi (scelta del 12/12)
+  { id: 'corone', nome: 'Corone su denti', re: /corona|capsul/i, no: /allungament|provvisori|intarsi|onlay|inlay/i },
   { id: 'impianti', nome: 'Impianti', re: /impiant|vite\s+intraosse/i, no: /rimoz|estraz|moncon|abutment|scopert|protesi|ponte|barra|guarigion|carico|controllo|manutenz/i },
   { id: 'igiene', nome: 'Igiene', re: /igien|ablazion|detart?rasi|detrartras|levigat|scaling/i, no: /lezione/i },
   // prima di Otturazioni: «Devitalizzazione … con ricostruzione» è una devitalizzazione. Perni e sbiancamenti no.
   { id: 'endo', nome: 'Devitalizzazioni e ritrattamenti', re: /devitali|endodon|ritratt|canal/i, no: /sbiancam|pern[oi]\b/i },
   { id: 'otturazioni', nome: 'Otturazioni', re: /otturaz|ricostruz|restaur/i, no: /sbiancam/i },
-  { id: 'orto', nome: 'Ortodonzia', re: /ortodon|allineator|apparecch/i },
+  { id: 'orto', nome: 'Ortodonzia', re: /ortodon|allineator|apparecch/i, no: /studio\s+del\s+caso/i },
   { id: 'estrazioni', nome: 'Estrazioni', re: /estraz|avulsion/i, no: /impiant/i },
   // protesi mobili: totali, scheletrati e parziali da 3-6 elementi in su (non le parziali piccole fino a 2-3 elementi,
   // non quelle su impianti, non ribasature, riparazioni e accessori)

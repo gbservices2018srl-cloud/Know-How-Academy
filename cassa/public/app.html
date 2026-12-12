@@ -706,46 +706,55 @@ async function vPending() {
 /* ================= RIFACIMENTI ================= */
 // da AlfaDocs (voci «rifacimento…» eseguite, ogni notte) e aggiunti a mano; per mese → tipo → pazienti
 // Ore buca: spazi vuoti in agenda + pazienti assenti, sulle ore aperte (agende di medici e igienisti, giorni con appuntamenti)
-const OB = { sede: '', anno: null, mesi: new Set() };
+const OB = { sede: '', da: '', a: '' };
 async function vOreBuca() {
   const pr = S.st.prod;
   if (!pr.sedi.length) return nessunaSede();
-  let d; try { d = await api('GET', 'api/orebuca' + (OB.anno ? '?anno=' + OB.anno : '')); } catch (x) { return toast(x.message); }
-  OB.anno = d.anno;
+  let d; try { d = await api('GET', `api/orebuca?da=${OB.da}&a=${OB.a}`); } catch (x) { return toast(x.message); }
+  OB.da = d.da; OB.a = d.a;
   const tutte = !OB.sede || !d.sedi.some(s => s.id === OB.sede);
-  const base = d.righe.filter(r => tutte || r.s === OB.sede), L = base.filter(r => !OB.mesi.size || OB.mesi.has(r.m));
+  const L = d.righe.filter(r => tutte || r.s === OB.sede), LM = d.mesi.filter(r => tutte || r.s === OB.sede);
   const somma = X => X.reduce((a, r) => ({ aperte: a.aperte + r.liberi + r.lavorate + r.assenti, buca: a.buca + r.liberi + r.assenti, liberi: a.liberi + r.liberi, assenti: a.assenti + r.assenti, disdette: a.disdette + r.disdette }), { aperte: 0, buca: 0, liberi: 0, assenti: 0, disdette: 0 });
   const ore = m => (Math.round(m / 6) / 10).toLocaleString('it-IT') + ' h', pc = t => t.aperte ? (t.buca / t.aperte * 100).toLocaleString('it-IT', { maximumFractionDigits: 1 }) + '%' : '—';
   const T = somma(L);
-  const perMese = MESI_R.map((_, i) => somma(base.filter(r => r.m === i + 1))), mx = Math.max(...perMese.map(t => t.aperte ? t.buca / t.aperte : 0), 0.01);
-  const gruppi = tutte ? d.sedi.map(s => [s.nome, somma(L.filter(r => r.s === s.id))]) : [...new Set(L.map(r => r.op))].map(o => [o, somma(L.filter(r => r.op === o))]);
+  const elencoMesi = [...new Set(LM.map(r => r.mese))].sort(), perMese = elencoMesi.map(m => [m, somma(LM.filter(r => r.mese === m))]);
+  const mx = Math.max(...perMese.map(([, t]) => t.aperte ? t.buca / t.aperte : 0), 0.01);
+  const gruppi = tutte ? d.sedi.map(s => [s.nome, somma(L.filter(r => r.s === s.id)), s.id]) : [...new Set(L.map(r => r.op))].map(o => [o, somma(L.filter(r => r.op === o))]);
   gruppi.sort((a, b) => (b[1].aperte ? b[1].buca / b[1].aperte : 0) - (a[1].aperte ? a[1].buca / a[1].aperte : 0));
+  // scorciatoie per il periodo
+  const ieri = d.max, y = ieri.slice(0, 4), mOra = ieri.slice(0, 7), fineM = m => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).toISOString().slice(0, 10);
+  const prec = new Date(Date.UTC(+mOra.slice(0, 4), +mOra.slice(5, 7) - 2, 1)).toISOString().slice(0, 7);
+  const SC = [['Questo mese', `${mOra}-01`, ieri], ['Mese scorso', `${prec}-01`, fineM(prec)], [`Anno ${y}`, `${y}-01-01`, ieri]].filter(([, a]) => a >= d.min);
+  const fmtG = g => g.split('-').reverse().join('/');
   $('#main').innerHTML = `
-  <div class="head"><div><h2 class="view">Ore buca</h2><p>Spazi vuoti in agenda e pazienti assenti, sul totale delle ore aperte. Da AlfaDocs, agende di medici e igienisti.</p></div>
-    ${d.anni.length > 1 ? `<div class="seg">${d.anni.map(a => `<button class="${a === d.anno ? 'on' : ''}" data-obanno="${a}">${a}</button>`).join('')}</div>` : ''}</div>
+  <div class="head"><div><h2 class="view">Ore buca</h2><p>Spazi vuoti in agenda e pazienti assenti, sul totale delle ore aperte. Da AlfaDocs, agende di medici e igienisti.</p></div></div>
   <div class="pchips">${d.sedi.length > 1 ? `<button class="pchip ${tutte ? 'on' : ''}" data-obsede="">Tutta l'azienda</button>` : ''}${d.sedi.map(s => `<button class="pchip ${!tutte && s.id === OB.sede ? 'on' : ''}" data-obsede="${esc(s.id)}">${esc(s.nome)}</button>`).join('')}</div>
-  <div class="pchips"><button class="pchip ${!OB.mesi.size ? 'on' : ''}" data-obmese="0">Anno ${d.anno}</button>${MESI_R.slice(0, d.ultimo).map((m, i) => `<button class="pchip ${OB.mesi.has(i + 1) ? 'on' : ''}" data-obmese="${i + 1}">${m}</button>`).join('')}</div>
+  <div class="pchips" style="align-items:center">
+    <label style="display:flex;gap:6px;align-items:center;font-weight:600">Dal <input type="date" id="obda" value="${d.da}" min="${d.min}" max="${d.max}" style="font-size:16px;padding:7px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface)"></label>
+    <label style="display:flex;gap:6px;align-items:center;font-weight:600">al <input type="date" id="oba" value="${d.a}" min="${d.min}" max="${d.max}" style="font-size:16px;padding:7px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface)"></label>
+    ${SC.map(([n, a, b]) => `<button class="pchip ${d.da === a && d.a === b ? 'on' : ''}" data-obda="${a}" data-oba="${b}">${n}</button>`).join('')}
+  </div>
   ${d.mancano ? `<div class="card pad" style="margin-bottom:12px;font-size:14px">Sto ancora leggendo da AlfaDocs i mesi passati (${d.mancano} mesi-sede da leggere).</div>` : ''}
   <div class="pgr">
-    <div class="pgk" style="cursor:default"><span class="l">Ore buca</span><span class="v">${pc(T)}</span><span class="e">${ore(T.buca)} su ${ore(T.aperte)} aperte</span></div>
+    <div class="pgk" style="cursor:default"><span class="l">Ore buca · ${fmtG(d.da)} – ${fmtG(d.a)}</span><span class="v">${pc(T)}</span><span class="e">${ore(T.buca)} su ${ore(T.aperte)} aperte</span></div>
     <div class="pgk" style="cursor:default"><span class="l">Spazi vuoti</span><span class="v">${ore(T.liberi)}</span><span class="e">anche da disdette non riempite</span></div>
     <div class="pgk" style="cursor:default"><span class="l">Pazienti assenti</span><span class="v">${ore(T.assenti)}</span><span class="e">&nbsp;</span></div>
     <div class="pgk" style="cursor:default"><span class="l">Disdette</span><span class="v">${ore(T.disdette)}</span><span class="e">ore disdette (riempite o no)</span></div>
   </div>
-  <div class="card pad" style="margin-top:14px"><b>% ore buca per mese</b>
-    <div class="rgraf">${perMese.map((t, i) => { const v = t.aperte ? t.buca / t.aperte : 0; return `<button class="pcol ${OB.mesi.has(i + 1) ? 'on' : ''}" data-obmese="${i + 1}" aria-label="${MESI_R[i]}"><span class="pv">${t.aperte ? pc(t) : ''}</span><span class="pb" style="height:${Math.max(0.5, v / mx * 85)}%;background:#C0504D"></span></button>`; }).join('')}</div>
-    <div class="rmesi">${MESI_R.map(m => `<span>${m}</span>`).join('')}</div></div>
+  ${perMese.length > 1 ? `<div class="card pad" style="margin-top:14px"><b>% ore buca per mese</b>
+    <div class="rgraf" style="grid-template-columns:repeat(${perMese.length},minmax(0,1fr))">${perMese.map(([m, t]) => { const v = t.aperte ? t.buca / t.aperte : 0; return `<div class="pcol"><span class="pv">${t.aperte ? pc(t) : ''}</span><span class="pb" style="height:${Math.max(0.5, v / mx * 85)}%;background:#C0504D"></span></div>`; }).join('')}</div>
+    <div class="rmesi" style="grid-template-columns:repeat(${perMese.length},minmax(0,1fr))">${perMese.map(([m]) => `<span>${MESI_R[+m.slice(5, 7) - 1]}</span>`).join('')}</div></div>` : ''}
   <div class="card pad" style="margin-top:14px"><b>${tutte ? 'Per sede' : 'Per medico'}</b>
     ${gruppi.length ? `<div class="tw"><table class="t"><thead><tr><th>${tutte ? 'Sede' : 'Medico'}</th><th class="n">Ore aperte</th><th class="n">Ore buca</th><th class="n">%</th></tr></thead><tbody>
-      ${gruppi.map(([n, t]) => `<tr>${tutte ? `<td><button class="lnk" data-obvai="${esc(d.sedi.find(s => s.nome === n)?.id || '')}">${esc(n)}</button></td>` : `<td>${esc(n)}</td>`}<td class="n">${ore(t.aperte)}</td><td class="n">${ore(t.buca)}</td><td class="n"><b>${pc(t)}</b></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nessun dato nel periodo.</p>'}</div>
-  <p class="muted" style="font-size:13px;margin-top:10px">Contano solo i giorni in cui il medico ha appuntamenti in sede. Non contano le agende di Direzione, RAP e Rec, né i blocchi senza paziente.</p>`;
+      ${gruppi.map(([n, t, sid]) => `<tr>${tutte ? `<td><button class="lnk" data-obsede="${esc(sid)}">${esc(n)}</button></td>` : `<td>${esc(n)}</td>`}<td class="n">${ore(t.aperte)}</td><td class="n">${ore(t.buca)}</td><td class="n"><b>${pc(t)}</b></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nessun dato nel periodo.</p>'}</div>
+  <p class="muted" style="font-size:13px;margin-top:10px">Contano solo i giorni in cui il medico ha appuntamenti in sede, fino a ieri. Non contano le agende di Direzione, RAP e Rec, né i blocchi senza paziente.</p>`;
   const M = $('#main');
   M.querySelectorAll('[data-obsede]').forEach(b => b.onclick = () => { OB.sede = b.dataset.obsede; vOreBuca(); });
-  M.querySelectorAll('[data-obvai]').forEach(b => b.onclick = () => { OB.sede = b.dataset.obvai; vOreBuca(); });
-  M.querySelectorAll('[data-obmese]').forEach(b => b.onclick = () => { const m = +b.dataset.obmese; if (!m) OB.mesi.clear(); else OB.mesi.has(m) ? OB.mesi.delete(m) : OB.mesi.add(m); vOreBuca(); });
-  M.querySelectorAll('[data-obanno]').forEach(b => b.onclick = () => { OB.anno = +b.dataset.obanno; OB.mesi.clear(); vOreBuca(); });
+  M.querySelectorAll('[data-obda]').forEach(b => b.onclick = () => { OB.da = b.dataset.obda; OB.a = b.dataset.oba; vOreBuca(); });
+  const cambia = () => { const x = $('#obda').value, y2 = $('#oba').value; if (!x || !y2) return; OB.da = x; OB.a = y2 < x ? x : y2; vOreBuca(); };
+  $('#obda').onchange = cambia; $('#oba').onchange = cambia;
 }
-const PA = { sede: '', anno: null, mese: 0, g: '' };
+const PA = { sede: '', anno: null, mese: 0, g: '', q: '' };
 async function vPrestazioni() {
   const pr = S.st.prod;
   if (!pr.sedi.length) return nessunaSede();
@@ -766,10 +775,26 @@ async function vPrestazioni() {
   <div class="pchips">${pr.sedi.length > 1 ? `<button class="pchip ${tutte ? 'on' : ''}" data-pasede="">Tutta l'azienda</button>` : ''}${d.sedi.map(s => `<button class="pchip ${!tutte && s.id === PA.sede ? 'on' : ''}" data-pasede="${esc(s.id)}">${esc(s.nome)}</button>`).join('')}</div>
   <div class="pchips"><button class="pchip ${!PA.mese ? 'on' : ''}" data-pamese="0">Anno ${d.anno}</button>${MESI_R.slice(0, d.ultimo).map((m, i) => `<button class="pchip ${PA.mese === i + 1 ? 'on' : ''}" data-pamese="${i + 1}">${m}</button>`).join('')}</div>
   ${d.mancano ? `<div class="card pad" style="margin-bottom:12px;font-size:14px">Sto ancora leggendo da AlfaDocs i mesi passati (${d.mancano} mesi-sede da leggere): i numeri crescono man mano.</div>` : ''}
+  <div style="margin:0 0 12px"><input id="paq" type="search" placeholder="Cerca una prestazione per nome…" value="${esc(PA.q)}" aria-label="Cerca prestazione" style="width:100%;max-width:520px;font-size:16px;padding:11px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)"></div>
+  <div id="pares"></div>
   <div class="pgr">${d.gruppi.map(tile).join('')}</div>
   ${G ? `<div class="card pad" style="margin-top:14px"><b>${esc(G.nome)}</b> · voci${tab(L.filter(r => r.g === G.id))}</div>` : ''}
   ${d.admin && fuori.length ? `<details class="card pad" style="margin-top:14px"><summary style="cursor:pointer"><b>Altre prestazioni</b> (non in questi gruppi) · ${somma(fuori, 'n').toLocaleString('it-IT')}</summary>${tab(fuori)}</details>` : ''}`;
   const M = $('#main');
+  // ricerca per nome: tutte le voci del periodo e della sede che contengono le parole scritte
+  const cerca = () => {
+    const parole = PA.q.trim().toLowerCase().split(/\s+/).filter(Boolean), box = $('#pares');
+    if (!parole.length) { box.innerHTML = ''; return; }
+    const X = L.filter(r => parole.every(w => r.voce.toLowerCase().includes(w)));
+    const nomeG = id => d.gruppi.find(g => g.id === id)?.nome || 'Nessun gruppo';
+    const V = new Map(); for (const r of X) { const v = V.get(r.voce) || { voce: r.voce, g: r.g, n: 0, euro: 0 }; v.n += r.n; v.euro += r.euro; V.set(r.voce, v); }
+    const righe = [...V.values()].sort((a, b) => b.n - a.n);
+    box.innerHTML = `<div class="card pad" style="margin-bottom:14px">${righe.length ? `<b>${somma(X, 'n').toLocaleString('it-IT')} eseguite · ${eur0(somma(X, 'euro'))}</b>
+      <div class="tw"><table class="t"><thead><tr><th>Voce di listino</th><th>Gruppo</th><th class="n">Eseguite</th><th class="n">Prodotto</th></tr></thead><tbody>${righe.map(v => `<tr><td>${esc(v.voce)}</td><td class="muted">${esc(nomeG(v.g))}</td><td class="n">${v.n}</td><td class="n">${eur0(v.euro)}</td></tr>`).join('')}</tbody></table></div>`
+      : '<span class="muted">Nessuna prestazione con questo nome nel periodo scelto.</span>'}</div>`;
+  };
+  $('#paq').oninput = e => { PA.q = e.target.value; cerca(); };
+  cerca();
   M.querySelectorAll('[data-pag]').forEach(b => b.onclick = () => { PA.g = PA.g === b.dataset.pag ? '' : b.dataset.pag; vPrestazioni(); });
   M.querySelectorAll('[data-pasede]').forEach(b => b.onclick = () => { PA.sede = b.dataset.pasede; vPrestazioni(); });
   M.querySelectorAll('[data-pamese]').forEach(b => b.onclick = () => { PA.mese = +b.dataset.pamese; vPrestazioni(); });
