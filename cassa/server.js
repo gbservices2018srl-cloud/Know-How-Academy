@@ -586,46 +586,48 @@ app.get('/api/kpi', needKpi, wrap(async (req, res) => {
   const mesi = [...new Set(String(req.query.mesi || req.query.mese || '').split(',').map(x => parseInt(x, 10)).filter(m => m >= 1 && m <= 12))];
   const sid = str(req.query.sede, 60), una = sid && sid !== 'tutte' ? tutte.find(s => s.id === sid) : null;
   if (sid && sid !== 'tutte' && !una) return bad(res, 403, 'Sede non tua.');
-  const sedi = una ? [una] : tutte, ids = sedi.map(s => s.id), intera = !una && P.admin;
   const nelPeriodo = m => !mesi.length || mesi.includes(m);
   const out = { anno, mesi, sede: una?.id || 'tutte', errori: [] };
-  // Consuntivo
+  // dati letti una volta sola, poi sommati per le sedi che servono (riquadri e tabella per sede)
+  let K = null, PEND = null, RIFR = null, CRM = null, TK = null;
   try {
     const az = await finanza.aziendaToSmile();
-    const K = az && await inCache('fin', () => finanza.chiama(`/api/_appgestione/kpi?azienda=${encodeURIComponent(az)}`));
-    if (K && K.anno === anno) {
-      const fin = intera ? K.sedi : [...new Map(sedi.map(s => sedeFin(K, s.nome)).filter(Boolean).map(f => [f.id, f])).values()];
-      const t = { fatturato: 0, produzione: 0, costi: 0, fissi: 0, variabili: 0, medici: 0, laboratorio: 0, materiale: 0, personale: 0 };
-      for (const f of fin) f.mesi.forEach((x, i) => { if (nelPeriodo(i + 1)) for (const k in t) t[k] += num(x[k]); });
-      out.fin = t; out.voci = K.voci;
-    } else out.errori.push(`Nella Gestione finanziaria il Consuntivo aperto non è del ${anno}.`);
+    K = az && await inCache('fin', () => finanza.chiama(`/api/_appgestione/kpi?azienda=${encodeURIComponent(az)}`));
+    if (!K || K.anno !== anno) { out.errori.push(`Nella Gestione finanziaria il Consuntivo aperto non è del ${anno}.`); K = null; } else out.voci = K.voci;
   } catch (e) { out.errori.push('Gestione finanziaria: ' + finanza.messaggio(e)); }
-  // Pending (a oggi), senza i pazienti esclusi
-  try {
+  try { // pending a oggi, senza i pazienti esclusi
     const { rows } = await db.q(`select sede, paziente, euro::float8 as euro from suite.pending_righe where slug = 'tosmile' and tipo = 'pending' and abs(incassato - eseguito) > 5`);
     await db.q(`create table if not exists pending_esclusi (k text primary key, da text not null default '', quando timestamptz not null default now())`);
     const esc = new Set((await db.q('select k from pending_esclusi')).rows.map(r => r.k));
-    out.pending = rows.filter(r => !esc.has(`${r.sede}|${r.paziente}`) && sedeAlfa(sedi, r.sede)).reduce((a, r) => a + r.euro, 0);
-  } catch { out.pending = null; }
-  // Rifacimenti
-  try {
-    await RIF.migrate();
-    const { rows } = await db.q(`select sede, extract(month from data)::int as m from suite.rifacimenti where not tolto and extract(year from data) = $1`, [anno]);
-    out.rifacimenti = rows.filter(r => nelPeriodo(r.m) && finanza.trova(sedi, r.sede)).length;
-  } catch { out.rifacimenti = null; }
-  // CRM: ticket medio = incassato ÷ accettati; % concretizzazione = accettati ÷ presentati (senza i pagamenti dilazionati)
-  try {
-    const { rows: [c] } = await crmDb.q(`select count(*)::int as presentati, count(*) filter (where esito = 'A')::int as accettati,
+    PEND = rows.filter(r => !esc.has(`${r.sede}|${r.paziente}`));
+  } catch { /* resta vuoto */ }
+  try { await RIF.migrate(); RIFR = (await db.q(`select sede, extract(month from data)::int as m from suite.rifacimenti where not tolto and extract(year from data) = $1`, [anno])).rows.filter(r => nelPeriodo(r.m)); } catch { /* resta vuoto */ }
+  try { // CRM: ticket medio = incassato ÷ accettati; % concretizzazione = accettati ÷ presentati (senza i pagamenti dilazionati)
+    CRM = (await crmDb.q(`select sede_id, count(*)::int as presentati, count(*) filter (where esito = 'A')::int as accettati,
         coalesce(sum(pagato) filter (where esito = 'A'), 0)::float8 as pagato from preventivi
-      where sede_id = any($1) and anno = $2 and (cardinality($3::int[]) = 0 or mese = any($3::int[])) and upper(trim(coalesce(tipo_ov, ''))) <> 'PAGAMENTO DILAZIONATO'`, [ids, anno, mesi]);
-    out.crm = { presentati: c.presentati, accettati: c.accettati, ticket: c.accettati ? c.pagato / c.accettati : null, perc: c.presentati ? c.accettati / c.presentati : null };
-  } catch (e) { out.errori.push('CRM: lettura non riuscita.'); }
-  // Ticket assistenza: ticket aperti nel periodo e somma dei loro costi
-  try {
-    const righe = await inCache('tk' + anno, () => accessi.ticketKpi(req.me.u, anno));
-    const qui = righe.filter(r => nelPeriodo(r.mese) && (intera || ids.includes(r.sede)));
-    out.ticket = { n: qui.reduce((a, r) => a + r.n, 0), costo: qui.reduce((a, r) => a + num(r.costo), 0) };
-  } catch (e) { out.errori.push(e.message || 'Ticket assistenza non raggiungibile.'); }
+      where sede_id = any($1) and anno = $2 and (cardinality($3::int[]) = 0 or mese = any($3::int[])) and upper(trim(coalesce(tipo_ov, ''))) <> 'PAGAMENTO DILAZIONATO' group by 1`,
+      [tutte.map(s => s.id), anno, mesi])).rows;
+  } catch { out.errori.push('CRM: lettura non riuscita.'); }
+  try { TK = (await inCache('tk' + anno, () => accessi.ticketKpi(req.me.u, anno))).filter(r => nelPeriodo(r.mese)); } // ticket aperti nel periodo e loro costi
+  catch (e) { out.errori.push(e.message || 'Ticket assistenza non raggiungibile.'); }
+  const calcola = (sedi, intera) => {
+    const ids = sedi.map(s => s.id), o = {};
+    if (K) {
+      const fin = intera ? K.sedi : [...new Map(sedi.map(s => sedeFin(K, s.nome)).filter(Boolean).map(f => [f.id, f])).values()];
+      const t = { fatturato: 0, produzione: 0, costi: 0, fissi: 0, variabili: 0, medici: 0, laboratorio: 0, materiale: 0, personale: 0 };
+      for (const f of fin) f.mesi.forEach((x, i) => { if (nelPeriodo(i + 1)) for (const k in t) t[k] += num(x[k]); });
+      o.fin = t;
+    }
+    o.pending = PEND ? PEND.filter(r => sedeAlfa(sedi, r.sede)).reduce((a, r) => a + r.euro, 0) : null;
+    o.rifacimenti = RIFR ? RIFR.filter(r => finanza.trova(sedi, r.sede)).length : null;
+    if (CRM) { const c = CRM.filter(r => ids.includes(r.sede_id)).reduce((a, r) => ({ p: a.p + r.presentati, a: a.a + r.accettati, e: a.e + r.pagato }), { p: 0, a: 0, e: 0 });
+      o.crm = { presentati: c.p, accettati: c.a, ticket: c.a ? c.e / c.a : null, perc: c.p ? c.a / c.p : null }; }
+    if (TK) { const q = TK.filter(r => intera || ids.includes(r.sede)); o.ticket = { n: q.reduce((a, r) => a + r.n, 0), costo: q.reduce((a, r) => a + num(r.costo), 0) }; }
+    return o;
+  };
+  Object.assign(out, calcola(una ? [una] : tutte, !una && P.admin));
+  // tabella in fondo: ogni sede con i suoi KPI (solo quando si guardano tutte le sedi)
+  if (!una && tutte.length > 1) out.perSede = tutte.map(s => ({ id: s.id, nome: s.nome, ...calcola([s], false) }));
   // dove porta ogni riquadro: si apre solo se la persona è abilitata a quella sezione
   const A = req.me.apps || {}, home = accessi.publicUrl();
   out.link = { finanza: A.finanza ? 'https://finanza.appgestione.it' : null, produzione: req.me.prod ? './?v=produzione' : null,
