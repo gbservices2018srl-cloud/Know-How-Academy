@@ -77,9 +77,9 @@ const ICONS = {
   $('#desc').textContent = 'Scegli l\'app: entri direttamente, senza un\'altra password.';
   const off = x => x.spenta && x.role !== 'admin';
   const tile = x => off(x) ? `<div class="app off ${esc(x.color)}" aria-disabled="true"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[x.key] || ''}</svg></span>
-      <h2>${esc(x.name.replace(/^Controllo di gestione · /, ''))}</h2><p>${esc(x.desc)}</p><div class="go"><span class="role">Temporaneamente non disponibile</span><span></span></div></div>`
+      <h2>${esc(x.name)}</h2><p>${esc(x.desc)}</p><div class="go"><span class="role">Temporaneamente non disponibile</span><span></span></div></div>`
     : `<a class="app ${esc(x.color)}" href="${esc(x.url)}"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[x.key] || ''}</svg></span>
-      <h2>${esc(x.name.replace(/^Controllo di gestione · /, ''))}</h2><p>${esc(x.desc)}</p>
+      <h2>${esc(x.name)}</h2><p>${esc(x.desc)}</p>
       <div class="go"><span>${x.role === 'admin' ? '<span class="role">Amministratore</span>' : ''}</span><span>Apri →</span></div></a>`;
   $('#grid').innerHTML = d.apps.map(tile).join('');
   if ((d.micro || []).length) $('#grid').insertAdjacentHTML('afterend', `<h2 class="micro-t">Micro app</h2><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">${d.micro.map(tile).join('')}</div>`);
