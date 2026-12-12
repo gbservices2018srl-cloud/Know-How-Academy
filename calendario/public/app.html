@@ -275,6 +275,7 @@ dialog::backdrop{background:rgba(10,30,30,.45);backdrop-filter:blur(2px)}
 .rsvp button svg{width:20px;height:20px}
 .rsvp button.yes.on{background:var(--ok);border-color:var(--ok);color:#fff}
 .rsvp button.no.on{background:var(--fg);border-color:var(--fg);color:var(--bg)}
+.blocco{display:block;background:var(--danger,#B3261E);color:#fff;border-radius:10px;padding:12px 14px;font-size:15px;line-height:1.35;text-align:center}
 .rsvp-box{background:var(--surface-2);border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px}
 .rsvp-box p{margin:0;font-size:14px;color:var(--muted)}
 .rsvp-box p b{color:var(--fg)}
@@ -847,11 +848,15 @@ function openEvent(id) {
   }
 }
 
+// da 7 giorni prima dell'evento chi ha detto «ci sarò» non può più cambiare (lo controlla anche il server)
+const MSG_BLOCCO = 'NON PUOI ESSERE ASSENTE, CONTATTA L\'AMMINISTRAZIONE PER TOGLIERE LA PRESENZA. GRAZIE !';
+const presenzaBloccata = e => { if (e.myRsvp !== 'yes') return false; const d = new Date(e.start + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 7); return today() >= d.toISOString().slice(0, 10); };
 function rsvpBox(e) {
   const past = isPast(e);
   const msg = past ? (e.myRsvp ? `Avevi risposto: <b>${e.myRsvp === 'yes' ? 'ci sarò' : 'non ci sarò'}</b>.` : 'Evento concluso.')
     : !e.myRsvp && e.myPrima ? `<b>L'evento è stato spostato.</b> Avevi risposto «${e.myPrima === 'yes' ? 'ci sarò' : 'non ci sarò'}»: conferma di nuovo se ci sarai.`
-    : e.myRsvp ? `Hai risposto <b>${e.myRsvp === 'yes' ? 'ci sarò' : 'non ci sarò'}</b>. Puoi cambiare idea fino al giorno dell'evento.` : '<b>Ci sarai?</b> Conferma la tua presenza.';
+    : presenzaBloccata(e) ? 'Hai risposto <b>ci sarò</b>. Manca meno di una settimana: per togliere la presenza contatta l\'amministrazione.'
+    : e.myRsvp ? `Hai risposto <b>${e.myRsvp === 'yes' ? 'ci sarò' : 'non ci sarò'}</b>. ${e.myRsvp === 'yes' ? 'Puoi cambiare idea fino a 7 giorni prima dell\'evento.' : 'Puoi cambiare idea fino al giorno dell\'evento.'}` : '<b>Ci sarai?</b> Conferma la tua presenza.';
   return `<div class="rsvp-box" id="rsvp"><p>${msg}</p>${past ? '' : `<div class="rsvp">
     <button class="yes ${e.myRsvp === 'yes' ? 'on' : ''}" data-rsvp="yes">${ic('check')}Ci sarò</button>
     <button class="no ${e.myRsvp === 'no' ? 'on' : ''}" data-rsvp="no">${ic('x')}Non ci sarò</button></div>`}</div>`;
@@ -863,6 +868,7 @@ function bindRsvp(sheet, e) {
     const b = ev.target.closest('[data-rsvp]'); if (!b || b.disabled) return;
     const status = e.myRsvp === b.dataset.rsvp ? null : b.dataset.rsvp;
     const box = $('#rsvp', sheet), msg = $('p', box);
+    if (status !== 'yes' && presenzaBloccata(e)) { msg.innerHTML = `<b class="blocco">${esc(MSG_BLOCCO)}</b>`; return; }
     sheet.querySelectorAll('[data-rsvp]').forEach(x => x.disabled = true);
     b.classList.add('busy');
     msg.innerHTML = '<span class="spin" aria-hidden="true"></span> <b>Sto salvando la tua risposta…</b>';
@@ -872,6 +878,7 @@ function bindRsvp(sheet, e) {
       for (let tent = 1; ; tent++) {
         try { await api(`/api/events/${e.id}/rsvp`, { method: 'POST', body: { status } }); break; }
         catch (err) {
+          if (err.message === MSG_BLOCCO) throw err;
           const temporaneo = err instanceof TypeError || /50[234]|non risponde|Operazione non riuscita/.test(err.message);
           if (!temporaneo || tent >= 4) throw err;
           if (msg.isConnected) msg.innerHTML = `<span class="spin" aria-hidden="true"></span> <b>Riprovo…</b> (tentativo ${tent + 1} di 4)`;
@@ -885,7 +892,7 @@ function bindRsvp(sheet, e) {
       setTimeout(() => { if (sheet.isConnected) closeDialog(); if (status === 'yes') setTimeout(chiediGcal, 300); }, 1600);
     } catch (x) {
       clearTimeout(lento);
-      msg.innerHTML = `<b style="color:var(--danger,#B3261E)">Risposta non salvata.</b> ${esc(x.message === 'Failed to fetch' ? 'Controlla la connessione e riprova.' : x.message)}`;
+      msg.innerHTML = x.message === MSG_BLOCCO ? `<b class="blocco">${esc(MSG_BLOCCO)}</b>` : `<b style="color:var(--danger,#B3261E)">Risposta non salvata.</b> ${esc(x.message === 'Failed to fetch' ? 'Controlla la connessione e riprova.' : x.message)}`;
       b.classList.remove('busy'); sheet.querySelectorAll('[data-rsvp]').forEach(x => x.disabled = false);
     }
   });
@@ -911,6 +918,7 @@ async function loadAttendance(sheet, e, open = '') {
   const person = (p, k) => `<div class="pr"><span class="av">${esc((p.name || p.username).split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase())}</span>
     <div class="grow"><div class="nm">${esc(p.name)}</div><div class="sub">${p.categories.map(c => `<span class="tag plain">${esc(catName(c))}</span>`).join('')}
       ${p.prima ? `<span>evento spostato: aveva detto «${p.prima === 'yes' ? 'ci sarò' : 'non ci sarò'}»</span>` : ''}${p.answeredAt ? `<span>${esc(fmtDT(p.answeredAt))}</span>` : ''}${p.hasPush ? '' : `<span class="nodev" title="Non ha attivato le notifiche">${ic('bell')}notifiche non attive</span>`}</div></div>
+    ${k === 'yes' && !isPast(e) ? `<button class="btn small" data-togli="${p.id}" title="Togli la presenza a ${esc(p.name)}">Segna assente</button>` : ''}
     ${k === 'wait' && !isPast(e) && p.hasPush ? `<button class="btn icon ghost" data-remind-one="${p.id}" title="Manda promemoria a ${esc(p.name)}" aria-label="Manda promemoria a ${esc(p.name)}">${ic('bell')}</button>` : ''}</div>`;
   const draw = sel => {
     box.innerHTML = `<div class="kv" style="align-items:center">${ic('users')}<b>Presenze</b><span class="muted" style="font-size:13px">· ${P.length} ${P.length === 1 ? 'persona invitata' : 'persone invitate'}${grp ? ' in ' + esc(catName(grp)) : ''}</span></div>
@@ -928,6 +936,16 @@ async function loadAttendance(sheet, e, open = '') {
     if (gf) { grp = gf.dataset.gfil; calcola(); return draw(sel); }
     const g = ev.target.closest('[data-grp]');
     if (g) { sel = sel === g.dataset.grp ? '' : g.dataset.grp; return draw(sel); }
+    // l'amministrazione toglie la presenza (la persona diventa assente)
+    const tg = ev.target.closest('[data-togli]');
+    if (tg) {
+      const p = TUTTI.find(x => String(x.id) === tg.dataset.togli); if (!p) return;
+      if (tg.dataset.conferma !== '1') { tg.dataset.conferma = '1'; tg.textContent = 'Confermi?'; return; }
+      tg.disabled = true;
+      try { await api(`/api/events/${e.id}/attendance/${p.id}/assente`, { method: 'POST', body: {} }); p.status = 'no'; p.answeredAt = null; calcola(); draw(sel); toast(`${p.name}: segnato assente.`); }
+      catch (x) { tg.disabled = false; toast(x.message); }
+      return;
+    }
     // lista presenze (solo amministratore): file da aprire con Excel, tutti gli invitati del gruppo scelto
     if (ev.target.closest('[data-scarica-pres]')) {
       const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, risp = { yes: 'Presente', no: 'Assente' };

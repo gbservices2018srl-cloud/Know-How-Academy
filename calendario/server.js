@@ -383,16 +383,23 @@ app.get('/api/events/:id/ics', needUser, wrap(async (req, res) => {
 
 /* ---------- presenze ---------- */
 const todayRome = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
+// chi ha detto «ci sarò» non può più cambiare da 7 giorni prima dell'evento: la presenza la toglie l'amministrazione
+const BLOCCO_GIORNI = 7;
+const MSG_BLOCCO = 'NON PUOI ESSERE ASSENTE, CONTATTA L\'AMMINISTRAZIONE PER TOGLIERE LA PRESENZA. GRAZIE !';
+const bloccata = startDate => { const d = new Date(String(startDate).slice(0, 10) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - BLOCCO_GIORNI); return todayRome() >= d.toISOString().slice(0, 10); };
 app.post('/api/events/:id/rsvp', needUser, wrap(async (req, res) => {
   const status = req.body.status;
   if (!['yes', 'no', null].includes(status ?? null)) return bad(res, 400, 'Risposta non valida.');
   const params = [req.params.id];
   const vis = visibilityClause(req.user, params);
-  const { rows } = await db.q(`select e.rsvp, coalesce(e.end_date, e.start_date) as last_day from events e where e.id = $1 and ${vis}`, params);
+  const { rows } = await db.q(`select e.rsvp, to_char(e.start_date, 'YYYY-MM-DD') as start_day, coalesce(e.end_date, e.start_date) as last_day,
+      (select status from rsvp where event_id = e.id and user_id = $${params.length + 1} and not da_riconfermare) as mio
+    from events e where e.id = $1 and ${vis}`, [...params, req.user.id]);
   const e = rows[0];
   if (!e) return bad(res, 404, 'Evento non trovato.');
   if (!e.rsvp) return bad(res, 400, 'Per questo evento non serve la conferma.');
   if (e.last_day < todayRome()) return bad(res, 400, 'L\'evento è già passato.');
+  if (e.mio === 'yes' && status !== 'yes' && bloccata(e.start_day)) return res.status(409).json({ error: MSG_BLOCCO, bloccata: true });
   if (status) await db.q(`insert into rsvp (event_id, user_id, status) values ($1,$2,$3)
     on conflict (event_id, user_id) do update set status = excluded.status, da_riconfermare = false, updated_at = now()`, [req.params.id, req.user.id, status]);
   else await db.q('delete from rsvp where event_id = $1 and user_id = $2', [req.params.id, req.user.id]);
@@ -429,6 +436,13 @@ app.get('/api/events/:id/attendance', needAdmin, wrap(async (req, res) => {
     from reminders where event_id = $1 order by sent_at desc limit 5`, [req.params.id]);
   res.json({ people: rows.map(r => ({ id: r.id, name: r.name, username: r.username, status: r.status || null, prima: r.prima || null, answeredAt: r.prima ? null : r.answered_at,
     categories: r.categories, hasPush: r.has_push })), reminders: rem.map(r => ({ sentAt: r.sent_at, recipients: r.recipients, by: r.sent_by })) });
+}));
+// l'amministrazione toglie la presenza a una persona (la segna assente: la sua risposta non si cancella)
+app.post('/api/events/:id/attendance/:userId/assente', needAdmin, wrap(async (req, res) => {
+  const { rowCount } = await db.q(`update rsvp set status = 'no', da_riconfermare = false, updated_at = now() where event_id = $1 and user_id = $2 and status = 'yes'`, [req.params.id, req.params.userId]);
+  if (!rowCount) return bad(res, 404, 'Questa persona non risulta presente.');
+  console.log(`Calendario: presenza tolta dall'amministrazione (evento ${req.params.id}) da ${req.user.name}`);
+  res.json({ ok: true });
 }));
 // Promemoria: notifica sul telefono/computer di chi non ha ancora risposto (o delle persone scelte).
 app.post('/api/events/:id/remind', needAdmin, wrap(async (req, res) => {
