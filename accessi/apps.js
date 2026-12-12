@@ -7,13 +7,13 @@
 // multi: la persona può lavorare in più studi (il primo è quello principale; nell'app sceglie lo studio in alto)
 // e la funzione "sso" crea o aggiorna il profilo nell'app, così la persona non deve avere un'altra password.
 module.exports = require('../lib/suite').filtraApps([
-  // Gestione amministrativa (prima "Controllo di gestione"): Gestione finanziaria, App di bilancio e Raffronto prezzi
+  // Gestione amministrativa (prima "Pannello di controllo"): Gestione finanziaria, App di bilancio e Raffronto prezzi
   { key: 'controllo', name: 'Gestione amministrativa', url: 'https://appgestione.it/c/controllo', color: 'teal', virtuale: true,
     gruppo: ['finanza', 'bilancio', 'prezzi', 'compensi'],
     desc: 'Gestione finanziaria, bilancio, raffronto dei prezzi tra listini e fatture dei fornitori e compensi dei medici.' },
   { key: 'finanza', name: 'Gestione finanziaria', url: 'https://finanza.appgestione.it', color: 'teal', dentro: 'controllo',
     desc: 'Andamento economico e dati finanziari del gruppo.' },
-  { key: 'bilancio', name: 'Controllo di gestione · Bilancio', url: 'https://finanza.appgestione.it/bilancio', color: 'purple', dentro: 'controllo',
+  { key: 'bilancio', name: 'Pannello di controllo · Bilancio', url: 'https://finanza.appgestione.it/bilancio', color: 'purple', dentro: 'controllo',
     desc: 'Dal bilancio a 4 sezioni: budget, consuntivo, scostamenti, costi fissi e variabili, break even, EBITDA e utile.' },
   // Gestione Receptionist: Gestione Cassa UL e Produzione di UL (stessa app, su appgestione.it/cassa/)
   { key: 'rec', name: 'Gestione Receptionist', url: 'https://appgestione.it/c/rec', color: 'teal', virtuale: true,
@@ -36,9 +36,9 @@ module.exports = require('../lib/suite').filtraApps([
       { key: 'operatore', label: 'Operatore (vede la sua sede)', ente: 'sedi', enteLabel: 'Quale sede', multi: true },
     ],
     desc: 'Produzione del mese di ogni sede, Pending, Rifacimenti e Prestazioni analitiche, presi da soli da AlfaDocs.' },
-  // Controllo di gestione: cruscotto con i numeri principali delle altre app (per mese o anno, per sede o azienda);
+  // Pannello di controllo: cruscotto con i numeri principali delle altre app (per mese o anno, per sede o azienda);
   // ogni riquadro apre la sezione da cui arriva, solo se la persona è abilitata a quella sezione
-  { key: 'kpi', name: 'Controllo di gestione', url: 'https://appgestione.it/cassa/kpi', color: 'teal',
+  { key: 'kpi', name: 'Pannello di controllo', url: 'https://appgestione.it/cassa/kpi', color: 'teal',
     enti: 'sedi',
     livelli: [
       { key: 'admin', label: 'Amministratore (tutte le sedi e tutta l\'azienda)', role: 'admin' },
