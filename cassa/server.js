@@ -642,7 +642,27 @@ app.get('/api/kpi', needKpi, wrap(async (req, res) => {
     crm: A.crm_dashboard ? '../crm/?v=dashboard' : null, ticket: A.ticket ? `${home}/sso/ticket` : null };
   res.set('Cache-Control', 'no-store').json(out);
 }));
-app.get('/api/kpi/stato', needKpi, (req, res) => res.json({ sedi: req.me.kpi.sedi, admin: req.me.kpi.admin, oggi: oggi(), home: accessi.publicUrl(), nome: req.me.nome }));
+// benchmark (li decide l'amministratore): verde se il valore è uguale o migliore, rosso se è peggiore.
+// Per i costi «migliore» vuol dire più basso. Percentuali in %, ticket medio in €. Vuoto = nessun colore.
+const BENCH_K = ['prod', 'ticket', 'conc', 'margine', 'medici', 'personale', 'laboratorio', 'materiale'];
+async function benchmark() {
+  await db.q('create table if not exists kpi_benchmark (k text primary key, v numeric, da text not null default \'\', quando timestamptz not null default now())');
+  const { rows } = await db.q('select k, v::float8 as v from kpi_benchmark');
+  const b = { prod: 85 }; for (const r of rows) if (BENCH_K.includes(r.k)) b[r.k] = r.v; return b;
+}
+app.get('/api/kpi/stato', needKpi, wrap(async (req, res) => res.json({ sedi: req.me.kpi.sedi, admin: req.me.kpi.admin, oggi: oggi(), home: accessi.publicUrl(), nome: req.me.nome, bench: await benchmark() })));
+app.post('/api/kpi/benchmark', needKpi, wrap(async (req, res) => {
+  if (!req.me.kpi.admin) return bad(res, 403, 'Solo l\'amministratore cambia i benchmark.');
+  await benchmark();
+  for (const k of BENCH_K) {
+    if (!(k in (req.body || {}))) continue;
+    const raw = String(req.body[k] ?? '').replace(',', '.').trim(), v = raw === '' ? null : Number(raw);
+    if (v != null && !(isFinite(v) && v >= -1000 && v <= 1e7)) return bad(res, 400, 'Valore non valido.');
+    await db.q(`insert into kpi_benchmark (k, v, da) values ($1, $2, $3) on conflict (k) do update set v = excluded.v, da = excluded.da, quando = now()`, [k, v, req.me.nome || '']);
+  }
+  log('kpi_benchmark', '', req.me.nome || '', null, req.body);
+  res.json({ bench: await benchmark() });
+}));
 /* ---------- pagine ---------- */
 app.get('/kpi', (req, res) => {
   res.set('Cache-Control', 'no-store');
