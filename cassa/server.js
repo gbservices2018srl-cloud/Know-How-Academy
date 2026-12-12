@@ -626,9 +626,11 @@ app.get('/api/kpi', needKpi, wrap(async (req, res) => {
     return o;
   };
   Object.assign(out, calcola(una ? [una] : tutte, !una && P.admin));
-  // liquidità: solo nel totale dell'azienda (amministratore, tutte le sedi): saldo dei conti dell'ultimo mese compilato del periodo
+  // liquidità: solo nel totale dell'azienda (amministratore, tutte le sedi): saldo dei conti dell'ultimo mese compilato
+  // fino alla fine del periodo (es. dicembre non ancora compilato → saldo di novembre)
   if (!una && P.admin && K && Array.isArray(K.liquidita)) {
-    const m = [...K.liquidita.keys()].filter(i => K.liquidita[i] != null && nelPeriodo(i + 1)).pop();
+    const fine = mesi.length ? Math.max(...mesi) : 12;
+    const m = [...K.liquidita.keys()].filter(i => K.liquidita[i] != null && i + 1 <= fine).pop();
     out.liquidita = m == null ? { val: null } : { val: K.liquidita[m], mese: m + 1 };
   }
   // tabella in fondo: ogni sede con i suoi KPI (solo quando si guardano tutte le sedi)
