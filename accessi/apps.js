@@ -36,9 +36,9 @@ module.exports = require('../lib/suite').filtraApps([
       { key: 'operatore', label: 'Operatore (vede la sua sede)', ente: 'sedi', enteLabel: 'Quale sede', multi: true },
     ],
     desc: 'Produzione del mese di ogni sede, Pending, Rifacimenti e Prestazioni analitiche, presi da soli da AlfaDocs.' },
-  // KPI di studio: cruscotto con i numeri principali delle altre app (per mese o anno, per sede o azienda);
+  // Controllo di gestione: cruscotto con i numeri principali delle altre app (per mese o anno, per sede o azienda);
   // ogni riquadro apre la sezione da cui arriva, solo se la persona è abilitata a quella sezione
-  { key: 'kpi', name: 'KPI di studio', url: 'https://appgestione.it/cassa/kpi', color: 'teal',
+  { key: 'kpi', name: 'Controllo di gestione', url: 'https://appgestione.it/cassa/kpi', color: 'teal',
     enti: 'sedi',
     livelli: [
       { key: 'admin', label: 'Amministratore (tutte le sedi e tutta l\'azienda)', role: 'admin' },

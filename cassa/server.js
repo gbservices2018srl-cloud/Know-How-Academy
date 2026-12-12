@@ -577,7 +577,7 @@ app.get('/api/orebuca', needProd, wrap(async (req, res) => {
 // Pending: Gestione Receptionist (a oggi, senza gli esclusi). Rifacimenti: Gestione Receptionist.
 // Ticket medio e % concretizzazione: CRM (stesse regole della Dashboard dati). Ticket attivati e costi: Ticket assistenza.
 const crmDb = require('../crm/lib/db');
-const needKpi = (req, res, next) => req.me?.kpi ? next() : bad(res, req.me ? 403 : 401, req.me ? 'Non sei abilitato a KPI di studio.' : 'Accesso richiesto');
+const needKpi = (req, res, next) => req.me?.kpi ? next() : bad(res, req.me ? 403 : 401, req.me ? 'Non sei abilitato a Controllo di gestione.' : 'Accesso richiesto');
 const kpiCache = new Map();
 async function inCache(k, fn) { const c = kpiCache.get(k); if (c && Date.now() - c.t < 120000) return c.v; const v = await fn(); kpiCache.set(k, { t: Date.now(), v }); return v; }
 app.get('/api/kpi', needKpi, wrap(async (req, res) => {
