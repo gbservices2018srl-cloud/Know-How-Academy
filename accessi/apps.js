@@ -13,7 +13,7 @@ module.exports = require('../lib/suite').filtraApps([
     desc: 'Gestione finanziaria, bilancio, raffronto dei prezzi tra listini e fatture dei fornitori e compensi dei medici.' },
   { key: 'finanza', name: 'Gestione finanziaria', url: 'https://finanza.appgestione.it', color: 'teal', dentro: 'controllo',
     desc: 'Andamento economico e dati finanziari del gruppo.' },
-  { key: 'bilancio', name: 'Pannello di controllo · Bilancio', url: 'https://finanza.appgestione.it/bilancio', color: 'purple', dentro: 'controllo',
+  { key: 'bilancio', name: 'Controllo di gestione · Bilancio', url: 'https://finanza.appgestione.it/bilancio', color: 'purple', dentro: 'controllo',
     desc: 'Dal bilancio a 4 sezioni: budget, consuntivo, scostamenti, costi fissi e variabili, break even, EBITDA e utile.' },
   // Gestione Receptionist: Gestione Cassa UL e Produzione di UL (stessa app, su appgestione.it/cassa/)
   { key: 'rec', name: 'Gestione Receptionist', url: 'https://appgestione.it/c/rec', color: 'teal', virtuale: true,

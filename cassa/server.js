@@ -626,6 +626,11 @@ app.get('/api/kpi', needKpi, wrap(async (req, res) => {
     return o;
   };
   Object.assign(out, calcola(una ? [una] : tutte, !una && P.admin));
+  // benchmark dal Budget della Gestione finanziaria (in %; ticket medio in €): della sede scelta o di tutta l'azienda
+  const inPct = b => b && { margine: b.margine * 100, medici: b.medici * 100, laboratorio: b.laboratorio * 100, materiale: b.materiale * 100, personale: b.personale * 100,
+    ticket: b.ticket || null, conc: b.conc != null ? b.conc * 100 : null };
+  const budSede = s => { const f = K?.budget && sedeFin(K, s.nome); return f ? inPct(K.budget.sedi?.[f.id]) : null; };
+  out.budget = una ? budSede(una) : inPct(K?.budget?.tot);
   // liquidità: solo nel totale dell'azienda (amministratore, tutte le sedi): saldo dei conti dell'ultimo mese compilato
   // fino alla fine del periodo (es. dicembre non ancora compilato → saldo di novembre)
   if (!una && P.admin && K && Array.isArray(K.liquidita)) {
@@ -634,7 +639,7 @@ app.get('/api/kpi', needKpi, wrap(async (req, res) => {
     out.liquidita = m == null ? { val: null } : { val: K.liquidita[m], mese: m + 1 };
   }
   // tabella in fondo: ogni sede con i suoi KPI (solo quando si guardano tutte le sedi)
-  if (!una && tutte.length > 1) out.perSede = tutte.map(s => ({ id: s.id, nome: s.nome, ...calcola([s], false) }));
+  if (!una && tutte.length > 1) out.perSede = tutte.map(s => ({ id: s.id, nome: s.nome, ...calcola([s], false), budget: budSede(s) }));
   // dove porta ogni riquadro: si apre solo se la persona è abilitata a quella sezione
   const A = req.me.apps || {}, home = accessi.publicUrl();
   out.link = { finanza: A.finanza ? 'https://finanza.appgestione.it' : null, produzione: req.me.prod ? './?v=produzione' : null,
@@ -644,11 +649,13 @@ app.get('/api/kpi', needKpi, wrap(async (req, res) => {
 }));
 // benchmark (li decide l'amministratore): verde se il valore è uguale o migliore, rosso se è peggiore.
 // Per i costi «migliore» vuol dire più basso. Percentuali in %, ticket medio in €. Vuoto = nessun colore.
+// (prima si usano i valori del Budget della Gestione finanziaria, vedi /api/kpi; qui quelli scritti a mano che li sostituiscono)
 const BENCH_K = ['prod', 'ticket', 'conc', 'margine', 'medici', 'personale', 'laboratorio', 'materiale'];
 async function benchmark() {
   await db.q('create table if not exists kpi_benchmark (k text primary key, v numeric, da text not null default \'\', quando timestamptz not null default now())');
   const { rows } = await db.q('select k, v::float8 as v from kpi_benchmark');
-  const b = { prod: 85 }; for (const r of rows) if (BENCH_K.includes(r.k)) b[r.k] = r.v; return b;
+  // valori scritti a mano nel Pannello: vincono sul Budget (vuoto = si usa il Budget). La % di produzione non è nel Budget: 85% se non scritta.
+  const b = { prod: 85 }; for (const r of rows) if (BENCH_K.includes(r.k) && r.v != null) b[r.k] = r.v; return b;
 }
 app.get('/api/kpi/stato', needKpi, wrap(async (req, res) => res.json({ sedi: req.me.kpi.sedi, admin: req.me.kpi.admin, oggi: oggi(), home: accessi.publicUrl(), nome: req.me.nome, bench: await benchmark() })));
 app.post('/api/kpi/benchmark', needKpi, wrap(async (req, res) => {

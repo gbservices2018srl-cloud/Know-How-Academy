@@ -125,8 +125,10 @@ let ST; const SEL = new Set();
 // benchmark: verde se uguale o migliore, rosso se peggiore (per i costi migliore = più basso)
 const BENCH = [['prod', '% produzione sul fatturato', '%', 1], ['ticket', 'Ticket medio di vendita', '€', 1], ['conc', '% concretizzazione', '%', 1], ['margine', 'Margine', '%', 1],
   ['medici', 'Costo medici', '%', -1], ['personale', 'Costo personale (lordo)', '%', -1], ['laboratorio', 'Costo laboratorio', '%', -1], ['materiale', 'Materiale di consumo', '%', -1]];
-const giud = (k, v) => { const b = ST?.bench?.[k], d = BENCH.find(x => x[0] === k); if (b == null || v == null || !isFinite(v)) return ''; const x = d[2] === '%' ? v * 100 : v; return (d[3] > 0 ? x >= b : x <= b) ? 'vok' : 'vko'; };
-const colore = (k, v, testo) => { const c = giud(k, v); return c ? `<span class="${c}">${testo}</span>` : testo; };
+// riferimento: valore scritto a mano nel Pannello, altrimenti quello del Budget (della sede o dell'azienda)
+let BUD = null, ULT = null;
+const giud = (k, v, B = BUD) => { const b = ST?.bench?.[k] ?? B?.[k] ?? null, d = BENCH.find(x => x[0] === k); if (b == null || v == null || !isFinite(v)) return ''; const x = d[2] === '%' ? v * 100 : v; return (d[3] > 0 ? x >= b : x <= b) ? 'vok' : 'vko'; };
+const colore = (k, v, testo, B) => { const c = giud(k, v, B); return c ? `<span class="${c}">${testo}</span>` : testo; };
 const tile = (l, v, d, link, dove) => link
   ? `<a class="k" href="${esc(link)}"><span class="l">${esc(l)}</span><span class="v">${v}</span><span class="d">${d}</span><span class="go">Apri ${esc(dove)} →</span></a>`
   : `<div class="k no" title="Non sei abilitato a ${esc(dove)}"><span class="l">${esc(l)}<span aria-label="Non autorizzato">🔒</span></span><span class="v">${v}</span><span class="d">${d}</span><span class="go">Dettaglio non autorizzato</span></div>`;
@@ -135,20 +137,22 @@ function tabellaSedi(K) {
   if (!K.perSede?.length) return '';
   const p = (v, b) => v != null && b ? pct(v / b) : '—';
   const R = K.perSede.slice().sort((a, b) => (b.fin?.fatturato || 0) - (a.fin?.fatturato || 0));
-  const pc = (k, v, b) => v != null && b ? colore(k, v / b, pct(v / b)) : '—';
+  let RB = null; // budget della sede della riga
+  const pc = (k, v, b) => v != null && b ? colore(k, v / b, pct(v / b), RB) : '—';
+  const col = (k, v, t) => colore(k, v, t, RB);
   const C = [['Fatturato', r => eur(r.fin?.fatturato)], ['Produzione', r => eur(r.fin?.produzione)], ['% prod.', r => pc('prod', r.fin?.produzione, r.fin?.fatturato)],
-    ['Pending', r => eur(r.pending)], ['Ticket medio', r => colore('ticket', r.crm?.ticket, eur(r.crm?.ticket))], ['% concr.', r => colore('conc', r.crm?.perc, pct(r.crm?.perc))],
-    ['Margine', r => r.fin && r.fin.fatturato ? colore('margine', (r.fin.fatturato - r.fin.costi) / r.fin.fatturato, pct((r.fin.fatturato - r.fin.costi) / r.fin.fatturato)) : '—'], ['Costi', r => eur(r.fin?.costi)],
+    ['Pending', r => eur(r.pending)], ['Ticket medio', r => col('ticket', r.crm?.ticket, eur(r.crm?.ticket))], ['% concr.', r => col('conc', r.crm?.perc, pct(r.crm?.perc))],
+    ['Margine', r => r.fin && r.fin.fatturato ? col('margine', (r.fin.fatturato - r.fin.costi) / r.fin.fatturato, pct((r.fin.fatturato - r.fin.costi) / r.fin.fatturato)) : '—'], ['Costi', r => eur(r.fin?.costi)],
     ['Fissi', r => eur(r.fin?.fissi)], ['Variabili', r => eur(r.fin?.variabili)], ['Ticket', r => r.ticket ? r.ticket.n : '—'], ['Costo ticket', r => eur(r.ticket?.costo)],
     ['Rifac.', r => r.rifacimenti ?? '—'], ['Medici', r => pc('medici', r.fin?.medici, r.fin?.fatturato)], ['Personale', r => pc('personale', r.fin?.personale, r.fin?.fatturato)],
     ['Laboratorio', r => pc('laboratorio', r.fin?.laboratorio, r.fin?.fatturato)], ['Materiale', r => pc('materiale', r.fin?.materiale, r.fin?.fatturato)]];
   return `<div class="tsede"><h3>Tutte le sedi</h3><div class="sc"><table><thead><tr><th>Sede</th>${C.map(([n]) => `<th>${esc(n)}</th>`).join('')}</tr></thead>
-    <tbody>${R.map(r => `<tr><td><button data-vsede="${esc(r.id)}">${esc(r.nome)}</button></td>${C.map(([, f]) => `<td>${f(r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
+    <tbody>${R.map(r => { RB = r.budget; return `<tr><td><button data-vsede="${esc(r.id)}">${esc(r.nome)}</button></td>${C.map(([, f]) => `<td>${f(r)}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div></div>`;
 }
 function pannelloBench(aperto) {
   const box = $('#bpan'); if (!aperto) { box.innerHTML = ''; return; }
-  box.innerHTML = `<div class="bpan"><b>Benchmark</b> <span class="muted" style="font-size:13.5px;color:var(--muted)">· verde se uguale o migliore, rosso se peggiore. Per i costi è migliore un valore più basso. Vuoto = nessun colore.</span>
-    <div class="bg">${BENCH.map(([k, n, u, dir]) => `<label>${esc(n)} (${u}, ${dir > 0 ? 'almeno' : 'al massimo'})<input inputmode="decimal" data-bk="${k}" value="${ST.bench[k] ?? ''}"></label>`).join('')}</div>
+  box.innerHTML = `<div class="bpan"><b>Benchmark</b> <span class="muted" style="font-size:13.5px;color:var(--muted)">· presi dal Budget della Gestione finanziaria (in grigio, ${ULT?.sede === 'tutte' ? 'di tutta l\'azienda' : 'della sede scelta'}); quelli scritti qui li sostituiscono per tutte le sedi. Vuoto = Budget. Verde se uguale o migliore, rosso se peggiore; per i costi è migliore un valore più basso.</span>
+    <div class="bg">${BENCH.map(([k, n, u, dir]) => `<label>${esc(n)} (${u}, ${dir > 0 ? 'almeno' : 'al massimo'})<input inputmode="decimal" data-bk="${k}" value="${k === 'prod' || ST.bench[k] == null ? (k === 'prod' ? ST.bench.prod ?? '' : '') : ST.bench[k]}" placeholder="${BUD?.[k] != null ? 'Budget: ' + Number(BUD[k]).toLocaleString('it-IT', { maximumFractionDigits: k === 'ticket' ? 0 : 1 }) : 'non nel Budget'}"></label>`).join('')}</div>
     <button class="bbtn" id="bsave" type="button" style="background:var(--accent);color:#fff;border-color:var(--accent)">Salva</button> <button class="bbtn" id="bchiudi" type="button">Chiudi</button> <span id="bmsg" style="font-size:14px"></span></div>`;
   $('#bchiudi').onclick = () => pannelloBench(false);
   $('#bsave').onclick = async () => {
@@ -162,6 +166,7 @@ async function carica() {
   const anno = ST.anno, sede = $('#sede').value, mesi = [...SEL].sort((a, b) => a - b);
   $('#out').innerHTML = '<div class="empty">Caricamento…</div>';
   let K; try { K = await api(`api/kpi?anno=${anno}&mesi=${mesi.join(',')}&sede=${encodeURIComponent(sede)}`); } catch (e) { $('#out').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  BUD = K.budget || null; ULT = K;
   const f = K.fin, L = K.link, fat = f?.fatturato || 0, su = v => f && fat ? v / fat : null;
   const quando = !mesi.length ? "Nell'anno" : mesi.length === 1 ? 'Nel mese' : `In ${mesi.length} mesi`;
   const big = [
@@ -174,7 +179,7 @@ async function carica() {
   const small = [
     tile('Ticket medio di vendita', colore('ticket', K.crm?.ticket, eur(K.crm?.ticket)), K.crm ? `${K.crm.accettati} preventivi accettati` : '&nbsp;', L.crm, 'CRM'),
     tile('% concretizzazione', colore('conc', K.crm?.perc, pct(K.crm?.perc)), K.crm ? `${K.crm.accettati} su ${K.crm.presentati} presentati` : '&nbsp;', L.crm, 'CRM'),
-    tile('Margine', ST.bench?.margine != null ? colore('margine', marg, pct(marg)) : `<span style="color:${marg == null ? 'inherit' : marg >= 0 ? 'var(--ok)' : 'var(--danger)'}">${pct(marg)}</span>`, f ? `${eur(fat - f.costi)} dopo tutti i costi` : '&nbsp;', L.finanza, 'Gestione finanziaria'),
+    tile('Margine', (ST.bench?.margine ?? BUD?.margine) != null ? colore('margine', marg, pct(marg)) : `<span style="color:${marg == null ? 'inherit' : marg >= 0 ? 'var(--ok)' : 'var(--danger)'}">${pct(marg)}</span>`, f ? `${eur(fat - f.costi)} dopo tutti i costi` : '&nbsp;', L.finanza, 'Gestione finanziaria'),
     tile('Costi totali', f ? eur(f.costi) : '—', f ? `Fissi ${eur(f.fissi)} · Variabili ${eur(f.variabili)}` : '&nbsp;', L.finanza, 'Gestione finanziaria'),
     tile('Ticket attivati', K.ticket ? K.ticket.n : '—', K.ticket ? `Costo di gestione ${eur(K.ticket.costo)}` : '&nbsp;', L.ticket, 'Ticket assistenza'),
     tile('Rifacimenti', K.rifacimenti ?? '—', quando, L.rifacimenti, 'Rifacimenti'),
