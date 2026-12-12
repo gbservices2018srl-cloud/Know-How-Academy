@@ -560,13 +560,15 @@ const BUCA = require('../suite/ore-buca');
 app.get('/api/orebuca', needProd, wrap(async (req, res) => {
   const sedi = req.me.prod.sedi, ora = oggi(), d0 = new Date(ora + 'T12:00:00Z'); d0.setUTCDate(d0.getUTCDate() - 1);
   const ieri = d0.toISOString().slice(0, 10), giorno = x => /^\d{4}-\d{2}-\d{2}$/.test(x || '') ? x : null;
-  let da = giorno(req.query.da) || `${ora.slice(0, 4)}-01-01`, a = giorno(req.query.a) || ieri;
-  if (da < '2026-01-01') da = '2026-01-01'; if (a > ieri) a = ieri; if (a < da) a = da;
+  // si parte dal primo giorno in cui AlfaDocs ha gli spazi liberi (per le sedi di questa persona)
+  const ini = (await BUCA.inizi()).filter(r => finanza.trova(sedi, r.sede)).map(r => r.da).sort(), min = ini[0] || `${ora.slice(0, 4)}-01-01`;
+  let da = giorno(req.query.da) || (min > `${ora.slice(0, 4)}-01-01` ? min : `${ora.slice(0, 4)}-01-01`), a = giorno(req.query.a) || ieri;
+  if (da < min) da = min; if (a > ieri) a = ieri; if (a < da) a = da;
   const sediAD = require('../lib/alfadocs').chiavi().filter(k => finanza.trova(sedi, k));
   const { tot, mesi } = await BUCA.periodo(da, a), id = n => finanza.trova(sedi, n)?.id;
   const fatti = await BUCA.fatti();
   let mancano = 0; for (let m = '2026-01'; m < ora.slice(0, 7); m = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 1)).toISOString().slice(0, 7)) for (const k of sediAD) if (!fatti.has(`${k}|${m}`)) mancano++;
-  res.set('Cache-Control', 'no-store').json({ da, a, min: '2026-01-01', max: ieri, mancano, sedi: sedi.filter(s => sediAD.some(k => finanza.trova([s], k))),
+  res.set('Cache-Control', 'no-store').json({ da, a, min, max: ieri, mancano, sedi: sedi.filter(s => sediAD.some(k => finanza.trova([s], k))),
     righe: tot.filter(r => id(r.sede)).map(r => ({ s: id(r.sede), op: r.operatore, giorni: r.giorni, liberi: r.liberi, lavorate: r.lavorate, assenti: r.assenti, disdette: r.disdette })),
     mesi: mesi.filter(r => id(r.sede)).map(r => ({ s: id(r.sede), mese: r.mese, liberi: r.liberi, lavorate: r.lavorate, assenti: r.assenti, disdette: r.disdette })) });
 }));

@@ -724,7 +724,7 @@ async function vOreBuca() {
   // scorciatoie per il periodo
   const ieri = d.max, y = ieri.slice(0, 4), mOra = ieri.slice(0, 7), fineM = m => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).toISOString().slice(0, 10);
   const prec = new Date(Date.UTC(+mOra.slice(0, 4), +mOra.slice(5, 7) - 2, 1)).toISOString().slice(0, 7);
-  const SC = [['Questo mese', `${mOra}-01`, ieri], ['Mese scorso', `${prec}-01`, fineM(prec)], [`Anno ${y}`, `${y}-01-01`, ieri]].filter(([, a]) => a >= d.min);
+  const SC = [['Questo mese', `${mOra}-01`, ieri], ['Mese scorso', `${prec}-01`, fineM(prec)], [`Anno ${y}`, `${y}-01-01`, ieri]].map(([n, a, b]) => [n, a < d.min ? d.min : a, b]).filter(([, a, b]) => b >= a);
   const fmtG = g => g.split('-').reverse().join('/');
   $('#main').innerHTML = `
   <div class="head"><div><h2 class="view">Ore buca</h2><p>Spazi vuoti in agenda e pazienti assenti, sul totale delle ore aperte. Da AlfaDocs, agende di medici e igienisti.</p></div></div>
@@ -747,7 +747,7 @@ async function vOreBuca() {
   <div class="card pad" style="margin-top:14px"><b>${tutte ? 'Per sede' : 'Per medico'}</b>
     ${gruppi.length ? `<div class="tw"><table class="t"><thead><tr><th>${tutte ? 'Sede' : 'Medico'}</th><th class="n">Ore aperte</th><th class="n">Ore buca</th><th class="n">%</th></tr></thead><tbody>
       ${gruppi.map(([n, t, sid]) => `<tr>${tutte ? `<td><button class="lnk" data-obsede="${esc(sid)}">${esc(n)}</button></td>` : `<td>${esc(n)}</td>`}<td class="n">${ore(t.aperte)}</td><td class="n">${ore(t.buca)}</td><td class="n"><b>${pc(t)}</b></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nessun dato nel periodo.</p>'}</div>
-  <p class="muted" style="font-size:13px;margin-top:10px">Contano solo i giorni in cui il medico ha appuntamenti in sede, fino a ieri. Non contano le agende di Direzione, RAP e Rec, né i blocchi senza paziente.</p>`;
+  <p class="muted" style="font-size:13px;margin-top:10px">Dati dal ${fmtG(d.min)}: per i giorni prima AlfaDocs non ha gli spazi liberi delle agende. Contano solo i giorni in cui il medico ha appuntamenti in sede, fino a ieri. Non contano le agende di Direzione, RAP e Rec, né i blocchi senza paziente.</p>`;
   const M = $('#main');
   M.querySelectorAll('[data-obsede]').forEach(b => b.onclick = () => { OB.sede = b.dataset.obsede; vOreBuca(); });
   M.querySelectorAll('[data-obda]').forEach(b => b.onclick = () => { OB.da = b.dataset.obda; OB.a = b.dataset.oba; vOreBuca(); });

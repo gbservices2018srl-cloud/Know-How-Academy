@@ -26,13 +26,18 @@ async function salva(sede, da, fino, righe) {
   await q(`insert into suite.ore_buca_letti (slug, sede, mese, fino) values ($1,$2,$3,$4) on conflict (slug, sede, mese) do update set fino = excluded.fino, fatto = now()`, [SLUG, sede, da.slice(0, 7), fino]);
 }
 async function fatti() { await migrate(); return new Set((await q('select sede, mese from suite.ore_buca_letti where slug = $1', [SLUG])).rows.map(r => `${r.sede}|${r.mese}`)); }
+// AlfaDocs dà gli spazi liberi solo da una certa data in poi (nel 2026: dalla fine di settembre). Per ogni sede si conta solo
+// dal primo giorno con spazi liberi: prima non si sa quante ore erano aperte e la % sarebbe falsa.
+const INIZIO = `with inizio as (select sede, min(giorno) as da from suite.ore_buca_giorni where slug = $1 and liberi > 0 group by 1)`;
+async function inizi() { await migrate(); return (await q(`${INIZIO} select sede, to_char(da, 'YYYY-MM-DD') as da from inizio`, [SLUG])).rows; }
 // somme per sede e operatore tra due giorni (compresi), più il totale per mese per il grafico
 async function periodo(da, a) {
   await migrate();
-  const tot = (await q(`select sede, operatore, count(*)::int as giorni, sum(liberi)::int as liberi, sum(lavorate)::int as lavorate, sum(assenti)::int as assenti, sum(disdette)::int as disdette
-    from suite.ore_buca_giorni where slug = $1 and giorno between $2 and $3 and (liberi + lavorate + assenti) > 0 group by 1, 2`, [SLUG, da, a])).rows;
-  const mesi = (await q(`select sede, to_char(giorno, 'YYYY-MM') as mese, sum(liberi)::int as liberi, sum(lavorate)::int as lavorate, sum(assenti)::int as assenti, sum(disdette)::int as disdette
-    from suite.ore_buca_giorni where slug = $1 and giorno between $2 and $3 group by 1, 2`, [SLUG, da, a])).rows;
+  const dove = `from suite.ore_buca_giorni g join inizio i on i.sede = g.sede where g.slug = $1 and g.giorno between $2 and $3 and g.giorno >= i.da`;
+  const tot = (await q(`${INIZIO} select g.sede, g.operatore, count(*)::int as giorni, sum(liberi)::int as liberi, sum(lavorate)::int as lavorate, sum(assenti)::int as assenti, sum(disdette)::int as disdette
+    ${dove} and (liberi + lavorate + assenti) > 0 group by 1, 2`, [SLUG, da, a])).rows;
+  const mesi = (await q(`${INIZIO} select g.sede, to_char(g.giorno, 'YYYY-MM') as mese, sum(liberi)::int as liberi, sum(lavorate)::int as lavorate, sum(assenti)::int as assenti, sum(disdette)::int as disdette
+    ${dove} group by 1, 2`, [SLUG, da, a])).rows;
   return { tot, mesi };
 }
-module.exports = { migrate, salva, fatti, periodo };
+module.exports = { migrate, salva, fatti, periodo, inizi };
