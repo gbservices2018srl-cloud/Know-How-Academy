@@ -267,6 +267,9 @@ footer{max-width:1000px;margin:0 auto;padding:0 16px 30px;font-size:12.5px;color
   .stampa-testa span{font-size:10px;color:#5E6B6C}
   @page{margin:12mm 14mm 14mm}
   .stampa-wrap.senza-testa>thead{display:none!important}
+  /* in stampa niente titolo: né categoria, né titolo, né «Aggiornato il», né il titolo nell'intestazione (resta solo il logo) */
+  .doc>.meta,.doc>h1,.doc>.bar,.stampa-testa span{display:none!important}
+  .stampa-testa{justify-content:flex-start!important}
   .pages .docx-wrapper{gap:0!important}
   .pages section.docx{box-shadow:none!important;break-after:page;page-break-after:always}
   .pages section.docx:last-child{break-after:auto;page-break-after:auto}
