@@ -612,10 +612,11 @@ async function vProduzione() {
     <div class="tw"><table class="t fix"><thead><tr><th>Sede</th>${MESI_C.map(m => `<th class="n">${m}</th>`).join('')}<th class="n">Totale</th><th class="n">% sul fatturato</th></tr></thead>
     <tbody>${d.sedi.map(s => { let tot = 0, totF = 0; const F = (d.fatturato || {})[s.id] || [];
       const cells = MESI_C.map((_, i) => { const c = cella(s.id, i + 1); if (!c || c.stato !== 'approvata') return '<td class="n muted">—</td>';
-        tot += c.valore; const f = Number(F[i]) || 0; totF += f;
+        // % sul fatturato del mese PRIMA (gennaio: dicembre dell'anno prima)
+        tot += c.valore; const f = i > 0 ? Number(F[i - 1]) || 0 : Number((d.fatturatoDicPrec || {})[s.id]) || 0; totF += f;
         return `<td class="n">${fE(c.valore).replace(',00 €', ' €')}</td>`; }).join('');
       return `<tr><td><b>${esc(s.nome)}</b></td>${cells}<td class="n"><b>${fE(tot)}</b></td><td class="n">${totF > 0 ? `<button type="button" class="pctBig ${pctCls(tot / totF)}" data-ppend="${esc(s.id)}" title="Vai al Pending di ${esc(s.nome)}" style="border:0;cursor:pointer;font:inherit">${pctTxt(tot / totF)}</button>` : '<span class="muted">—</span>'}</td></tr>`; }).join('')}</tbody></table></div>
-    <p class="muted" style="margin-top:8px;font-size:13px">Tocca la percentuale per vedere il Pending della sede. % sul fatturato = produzione ÷ fatturato netto dello stesso periodo. <b style="color:var(--ok)">Verde</b> dall'85% in su, <b style="color:var(--danger)">rosso</b> sotto.</p>
+    <p class="muted" style="margin-top:8px;font-size:13px">Tocca la percentuale per vedere il Pending della sede. % sul fatturato = produzione ÷ fatturato netto del mese prima (per gennaio, dicembre dell'anno prima). <b style="color:var(--ok)">Verde</b> dall'85% in su, <b style="color:var(--danger)">rosso</b> sotto.</p>
     <p class="muted" style="margin-top:10px;font-size:13px">Si aggiorna ogni notte con AlfaDocs. Serve anche alle classifiche delle REC.</p>
   </div>`;
   $('#main').querySelectorAll('[data-panno]').forEach(b => b.onclick = () => { P.anno = +b.dataset.panno; vProduzione(); });

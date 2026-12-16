@@ -147,7 +147,7 @@ function tabellaSedi(K) {
   let RB = null; // budget della sede della riga
   const pc = (k, v, b) => v != null && b ? colore(k, v / b, pct(v / b), RB) : '—';
   const col = (k, v, t) => colore(k, v, t, RB);
-  const C = [['Fatturato', r => eur(r.fin?.fatturato)], ['Produzione', r => eur(r.fin?.produzione)], ['% prod.', r => pc('prod', r.fin?.produzione, r.fin?.fatturato)],
+  const C = [['Fatturato', r => eur(r.fin?.fatturato)], ['Produzione', r => eur(r.fin?.produzione)], ['% prod.', r => pc('prod', r.fin?.produzione, r.fin?.fattPrima)],
     ['Pending', r => eur(r.pending)], ['Ticket medio', r => col('ticket', r.crm?.ticket, eur(r.crm?.ticket))], ['% concr.', r => col('conc', r.crm?.perc, pct(r.crm?.perc))],
     ['Margine', r => r.fin && baseDi(r.fin) ? col('margine', (baseDi(r.fin) - r.fin.costi) / baseDi(r.fin), pct((baseDi(r.fin) - r.fin.costi) / baseDi(r.fin))) : '—'], ['Costi', r => eur(r.fin?.costi)],
     ['Fissi', r => eur(r.fin?.fissi)], ['Variabili', r => eur(r.fin?.variabili)], ['Ticket', r => r.ticket ? r.ticket.n : '—'], ['Costo ticket', r => eur(r.ticket?.costo)],
@@ -178,7 +178,8 @@ async function carica() {
   const quando = !mesi.length ? "Nell'anno" : mesi.length === 1 ? 'Nel mese' : `In ${mesi.length} mesi`;
   const big = [
     tile('Fatturato', f ? eur(fat) : '—', 'Dal Consuntivo', L.finanza, 'Gestione finanziaria'),
-    tile('Produzione', f ? eur(f.produzione) : '—', f && fat ? `<span class="pill ${giud('prod', f.produzione / fat) === 'vko' ? 'ko' : giud('prod', f.produzione / fat) ? 'ok' : ''}">${pct(f.produzione / fat)}</span> sul fatturato` : '&nbsp;', L.produzione, 'Produzione di UL'),
+    // % produzione = produzione dei mesi scelti ÷ fatturato dei mesi prima (gennaio: dicembre dell'anno prima)
+    tile('Produzione', f ? eur(f.produzione) : '—', f && f.fattPrima ? `<span class="pill ${giud('prod', f.produzione / f.fattPrima) === 'vko' ? 'ko' : giud('prod', f.produzione / f.fattPrima) ? 'ok' : ''}">${pct(f.produzione / f.fattPrima)}</span> sul fatturato del mese prima` : '&nbsp;', L.produzione, 'Produzione di UL'),
     tile('Pending totale', eur(K.pending), 'A oggi', L.pending, 'Pending'),
     ...(K.liquidita ? [tile('Liquidità aziendale totale', eur(K.liquidita.val), K.liquidita.mese ? `Saldo dei conti a ${MESI[K.liquidita.mese - 1].toLowerCase()} ${ST.anno}` : 'Saldi dei conti non compilati nel periodo', L.finanza, 'Gestione finanziaria')] : []),
   ];

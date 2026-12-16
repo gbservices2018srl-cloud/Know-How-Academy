@@ -433,14 +433,15 @@ app.get('/api/produzione', needProd, wrap(async (req, res) => {
   try { await allineaProduzione(anno); } catch (e) { console.warn('REC produzione (allineamento):', finanza.messaggio(e)); }
   const sedi = req.me.prod.sedi, ids = sedi.map(s => s.id);
   const { rows } = await db.q('select * from produzione where sede_id = any($1) and anno = $2 order by sede_nome, mese', [ids, anno]);
-  // fatturato del mese di ogni sede (Consuntivo), per la percentuale produzione / fatturato
-  const fatt = {};
+  // fatturato del mese di ogni sede (Consuntivo), per la percentuale produzione / fatturato del MESE PRIMA
+  // (gennaio: dicembre dell'anno prima, dalle Statistiche storiche)
+  const fatt = {}, fattPrec = {};
   try {
     const az = await finanza.aziendaToSmile();
     const cons = az && await finanza.chiama(`/api/_appgestione/consuntivo?azienda=${encodeURIComponent(az)}&anno=${anno}&mese=1`);
-    if (cons && cons.annoNelGestionale === anno) for (const s of sedi) { const f = sedeFin(cons, s.nome); if (Array.isArray(f?.fatturatoMesi)) fatt[s.id] = f.fatturatoMesi.map(v => Math.round(num(v) * 100) / 100); }
+    if (cons && cons.annoNelGestionale === anno) for (const s of sedi) { const f = sedeFin(cons, s.nome); if (Array.isArray(f?.fatturatoMesi)) fatt[s.id] = f.fatturatoMesi.map(v => Math.round(num(v) * 100) / 100); if (f?.fatturatoDicPrec != null) fattPrec[s.id] = num(f.fatturatoDicPrec); }
   } catch (e) { console.warn('REC produzione (fatturato):', finanza.messaggio(e)); }
-  res.json({ anno, sedi, righe: rows.map(formaP), fatturato: fatt, oggi: oggi() });
+  res.json({ anno, sedi, righe: rows.map(formaP), fatturato: fatt, fatturatoDicPrec: fattPrec, oggi: oggi() });
 }));
 /* ============ PENDING (da AlfaDocs: incassato − eseguito dei piani di cura, vedi suite/alfadocs-pending.js) ============ */
 const CAT_BASE = ['Generalistica', 'Implantologia', 'Ortodonzia', 'Igiene', 'Protesi generale', 'Protesi implantare'];
@@ -615,7 +616,11 @@ app.get('/api/kpi', needKpi, wrap(async (req, res) => {
     if (K) {
       const fin = intera ? K.sedi : [...new Map(sedi.map(s => sedeFin(K, s.nome)).filter(Boolean).map(f => [f.id, f])).values()];
       const t = { fatturato: 0, produzione: 0, costi: 0, fissi: 0, variabili: 0, medici: 0, laboratorio: 0, materiale: 0, personale: 0 };
-      for (const f of fin) f.mesi.forEach((x, i) => { if (nelPeriodo(i + 1)) for (const k in t) t[k] += num(x[k]); });
+      // fatturato del mese prima di ogni mese scelto (per la % di produzione: produzione del mese ÷ fatturato del mese prima)
+      let fattPrima = 0, primaOk = true;
+      for (const f of fin) f.mesi.forEach((x, i) => { if (!nelPeriodo(i + 1)) return; for (const k in t) t[k] += num(x[k]);
+        if (i > 0) fattPrima += num(f.mesi[i - 1].fatturato); else if (f.fattDicPrec != null) fattPrima += num(f.fattDicPrec); else if (num(x.produzione)) primaOk = false; });
+      t.fattPrima = primaOk ? fattPrima : null;
       o.fin = t;
     }
     o.pending = PEND ? PEND.filter(r => sedeAlfa(sedi, r.sede)).reduce((a, r) => a + r.euro, 0) : null;
