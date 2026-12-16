@@ -814,7 +814,7 @@ async function vRifacimenti() {
   const per = MESI_R.map((_, i) => L.filter(r => +r.data.slice(5, 7) === i + 1)), max = Math.max(...per.map(x => x.length), 1);
   const dataIt = x => x.split('-').reverse().join('/');
   const selMed = (r) => { const M = [...new Set([...(d.medici[r.s] || []), r.medico_orig].filter(Boolean))];
-    return `<select data-rorig="${esc(r.id)}" style="max-width:190px"><option value="">—</option>${M.map(m => `<option${m === r.medico_orig ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select>`; };
+    return `<select data-rorig="${esc(r.id)}" style="max-width:190px"><option value="">—</option>${M.map(m => `<option${m === r.medico_orig ? ' selected' : ''}>${esc(m)}</option>`).join('')}<option value="__altro">Altro medico (non più in azienda)…</option></select>`; };
   const riga = r => `<tr><td>${dataIt(r.data)}</td><td>${esc(r.paziente || '—')}</td>${tutte ? `<td>${esc(nomeS(r.s))}</td>` : ''}<td>${esc(r.medico || '—')}</td><td>${selMed(r)}</td><td>${esc(r.tipo)}</td><td><span class="rtag">${r.origine === 'alfadocs' ? 'AlfaDocs' : 'A mano'}</span>${d.admin ? ` <button class="btn small" data-rtogli="${esc(r.id)}" title="Togli (resta salvato)">Togli</button>` : ''}</td></tr>`;
   const testa = `<thead><tr><th>Data</th><th>Paziente</th>${tutte ? '<th>Sede</th>' : ''}<th>Medico che lo esegue</th><th>Medico del lavoro rifatto</th><th>Tipo</th><th></th></tr></thead>`;
   let det = '<p class="muted" style="margin:12px 0 0;font-size:13px">Tocca un mese per vedere i tipi di rifacimento.</p>';
@@ -843,7 +843,8 @@ async function vRifacimenti() {
       <label>Data<input id="rD" type="date" required value="${S.st.oggi}"></label>
       <label>Sede<select id="rS">${mieSedi.map(s => `<option value="${esc(s.id)}"${s.id === sedeForm ? ' selected' : ''}>${esc(s.nome)}</option>`).join('')}</select></label>
       <label>Medico che lo esegue<select id="rM"><option value="">—</option>${medForm(sedeForm)}</select></label>
-      <label>Medico del lavoro rifatto<select id="rO"><option value="">—</option>${medForm(sedeForm)}</select></label>
+      <label>Medico del lavoro rifatto<select id="rO"><option value="">—</option>${medForm(sedeForm)}<option value="__altro">Altro medico (non più in azienda)…</option></select>
+        <input id="rOx" maxlength="120" placeholder="Cognome del medico" hidden style="margin-top:6px"></label>
       <label>Tipo di rifacimento<select id="rT" required><option value="">Scegli…</option>${d.tipi.map(t => `<option>${esc(t)}</option>`).join('')}</select></label>
       <button class="btn primary" id="rAdd">Aggiungi</button>
     </form>
@@ -856,12 +857,17 @@ async function vRifacimenti() {
   M.querySelectorAll('[data-ranno]').forEach(b => b.onclick = () => { RF.anno = +b.dataset.ranno; RF.mese = null; RF.tipo = ''; vRifacimenti(); });
   M.querySelectorAll('[data-rmese]').forEach(b => b.onclick = () => { const m = +b.dataset.rmese; RF.mese = RF.mese === m ? null : m; RF.tipo = ''; vRifacimenti(); });
   M.querySelectorAll('[data-rtipo]').forEach(b => b.onclick = () => { RF.tipo = RF.tipo === b.dataset.rtipo ? '' : b.dataset.rtipo; vRifacimenti(); });
-  $('#rS').onchange = () => { const o = '<option value="">—</option>' + medForm($('#rS').value); $('#rM').innerHTML = o; $('#rO').innerHTML = o; };
+  $('#rS').onchange = () => { const o = '<option value="">—</option>' + medForm($('#rS').value); $('#rM').innerHTML = o; $('#rO').innerHTML = o + '<option value="__altro">Altro medico (non più in azienda)…</option>'; $('#rOx').hidden = true; };
+  // medico che non è più in azienda (e quindi non è nell'app): si scrive il cognome
+  $('#rO').onchange = () => { const altro = $('#rO').value === '__altro'; $('#rOx').hidden = !altro; if (altro) $('#rOx').focus(); };
   $('#rForm').onsubmit = async e => { e.preventDefault(); $('#rAdd').disabled = true;
-    try { await api('POST', 'api/rifacimenti', { paziente: $('#rP').value, data: $('#rD').value, sede: $('#rS').value, medico: $('#rM').value, medico_orig: $('#rO').value, tipo: $('#rT').value });
+    try { await api('POST', 'api/rifacimenti', { paziente: $('#rP').value, data: $('#rD').value, sede: $('#rS').value, medico: $('#rM').value, medico_orig: $('#rO').value === '__altro' ? $('#rOx').value.trim() : $('#rO').value, tipo: $('#rT').value });
       toast('Rifacimento aggiunto.'); RF.anno = +$('#rD').value.slice(0, 4); vRifacimenti(); }
     catch (x) { $('#rAdd').disabled = false; toast(x.message); } };
-  M.querySelectorAll('[data-rorig]').forEach(sel => sel.onchange = async () => { try { await api('PUT', 'api/rifacimenti/' + encodeURIComponent(sel.dataset.rorig), { medico_orig: sel.value }); toast('Salvato.'); } catch (x) { toast(x.message); } });
+  M.querySelectorAll('[data-rorig]').forEach(sel => sel.onchange = async () => {
+    let v = sel.value;
+    if (v === '__altro') { v = (prompt('Cognome del medico che non è più in azienda:') || '').trim().slice(0, 120); if (!v) { vRifacimenti(); return; } }
+    try { await api('PUT', 'api/rifacimenti/' + encodeURIComponent(sel.dataset.rorig), { medico_orig: v }); toast('Salvato.'); if (v !== sel.value) vRifacimenti(); } catch (x) { toast(x.message); } });
   M.querySelectorAll('[data-rtogli]').forEach(b => b.onclick = async () => { if (!confirm('Togliere questo rifacimento? Resta salvato ma non si vede più.')) return;
     try { await api('PUT', 'api/rifacimenti/' + encodeURIComponent(b.dataset.rtogli), { tolto: true }); vRifacimenti(); } catch (x) { toast(x.message); } });
 }
