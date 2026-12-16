@@ -468,7 +468,9 @@ app.get('/api/pending', needProd, wrap(async (req, res) => {
   for (const r of righe) {
     const z = `${r.sede}|${r.paziente}`; tutteK.add(z);
     const s = sedeDi(r.sede); if (!s) continue;
-    if (r.tipo === 'pending') { const k = `${s.id}|${r.paziente}|${r.categoria}`; (P[k] = P[k] || { s: s.id, z, x: esc.has(z), n: r.nome || 'Paziente senza nome', c: r.categoria, e: 0 }).e += r.euro; }
+    // esclusione: di tutto il paziente (chiave «sede|paziente») o solo di una branca (chiave «sede|paziente|categoria»)
+    if (r.tipo === 'pending') { const k = `${s.id}|${r.paziente}|${r.categoria}`, zc = `${z}|${r.categoria}`; tutteK.add(zc);
+      (P[k] = P[k] || { s: s.id, z, zc, x: esc.has(z) || esc.has(zc), xk: esc.has(z) ? z : zc, n: r.nome || 'Paziente senza nome', c: r.categoria, e: 0 }).e += r.euro; }
     else I.push({ s: s.id, z, x: esc.has(z), n: r.nome || 'Paziente senza nome', es: r.eseguito, inc: r.incassato, e: r.euro });
   }
   // esclusione di chi non ha più differenze in AlfaDocs: non serve più
@@ -597,10 +599,10 @@ app.get('/api/kpi', needKpi, wrap(async (req, res) => {
     if (!K || K.anno !== anno) { out.errori.push(`Nella Gestione finanziaria il Consuntivo aperto non è del ${anno}.`); K = null; } else out.voci = K.voci;
   } catch (e) { out.errori.push('Gestione finanziaria: ' + finanza.messaggio(e)); }
   try { // pending a oggi, senza i pazienti esclusi
-    const { rows } = await db.q(`select sede, paziente, euro::float8 as euro from suite.pending_righe where slug = 'tosmile' and tipo = 'pending' and abs(incassato - eseguito) > 5`);
+    const { rows } = await db.q(`select sede, paziente, categoria, euro::float8 as euro from suite.pending_righe where slug = 'tosmile' and tipo = 'pending' and abs(incassato - eseguito) > 5`);
     await db.q(`create table if not exists pending_esclusi (k text primary key, da text not null default '', quando timestamptz not null default now())`);
     const esc = new Set((await db.q('select k from pending_esclusi')).rows.map(r => r.k));
-    PEND = rows.filter(r => !esc.has(`${r.sede}|${r.paziente}`));
+    PEND = rows.filter(r => !esc.has(`${r.sede}|${r.paziente}`) && !esc.has(`${r.sede}|${r.paziente}|${r.categoria}`));
   } catch { /* resta vuoto */ }
   try { await RIF.migrate(); RIFR = (await db.q(`select sede, extract(month from data)::int as m from suite.rifacimenti where not tolto and extract(year from data) = $1`, [anno])).rows.filter(r => nelPeriodo(r.m)); } catch { /* resta vuoto */ }
   try { // CRM: ticket medio = incassato ÷ accettati; % concretizzazione = accettati ÷ presentati (senza i pagamenti dilazionati)

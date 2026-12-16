@@ -71,12 +71,26 @@ async function aggiornaSede(sede, cat, avanza) {
   const { rows: piani } = await q(`select piano, paziente, stato, listino, incassato::float8 as inc, eseguito::float8 as ese from suite.pending_piani
     where slug = $1 and sede = $2 and paziente <> '' and ((stato = 'accepted' and incassato - eseguito > $3) or (stato in ('accepted', 'closed') and eseguito - incassato > $3))`, [SLUG, sede, SOGLIA]);
   const righe = [], voci = [];   // voci = prestazioni ancora da fare dei piani in pending (scheda del paziente nell'app REC)
+  // prima si leggono le prestazioni da fare di tutti i piani in pending, poi si danno le categorie:
+  // una voce vecchia (nome non più nel listino) prende la branca di una voce dello STESSO paziente con una parola importante uguale
+  // (es. «Lembo …» vecchio → Chirurgia, se il paziente ha un «Lembo …» del listino nuovo): così non resta in «Voci vecchie» e conta una volta sola
+  const FARE = new Map();
+  for (const p of piani) if (p.inc - p.ese > SOGLIA) FARE.set(p.piano, await AD.daFareDelPiano(chiave, p.piano, B));
+  const GENERICHE = new Set(['elemento', 'elementi', 'arcata', 'arcate', 'superiore', 'inferiore', 'definitiva', 'definitivo', 'provvisoria', 'provvisorio', 'singolo', 'singola',
+    'dente', 'denti', 'completa', 'completo', 'parziale', 'compreso', 'compresa', 'esclusi', 'escluso', 'inclusi', 'incluso', 'seduta', 'sedute', 'quadrante', 'prestazione', 'terapia', 'trattamento']);
+  const paroleForti = v => CAT.norm(v).split(' ').filter(w => w.length >= 5 && !GENERICHE.has(w));
+  const branchePaz = new Map();   // paziente → parola → categoria (dalle sue voci già associate al listino)
+  for (const p of piani) for (const e of FARE.get(p.piano) || []) {
+    const c = cat(e.voce); if (c === CAT.VECCHIE || c === CAT.SENZA) continue;
+    const m = branchePaz.get(p.paziente) || new Map(); for (const w of paroleForti(e.voce)) if (!m.has(w)) m.set(w, c); branchePaz.set(p.paziente, m);
+  }
+  const catPaz = (paz, voce) => { const c = cat(voce); if (c !== CAT.VECCHIE) return c; const m = branchePaz.get(paz); if (m) for (const w of paroleForti(voce)) if (m.has(w)) return m.get(w); return c; };
   for (const p of piani) {
     const sedeR = poliL.has(p.listino) ? 'POLIMEDICA ' + sede : sede, diff = p.inc - p.ese;
     if (diff > SOGLIA) {
       // pending diviso fra le categorie delle prestazioni ancora da fare (in proporzione al loro valore)
-      const fare = await AD.daFareDelPiano(chiave, p.piano, B), quote = {};
-      for (const e of fare) { const c = sedeR !== sede ? 'Polispecialistica' : cat(e.voce); quote[c] = (quote[c] || 0) + e.valore; voci.push([sedeR, p.paziente, p.piano, e.voce, c, e.valore]); }
+      const fare = FARE.get(p.piano) || [], quote = {};
+      for (const e of fare) { const c = sedeR !== sede ? 'Polispecialistica' : catPaz(p.paziente, e.voce); quote[c] = (quote[c] || 0) + e.valore; voci.push([sedeR, p.paziente, p.piano, e.voce, c, e.valore]); }
       const tot = Object.values(quote).reduce((a, b) => a + b, 0);
       if (!tot) righe.push([sedeR, p.paziente, 'pending', sedeR !== sede ? 'Polispecialistica' : CAT.SENZA, r2(diff), p.ese, p.inc]);
       else for (const [c, v] of Object.entries(quote)) righe.push([sedeR, p.paziente, 'pending', c, r2(diff * v / tot), p.ese, p.inc]);

@@ -641,17 +641,18 @@ async function vPending() {
   const somme = cats.map(c => Pin.filter(r => r.c === c).reduce((a, r) => a + r.e, 0)), max = Math.max(...somme, 1), tot = somme.reduce((a, b) => a + b, 0);
   if (PD.cat && !cats.includes(PD.cat)) PD.cat = '';
   const eur0 = n => fE(n).replace(/,\d\d €$/, ' €');
-  const chk = r => `<input type="checkbox" data-pesc="${esc(r.z)}" ${r.x ? 'checked' : ''} aria-label="Escludi" style="width:20px;height:20px">`;
+  // la casella esclude il paziente solo dalla branca in cui si trova (chiave con la categoria); negli Esclusi e nel Da incassare vale la sua chiave
+  const chk = r => `<input type="checkbox" data-pesc="${esc(r.x ? (r.xk || r.z) : (r.zc || r.z))}" ${r.x ? 'checked' : ''} aria-label="Escludi" style="width:20px;height:20px">`;
   let lista = '';
   if (PD.cat) {
-    const per = {}; P.filter(r => r.c === PD.cat).forEach(r => { const k = r.z; (per[k] = per[k] || { n: r.n, s: r.s, z: r.z, x: r.x, e: 0 }).e += r.e; });
+    const per = {}; P.filter(r => r.c === PD.cat).forEach(r => { const k = r.z; (per[k] = per[k] || { n: r.n, s: r.s, z: r.z, zc: r.zc, x: r.x, xk: r.xk, e: 0 }).e += r.e; });
     const R = Object.values(per).sort((a, b) => (a.x - b.x) || (b.e - a.e));
     lista = `<div style="margin-top:16px"><h3 style="margin:0 0 6px">${esc(PD.cat)} · ${R.filter(r => !r.x).length} ${R.filter(r => !r.x).length === 1 ? 'paziente' : 'pazienti'}${R.some(r => r.x) ? ` <span class="muted" style="font-weight:400;font-size:13px">(+${R.filter(r => r.x).length} esclusi)</span>` : ''}</h3>
       <div class="tw"><table class="t"><thead><tr><th>Paziente</th>${tutte ? '<th>Sede</th>' : ''}<th class="n">Pending</th><th style="text-align:center">Escludi</th></tr></thead>
       <tbody>${R.map(r => `<tr data-ppaz="${esc(r.z)}" style="cursor:pointer${r.x ? ';opacity:.5' : ''}"><td><span style="text-decoration:underline dotted;text-underline-offset:3px">${esc(r.n)}</span></td>${tutte ? `<td>${esc(nomeS(r.s))}</td>` : ''}<td class="n">${fE(r.e)}</td><td style="text-align:center">${chk(r)}</td></tr>${PD.paz === r.z ? `<tr class="pscheda"><td colspan="${tutte ? 4 : 3}" id="pscheda" style="background:var(--surface-2,rgba(0,0,0,.03));padding:12px 14px"><span class="muted">Carico le voci…</span></td></tr>` : ''}`).join('')}</tbody></table></div></div>`;
   }
   // esclusi: un paziente per riga con il suo pending (tutte le categorie) o il suo da incassare
-  const EX = {}; P.filter(r => r.x).forEach(r => { (EX[r.z] = EX[r.z] || { n: r.n, s: r.s, z: r.z, x: true, p: 0, i: 0 }).p += r.e; });
+  const EX = {}; P.filter(r => r.x).forEach(r => { const k = r.xk || r.z; (EX[k] = EX[k] || { n: r.n + (k !== r.z ? ` · ${r.c}` : ''), s: r.s, z: r.z, xk: k, x: true, p: 0, i: 0 }).p += r.e; });
   I.filter(r => r.x).forEach(r => { (EX[r.z] = EX[r.z] || { n: r.n, s: r.s, z: r.z, x: true, p: 0, i: 0 }).i += r.e; });
   const ER = Object.values(EX).sort((a, b) => (b.p + b.i) - (a.p + a.i));
   const apri = k => PD.aperti && PD.aperti[k] ? ' open' : '';
