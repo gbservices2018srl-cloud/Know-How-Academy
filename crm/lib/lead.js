@@ -150,8 +150,8 @@ function confronta(leads, prev, oggi) {
 }
 
 // Stato di lavorazione di un lead (colore nella tabella), da contatore e ultima chiamata:
-// chiuso (appuntamento, non interessato, numero errato: non si chiama più) · ok · fermo (rosso: non chiamato da più di 48 ore;
-// se mai chiamato, da quando è entrato nel CRM) · pausa (6 chiamate: si riprende 10 giorni dopo l'ultima) ·
+// chiuso (appuntamento, non interessato, numero errato: non si chiama più) · ok · fermo (rosso: esito «non risponde» o mai chiamato,
+// e nessuna chiamata da più di 48 ore; se mai chiamato, da quando è entrato nel CRM) · pausa (6 chiamate: si riprende 10 giorni dopo l'ultima) ·
 // settima (rosso: passati i 10 giorni, 7ª chiamata + WhatsApp) · esaurito (viola: 7 chiamate o più)
 const CHIUSI = new Set([FISSATO, 'NON INTERESSATO', 'NUMERO ERRATO']);
 // esiti in cui il lead ha risposto al telefono
@@ -164,7 +164,10 @@ function statoLavoro(l, ora = Date.now()) {
   const n = Number(l.chiamate) || 0, ultima = l.ultima_chiamata ? new Date(l.ultima_chiamata).getTime() : null;
   if (CHIUSI.has(l.esito)) return { stato: 'chiuso' };
   if (n >= 7) return { stato: 'esaurito' };
-  if (n === 6) { const rip = (ultima || ora) + G10; return rip > ora ? { stato: 'pausa', riprendi: new Date(rip).toISOString() } : { stato: 'settima' }; }
+  // rosso (da lavorare) solo per chi non risponde e per i lead nuovi mai chiamati; gli altri esiti (da richiamare, disdetto…) non scadono
+  const daSollecitare = l.esito === 'NON RISPONDE' || l.esito === 'DA CHIAMARE';
+  if (n === 6) { const rip = (ultima || ora) + G10; return rip > ora ? { stato: 'pausa', riprendi: new Date(rip).toISOString() } : { stato: daSollecitare ? 'settima' : 'ok' }; }
+  if (!daSollecitare) return { stato: 'ok' };
   // database grossi (DORMIENTI, VECCHI LEAD ILA, CONVENZIONI): niente scadenza di 48 ore dal caricamento alla prima chiamata
   if (!ultima && senza48(l.marketing)) return { stato: 'ok' };
   const rif = ultima || (l.creato_il ? new Date(l.creato_il).getTime() : ora);

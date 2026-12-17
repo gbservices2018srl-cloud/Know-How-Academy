@@ -806,7 +806,7 @@ const inPeriodo = (P, d) => !!d && (!P.dal || d >= P.dal) && (!P.al || d <= P.al
 const periodoTesto = P => P.dal || P.al ? `${P.dal ? 'dal ' + fD(P.dal) : 'fino'} ${P.al ? 'al ' + fD(P.al) : 'a oggi'}` : 'tutto il periodo';
 const ES_LEAD_CL = { 'APPUNTAMENTO FISSATO': 'eA', 'DA RICHIAMARE': 'eS', 'NON RISPONDE': '', 'NON INTERESSATO': '', 'NUMERO ERRATO': '', 'DA CHIAMARE': '' };
 // stato di lavorazione (calcolato sul server): colore della riga e etichetta
-const LAV = { fermo: ['lred', 'r', 'Da lavorare: fermo da più di 48 ore'], settima: ['lred', 'r', '7ª chiamata + WhatsApp'], esaurito: ['lviol', 'v', 'Esaurito'] };
+const LAV = { fermo: ['lred', 'r', 'Da lavorare: nessuna chiamata da più di 48 ore'], settima: ['lred', 'r', '7ª chiamata + WhatsApp'], esaurito: ['lviol', 'v', 'Esaurito'] };
 const fDT = iso => { if (!iso) return ''; const d = new Date(iso); return d.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); };
 const lavTag = r => { const l = r.lavoro || {}; if (LAV[l.stato]) return `<span class="lst ${LAV[l.stato][1]}">${LAV[l.stato][2]}</span>`;
   if (l.stato === 'pausa') return `<span class="lst p">6 chiamate: riprendi il ${fD(l.riprendi.slice(0, 10))}</span>`; return ''; };
@@ -1115,7 +1115,7 @@ function drawLeadDash() {
   <div class="tiles">
     ${tile('Lead arrivati', fN(arrivati.length), `${fN(lavorati.length)} chiamati (${fPct(pct(lavorati.length, arrivati.length))}) · ${fN(daCh)} ancora da chiamare`, daCh > 0 && pct(daCh, arrivati.length) > 0.2)}
     ${tile('Lead raggiunti', fN(raggiunti), `${fPct(pct(raggiunti, lavorati.length))} dei lead chiamati ha risposto almeno una volta`)}
-    ${tile('Da lavorare ora (rossi)', fN(rossi), 'Fermi da più di 48 ore o 7ª chiamata dovuta · oggi', rossi > 0)}
+    ${tile('Da lavorare ora (rossi)', fN(rossi), 'Non rispondono o mai chiamati, fermi da più di 48 ore, o 7ª chiamata dovuta · oggi', rossi > 0)}
     ${tile('Lead esauriti (viola)', fN(esauriti), '7 chiamate senza appuntamento · oggi')}
   </div>
   <h3 class="dsec">Velocità di lavorazione</h3>
@@ -1138,7 +1138,7 @@ function drawLeadDash() {
     ${tile('Accettati', fN(acc.length), `${fPct(pct(acc.length, vis.length))} dei presentati`)}
     ${tile('Incassato dai lead', fE(inc), `Media ${fE(pct(inc, vis.length))} per lead presentato`)}
   </div>
-  <p class="legend"><b>Hanno risposto</b> = chiamate con esito appuntamento fissato, disdetto, da richiamare o non interessato. <b>Disdetto</b> = aveva l'appuntamento e l'ha disdetto: conta tra gli appuntamenti e come non presentato (se poi compare nel CRM, conta come presentato). Ogni esito scelto nella tabella dei lead (anche uguale al precedente) o il pulsante «Chiamato» è una chiamata. Dopo 6 chiamate il lead si ferma 10 giorni; alla 7ª (con WhatsApp) è esaurito.<br>Ogni appuntamento si cerca nel CRM per nome e cognome (tutte le parole, in qualsiasi ordine) tra i preventivi dalla settimana prima in poi, in tutte le sedi. <span style="color:var(--danger);font-weight:700">In rosso</span>: appuntamento passato e nessun preventivo con quel nome, come se non si fosse presentato. «In attesa»: appuntamento non ancora arrivato; senza la data dell'appuntamento il lead non si considera non presentato. Incassato = tutto il pagato del paziente nel CRM da quella data (anche rate dei dilazionati).</p>
+  <p class="legend"><b>Hanno risposto</b> = chiamate con esito appuntamento fissato, disdetto, da richiamare o non interessato. <b>Disdetto</b> = aveva l'appuntamento e l'ha disdetto: conta tra gli appuntamenti e come non presentato (se poi compare nel CRM, conta come presentato). Ogni esito scelto nella tabella dei lead (anche uguale al precedente) o il pulsante «Chiamato» è una chiamata. Rosso (da lavorare): solo lead con esito «non risponde» o mai chiamati, senza chiamate da più di 48 ore. Dopo 6 chiamate il lead si ferma 10 giorni; alla 7ª (con WhatsApp) è esaurito.<br>Ogni appuntamento si cerca nel CRM per nome e cognome (tutte le parole, in qualsiasi ordine) tra i preventivi dalla settimana prima in poi, in tutte le sedi. <span style="color:var(--danger);font-weight:700">In rosso</span>: appuntamento passato e nessun preventivo con quel nome, come se non si fosse presentato. «In attesa»: appuntamento non ancora arrivato; senza la data dell'appuntamento il lead non si considera non presentato. Incassato = tutto il pagato del paziente nel CRM da quella data (anche rate dei dilazionati).</p>
 
   <h3 class="dsec">Performance setter</h3>
   <p class="dnote" style="margin:-4px 0 8px">Chiamate fatte nel periodo per esito (sotto, la % sulle chiamate del setter; per da richiamare, non interessati e appuntamenti la % su chi ha risposto). Appuntamenti, presentati e incassato: lead che il setter ha fissato nel periodo.</p>
