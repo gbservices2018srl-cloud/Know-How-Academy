@@ -105,7 +105,8 @@ const forma = r => ({ id: r.id, medico: r.medico_id, medicoNome: r.medico_nome, 
 // medici della tabella: le persone attive con figura Medico o Igienista (più chi ha già un compenso, anche se poi è stato disattivato)
 async function medici() {
   const { rows } = await store.q(`select id, first_name, last_name, email, status, sedi from users where figura in ('Medico', 'Igienista') and not owner and status <> 'pending'`);
-  return rows.map(u => ({ id: u.id, nome: nomeU(u), attivo: u.status === 'active', sedi: Array.isArray(u.sedi) ? u.sedi : [] }));
+  // a schermo e nei file: COGNOME Nome; nei compensi salvati resta il nome di sempre (nomeSalvato)
+  return rows.map(u => ({ id: u.id, nome: `${u.last_name || ''} ${u.first_name || ''}`.replace(/\s+/g, ' ').trim() || u.email, nomeSalvato: nomeU(u), attivo: u.status === 'active', sedi: Array.isArray(u.sedi) ? u.sedi : [] }));
 }
 async function sedi() { return (await store.listSedi()).filter(s => s.attiva !== false).map(s => ({ id: s.id, nome: s.nome })); }
 
@@ -159,9 +160,9 @@ app.put('/api/compenso', needAdmin, wrap(async (req, res) => {
   if (p && !['bozza', 'rifiutato'].includes(p.stato)) return bad(res, 409, 'Questo compenso è già dal medico: non si cambia più.');
   if (!p && !m.sedi.includes(s.id)) return bad(res, 403, `${s.nome} non è tra le sedi di ${m.nome} (anagrafica in Gestione accessi).`);
   const { rows: [r] } = p
-    ? await q(`update compensi set importo = $2, medico_nome = $3, sede_nome = $4, origine = 'manuale', stato = 'bozza', aggiornato_da = $5, aggiornato_il = now() where id = $1 returning *`, [p.id, imp, m.nome, s.nome, req.me.id])
+    ? await q(`update compensi set importo = $2, medico_nome = $3, sede_nome = $4, origine = 'manuale', stato = 'bozza', aggiornato_da = $5, aggiornato_il = now() where id = $1 returning *`, [p.id, imp, m.nomeSalvato, s.nome, req.me.id])
     : await q(`insert into compensi (id, medico_id, medico_nome, sede_id, sede_nome, anno, mese, importo, origine, stato, creato_da, aggiornato_da) values ($1,$2,$3,$4,$5,$6,$7,$8,'manuale','bozza',$9,$9) returning *`,
-      [crypto.randomUUID(), m.id, m.nome, s.id, s.nome, anno, mese, imp, req.me.id]);
+      [crypto.randomUUID(), m.id, m.nomeSalvato, s.id, s.nome, anno, mese, imp, req.me.id]);
   log(p ? 'compenso corretto a mano' : 'compenso inserito a mano', r.id, req.me.nome, p ? forma(p) : null, forma(r));
   res.json({ ok: true, compenso: forma(r) });
 }));
@@ -322,9 +323,9 @@ async function calcolaCompensi({ anno, mese, dal, al, medico }, chi) {
       try {
         await cl.query('begin');
         const { rows: [c] } = p
-          ? await cl.query(`update compensi set importo = $2, medico_nome = $3, sede_nome = $4, origine = 'alfadocs', stato = 'bozza', dal = $5, al = $6, aggiornato_da = $7, aggiornato_il = now() where id = $1 returning *`, [p.id, tot, m.nome, sede.nome, dal, al, chi])
+          ? await cl.query(`update compensi set importo = $2, medico_nome = $3, sede_nome = $4, origine = 'alfadocs', stato = 'bozza', dal = $5, al = $6, aggiornato_da = $7, aggiornato_il = now() where id = $1 returning *`, [p.id, tot, m.nomeSalvato, sede.nome, dal, al, chi])
           : await cl.query(`insert into compensi (id, medico_id, medico_nome, sede_id, sede_nome, anno, mese, importo, origine, stato, dal, al, creato_da, aggiornato_da) values ($1,$2,$3,$4,$5,$6,$7,$8,'alfadocs','bozza',$9,$10,$11,$11) returning *`,
-            [crypto.randomUUID(), mid, m.nome, sede.id, sede.nome, anno, mese, tot, dal, al, chi]);
+            [crypto.randomUUID(), mid, m.nomeSalvato, sede.id, sede.nome, anno, mese, tot, dal, al, chi]);
         await cl.query('delete from dettaglio where compenso_id = $1', [c.id]); // il dettaglio si rifà dal calcolo nuovo
         for (const x of det) await cl.query(`insert into dettaglio (compenso_id, n, entry_id, data, paziente, paziente_id, prestazione, elemento, prezzo, lab, lab_mano, tolta, compenso_mano, tipo, valore, fonte, compenso) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
           [c.id, x.n, x.id, x.data, x.paziente, x.pazienteId || '', x.prestazione, x.elemento, x.prezzo, x.lab, x.mano, x.tolta, x.man, x.tipo, x.valore, x.fonte, x.compenso]);
