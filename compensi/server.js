@@ -58,6 +58,9 @@ async function migrate() {
     -- medici di AlfaDocs (uno per sede) ↔ medici dell'app
     create table if not exists operatori (sede text not null, operatore text not null, nome text not null default '', medico_id text, primary key (sede, operatore));
     create table if not exists storico (id bigserial primary key, il timestamptz not null default now(), cosa text, rif text, chi text, prima jsonb, dopo jsonb);
+    -- ritenuta del medico nel mese, scritta a mano dall'amministrazione
+    create table if not exists ritenute (medico_id text not null, anno int not null, mese int not null, importo numeric(12,2) not null default 0,
+      aggiornato_il timestamptz not null default now(), aggiornato_da text, primary key (medico_id, anno, mese));
   `);
 }
 const log = (cosa, rif, chi, prima, dopo) => q('insert into storico (cosa, rif, chi, prima, dopo) values ($1,$2,$3,$4,$5)', [cosa, rif, chi, prima ? JSON.stringify(prima) : null, dopo ? JSON.stringify(dopo) : null]).catch(() => {});
@@ -114,7 +117,34 @@ app.get('/api/mese', needAdmin, wrap(async (req, res) => {
   if (!(anno > 2000 && mese >= 1 && mese <= 12)) return bad(res, 400, 'Mese non valido.');
   const { rows } = await q('select * from compensi where anno = $1 and mese = $2', [anno, mese]);
   const md = await medici(), ids = new Set(rows.map(r => r.medico_id));
-  res.json({ anno, mese, sedi: await sedi(), medici: md.filter(m => m.attivo || ids.has(m.id)).sort((a, b) => a.nome.localeCompare(b.nome, 'it')), compensi: rows.map(forma) });
+  const rit = Object.fromEntries((await q('select medico_id, importo::float8 as importo from ritenute where anno = $1 and mese = $2', [anno, mese])).rows.map(r => [r.medico_id, r.importo]));
+  res.json({ anno, mese, sedi: await sedi(), medici: md.filter(m => m.attivo || ids.has(m.id)).sort((a, b) => a.nome.localeCompare(b.nome, 'it')), compensi: rows.map(forma), ritenute: rit });
+}));
+// ritenuta del medico nel mese (a mano; vuoto = 0)
+app.put('/api/ritenuta', needAdmin, wrap(async (req, res) => {
+  const b = req.body || {}, anno = parseInt(b.anno, 10), mese = parseInt(b.mese, 10);
+  if (!(anno > 2000 && mese >= 1 && mese <= 12)) return bad(res, 400, 'Mese non valido.');
+  const m = (await medici()).find(x => x.id === str(b.medico, 60)); if (!m) return bad(res, 400, 'Medico non trovato.');
+  const imp = euro(b.importo); if (imp == null) return bad(res, 400, 'Importo non valido.');
+  if (imp > 1000000) return bad(res, 400, 'Importo troppo alto: controlla le cifre.');
+  const { rows: [p] } = await q('select importo::float8 as importo from ritenute where medico_id = $1 and anno = $2 and mese = $3', [m.id, anno, mese]);
+  await q(`insert into ritenute (medico_id, anno, mese, importo, aggiornato_da) values ($1,$2,$3,$4,$5)
+    on conflict (medico_id, anno, mese) do update set importo = excluded.importo, aggiornato_il = now(), aggiornato_da = excluded.aggiornato_da`, [m.id, anno, mese, imp, req.user.name || '']);
+  log('ritenuta', `${m.id}|${anno}-${mese}`, req.user.name || '', p || null, { importo: imp });
+  res.json({ ok: true, importo: imp });
+}));
+// file delle ritenute del mese: medico e importo, solo chi ha una ritenuta diversa da 0 (CSV per Excel)
+app.get('/api/ritenute.csv', needAdmin, wrap(async (req, res) => {
+  const anno = parseInt(req.query.anno, 10), mese = parseInt(req.query.mese, 10);
+  if (!(anno > 2000 && mese >= 1 && mese <= 12)) return bad(res, 400, 'Mese non valido.');
+  const md = new Map((await medici()).map(m => [m.id, m.nome]));
+  const R = (await q('select medico_id, importo::float8 as importo from ritenute where anno = $1 and mese = $2 and importo <> 0', [anno, mese])).rows
+    .map(r => [md.get(r.medico_id) || r.medico_id, r.importo]).sort((a, b) => a[0].localeCompare(b[0], 'it'));
+  const cella = v => /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  const num2 = n => n.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false });
+  const testo = '\ufeffMedico;Ritenuta\r\n' + R.map(([n, v]) => `${cella(/^[=+\-@]/.test(n) ? "'" + n : n)};${num2(v)}`).join('\r\n') + (R.length ? `\r\nTotale;${num2(R.reduce((t, r) => t + r[1], 0))}\r\n` : '');
+  log('ritenute_scaricate', `${anno}-${mese}`, req.user.name || '', null, { righe: R.length });
+  res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="ritenute-${anno}-${String(mese).padStart(2, '0')}.csv"`, 'Cache-Control': 'no-store' }).send(testo);
 }));
 // scrivere o correggere a mano un compenso (cella): diventa una bozza (rossa) che l'amministrazione manda al medico con un clic
 app.put('/api/compenso', needAdmin, wrap(async (req, res) => {

@@ -206,6 +206,7 @@ table.cm{border-collapse:separate;border-spacing:0;font-size:14px;font-variant-n
 .amt{min-width:96px;text-align:right;border:0;border-radius:8px;padding:6px 9px;font-weight:800;min-height:36px;font-variant-numeric:tabular-nums}
 .amt.bozza,.amt.rifiutato{background:var(--danger-soft);color:var(--danger)}
 .amt.attesa{background:var(--warn-soft);color:var(--warn)}
+.rit{width:110px;text-align:right;font:inherit;font-variant-numeric:tabular-nums;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}.rit-ko{border-color:var(--danger)}
 .amt.approvato,.amt.da_pagare,.amt.pagato{background:var(--ok-soft);color:var(--ok)}
 .ib{width:26px;height:26px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);color:var(--accent);font-weight:800;font-size:13px;padding:0;flex:none}
 .add{width:36px;height:36px;border-radius:8px;border:1.5px dashed var(--line);background:none;color:var(--muted);font-size:18px}
@@ -312,11 +313,12 @@ async function vTabella() {
     ${daColl.length ? `<details class="card pad blocco"><summary style="cursor:pointer;font-weight:700">Medici di AlfaDocs da collegare (${daColl.length})</summary>${daColl.map(o => `<div class="chk"><span class="gr"><b>${esc(o.nome || 'Senza nome')}</b><div class="s">${esc(o.sedeNome)}</div></span><select class="es" data-op="${esc(o.sede + '|' + o.operatore)}"><option value="">— scegli —</option><option value="-">Non è un medico</option>${ops.medici.map(x => `<option value="${esc(x.id)}">${esc(x.nome)}</option>`).join('')}</select></div>`).join('')}</details>` : ''}
     ${!d.medici.length ? '<div class="card empty blocco"><b>Nessun medico registrato</b></div>' : `
     <div class="bar" style="margin-top:12px"><input id="cerca" type="search" placeholder="Cerca medico per nome o cognome" value="${esc(S.cerca || '')}"></div>
-    <div class="card tw blocco"><table class="cm"><thead><tr><th>Medico</th>${d.sedi.map(s => `<th class="n">${esc(s.nome.toUpperCase())}</th>`).join('')}<th class="n">TOTALE</th><th>PAGATO</th></tr></thead>
-      <tbody>${d.medici.map(x => `<tr data-cerca="${esc(x.nome.toLowerCase())}"><td class="nome" title="${esc(x.nome)}">${esc(x.nome)}</td>${d.sedi.map(s => cella(x, s)).join('')}<td class="tot">${totM[x.id] ? fE(totM[x.id]) : ''}</td>${colPag(x)}</tr>`).join('')}</tbody>
-      <tfoot><tr><td></td>${d.sedi.map(() => '<td></td>').join('')}<td>${fE(totale)}</td><td></td></tr></tfoot></table></div>`}
+    <div class="card tw blocco"><table class="cm"><thead><tr><th>Medico</th>${d.sedi.map(s => `<th class="n">${esc(s.nome.toUpperCase())}</th>`).join('')}<th class="n">TOTALE</th><th>PAGATO</th><th class="n">RITENUTA</th></tr></thead>
+      <tbody>${d.medici.map(x => `<tr data-cerca="${esc(x.nome.toLowerCase())}"><td class="nome" title="${esc(x.nome)}">${esc(x.nome)}</td>${d.sedi.map(s => cella(x, s)).join('')}<td class="tot">${totM[x.id] ? fE(totM[x.id]) : ''}</td>${colPag(x)}<td><input class="rit" inputmode="decimal" data-rit="${esc(x.id)}" value="${(d.ritenute || {})[x.id] ? esc(fN(d.ritenute[x.id])) : ''}" placeholder="0,00" aria-label="Ritenuta di ${esc(x.nome)}"></td></tr>`).join('')}</tbody>
+      <tfoot><tr><td></td>${d.sedi.map(() => '<td></td>').join('')}<td>${fE(totale)}</td><td></td><td class="tot">${fE(Object.values(d.ritenute || {}).reduce((t, v) => t + v, 0))}</td></tr></tfoot></table></div>`}
     <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">
       ${daMandare.length ? `<button class="btn" id="b-tutti">Manda tutti i rossi (${daMandare.length})</button>` : ''}
+      <a class="btn" href="api/ritenute.csv?anno=${a}&mese=${m}" download>Scarica ritenute</a>
       <span class="legend"><span class="tag ko">da mandare</span> <span class="tag todo">dal medico</span> <span class="tag ok">accettato</span> <span class="tag ko">rifiutato 📝</span></span>
     </div>
     ${errFin.length ? `<div class="err blocco">${errFin.length} ${errFin.length === 1 ? 'pagamento non è arrivato' : 'pagamenti non sono arrivati'} in Analisi finanziaria: ${esc(errFin[0].finErrore)} <button class="btn sm" id="b-rip" style="margin-left:8px">Riprova</button></div>` : ''}`;
@@ -326,6 +328,13 @@ async function vTabella() {
   $('#cerca') && ($('#cerca').oninput = e => { S.cerca = e.target.value; filtra(); }); filtra();
   clearTimeout(pollT); if (cs.inCorso) pollT = setTimeout(() => S.v === 'tabella' && vTabella(), 4000);
   $('#mese').onchange = e => { if (e.target.value) { S.mese = e.target.value; vTabella(); } };
+  // ritenuta: si salva quando si esce dal campo
+  $('#main').querySelectorAll('[data-rit]').forEach(i => i.onchange = async () => {
+    try { const r = await api('PUT', 'api/ritenuta', { medico: i.dataset.rit, anno: a, mese: m, importo: i.value });
+      d.ritenute = d.ritenute || {}; if (r.importo) d.ritenute[i.dataset.rit] = r.importo; else delete d.ritenute[i.dataset.rit];
+      i.value = r.importo ? fN(r.importo) : ''; i.classList.remove('rit-ko'); toast('Ritenuta salvata.');
+      const tf = $('#main').querySelector('tfoot td.tot:last-child'); if (tf) tf.textContent = fE(Object.values(d.ritenute).reduce((t, v) => t + v, 0));
+    } catch (x) { i.classList.add('rit-ko'); toast(x.message); } });
   $('#dal').onchange = e => { S.dal = e.target.value; }; $('#al').onchange = e => { S.al = e.target.value; };
   $('#b-calc').onclick = async e => { e.target.disabled = true;
     try { await api('POST', 'api/calcola', { anno: a, mese: m, dal: $('#dal').value, al: $('#al').value, medico: $('#chi').value }); vTabella(); } catch (x) { e.target.disabled = false; toast(x.message); } };
