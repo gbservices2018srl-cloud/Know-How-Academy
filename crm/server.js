@@ -1013,25 +1013,3 @@ async function start() { await db.migrate(); await semi().catch(e => console.war
 }); }
 module.exports = { app, start };
 
-// CONTROLLO TEMPORANEO (da togliere): un caso segnalato, riconosciuto dall'impronta (hash) del cognome, senza scrivere il nome nel codice.
-// Nel log solo date, esiti, importi, conteggi di parole: MAI nomi.
-setTimeout(async () => {
-  try {
-    const H = '10f4b435d036d7891a3aeb752f8b84a3e88dced66e1bcaf139709bd600c875b9', hh = w => require('crypto').createHash('sha256').update(w).digest('hex');
-    const { rows: leads } = await db.q(`select id, nome, cognome, esito, setter_nome, marketing, sede_nome, to_char(data_lead, 'YYYY-MM-DD') as data_lead, to_char(data_fissato, 'YYYY-MM-DD') as data_fissato,
-      to_char(data_app, 'YYYY-MM-DD') as data_app from leads`);
-    const { rows: prev } = await db.q(`select sede_nome, to_char(data, 'YYYY-MM-DD') as data, paziente, esito, pagato::float as pagato, pdc::float as pdc, tipo_ov, to_char(creato_il, 'YYYY-MM-DD') as creato from preventivi`);
-    const L = leads.filter(l => LD.parole(`${l.nome} ${l.cognome}`).some(w => hh(w) === H));
-    const P = prev.filter(p => LD.parole(p.paziente).some(w => hh(w) === H));
-    const vis = await visiteLead(L);
-    const dist = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j;
-      for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
-    console.log(`CRM caso lead: ${L.length} lead, ${P.length} righe CRM`);
-    L.forEach((l, i) => {
-      const pw = LD.parole(`${l.nome} ${l.cognome}`), v = vis.get(l.id) || {};
-      console.log(`CRM caso lead L${i + 1}: parole ${pw.length} (nome ${LD.parole(l.nome).length}, cognome ${LD.parole(l.cognome).length}) · esito ${l.esito} · setter ${l.setter_nome} · canale ${l.marketing} · sede ${l.sede_nome} · lead ${l.data_lead} fissato ${l.data_fissato} app ${l.data_app} · visita ${v.stato} ${v.esito || ''} inc ${v.incassato}`);
-      P.forEach((p, j) => { const pk = LD.parole(p.paziente);
-        console.log(`CRM caso lead L${i + 1}-P${j + 1}: ${p.data} (creato ${p.creato}) ${p.esito} pagato ${p.pagato} pdc ${p.pdc} ${p.tipo_ov} ${p.sede_nome} · parole ${pk.length} · parole del lead presenti ${pw.filter(w => pk.includes(w)).length}/${pw.length} · mancanti: ${pw.filter(w => !pk.includes(w)).map(w => 'distanza minima ' + Math.min(...pk.map(x => dist(w, x)))).join(', ') || '-'}`); });
-    });
-  } catch (e) { console.warn('CRM caso lead:', e.message); }
-}, 90e3).unref();
