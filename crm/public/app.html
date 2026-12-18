@@ -744,9 +744,9 @@ const DOMANDE = ['Classifica dei medici per % di accettazione a ottobre', 'Confr
   'Quanto valgono i preventivi non accettati sopra 3.000 € per studio?', 'Come va Capoterra rispetto alla media della rete?'];
 // domande su chiamate e lead: per chi ha Gestione lead
 const DOMANDE_LEAD = ['% di risposta per setter questo mese', 'A che ora rispondono di più i lead?', 'Quali canali portano lead che si presentano di più?',
-  'Cosa dicono nelle note i lead non interessati?', 'Quanti appuntamenti disdetti per setter e per sede?'];
+  'Quale canale porta più presentati?', 'Quanti appuntamenti disdetti per setter e per sede?'];
 function vChiedi() {
-  $('#main').innerHTML = `<div class="chat"><div class="head"><div><h2 class="view">Chiedi al CRM</h2><p>${S.st.perm.lead ? 'Domande libere su preventivi, chiamate e lead. All\'AI arrivano numeri e le note dei lead ripulite: mai nomi, telefoni, età o note dei pazienti.' : 'Domande libere sui preventivi. All\'AI arrivano solo numeri: mai nomi, età o note dei pazienti.'}</p></div></div>
+  $('#main').innerHTML = `<div class="chat"><div class="head"><div><h2 class="view">Chiedi al CRM</h2><p>${S.st.perm.lead ? 'Domande libere su preventivi, chiamate e lead.' : 'Domande libere sui preventivi.'} Solo totali (almeno 5 casi): mai nomi, note, singoli preventivi o singoli giorni.</p></div></div>
     <div id="log">${C.turni.length ? '' : `<div class="card pad"><p style="margin:0">Scrivi una domanda come la faresti a un collega che conosce il CRM. Le regole sono le stesse della Dashboard dati: % accettazione = accettati ÷ presentati, ticket medio = incassato ÷ accettati, pagamenti dilazionati esclusi dai KPI.</p>
       <div class="qchips">${[...DOMANDE, ...(S.st.perm.lead ? DOMANDE_LEAD : [])].map(d => `<button type="button" data-q="${esc(d)}">${esc(d)}</button>`).join('')}</div></div>`}</div>
     <form class="composer" id="cq"><textarea id="q" rows="1" placeholder="Fai una domanda sui dati del CRM…" aria-label="Domanda"></textarea><button class="btn primary" id="qs" type="submit">Invia</button></form></div>`;

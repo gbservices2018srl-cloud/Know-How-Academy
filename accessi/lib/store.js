@@ -22,6 +22,9 @@ const events = new EventEmitter(); // 'deleted' (userId): le app collegate posso
 
 const APP_KEYS = APPS.map(a => a.key);
 const SESSION_DAYS = 30;
+// SESSIONI_DAL (data e ora): valgono solo gli accessi fatti dopo quel momento. Serve per far rientrare tutti con la password
+// (per sicurezza), senza cancellare niente: le sessioni vecchie restano nel database ma non aprono più nulla.
+const SESSIONI_DAL = () => { const t = Date.parse(process.env.SESSIONI_DAL || ''); return isFinite(t) ? new Date(t).toISOString() : '1970-01-01T00:00:00Z'; };
 const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const randomToken = () => crypto.randomBytes(32).toString('base64url');
 const ownerEmail = () => (process.env.ADMIN_USERNAME || '').trim().toLowerCase();
@@ -463,7 +466,7 @@ async function endSession(token) {
 async function check(token) {
   if (!token || typeof token !== 'string' || token.length > 100) return null;
   const { rows } = await q(`select u.*, s.last_seen, s.token_hash from sessions s join users u on u.id = s.user_id
-    where s.token_hash = $1 and s.expires_at > now()`, [sha(token)]);
+    where s.token_hash = $1 and s.expires_at > now() and s.created_at > $2`, [sha(token), SESSIONI_DAL()]);
   const u = rows[0];
   if (!u || u.status !== 'active') return null;
   let renewed = false;
@@ -477,7 +480,7 @@ async function check(token) {
 // solo chi è (senza rinnovare la sessione né leggere i permessi): per il controllo dei dati obbligatori
 async function utenteDaToken(token) {
   if (!token || typeof token !== 'string' || token.length > 100) return null;
-  const { rows } = await q(`select u.* from sessions s join users u on u.id = s.user_id where s.token_hash = $1 and s.expires_at > now()`, [sha(token)]);
+  const { rows } = await q(`select u.* from sessions s join users u on u.id = s.user_id where s.token_hash = $1 and s.expires_at > now() and s.created_at > $2`, [sha(token), SESSIONI_DAL()]);
   return rows[0] || null;
 }
 // Per le app: chi è l'utente e che ruolo ha in quell'app. null se non può entrare.
@@ -598,6 +601,7 @@ async function convenzioni(sedi, tipo) {
 const hooks = {};
 
 module.exports = {
+  SESSIONI_DAL,
   hooks, contattiUtili, convenzioni,
   accessiAutomatici, allineaSeguaci, fondiSeguaci, capo, appSpente, appSpenteAggiorna,
   utenteDaToken, pool, q, SCHEMA, APPS, APP_KEYS, events, migrate, ensureOwner,

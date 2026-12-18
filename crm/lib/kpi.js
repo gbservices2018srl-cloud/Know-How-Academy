@@ -225,8 +225,7 @@ function metric(rows, m) {
   if (k === 'sum') return r2(xs.reduce((a, b) => a + b, 0));
   if (k === 'avg') return xs.length ? r2(xs.reduce((a, b) => a + b, 0) / xs.length) : null;
   if (k === 'median') { if (!xs.length) return null; const s = xs.slice().sort((a, b) => a - b), h = s.length >> 1; return r2(s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2); }
-  if (k === 'min') return xs.length ? Math.min(...xs) : null;
-  if (k === 'max') return xs.length ? Math.max(...xs) : null;
+  if (k === 'min' || k === 'max') throw new Error('Per privacy minimo e massimo non sono disponibili (mostrerebbero il dato di una sola persona): usa media o mediana.');
   if (k === 'count_distinct') return new Set(rows.map(r => r[f])).size;
   throw new Error('Metrica sconosciuta: ' + m);
 }
@@ -239,7 +238,17 @@ const DESC = {
   opportunita: 'Riga per riga (esclusi dilazionati), per analisi di dettaglio: sede, anno, mese, trimestre, data (AAAA-MM-GG), tipologia, canale_crm (marketing grezzo), dettaglio_canale (nome del partner per CONVENZIONI, nome dell\'evento per EVENTO), pdc, esito (A accettato, S sospeso, R rifiutato), accettato, pagato, tipo_pdc, venditore_crm, medici.',
 };
 // dataset presenti in DATA: preventivi, medici, dilazionati, opportunita; chiamate e lead solo per chi ha Gestione lead
+// Privacy (dicembre 2026): la chat lavora solo su totali di almeno MIN_CASI righe; niente righe singole, niente date del giorno,
+// niente codici dei lead né note: campi che, incrociati con l'agenda, farebbero risalire al paziente.
+const MIN_CASI = 5;
+const VIETATI = new Set(['data', 'lead', 'arrivato', 'fissato_il', 'data_appuntamento', 'note', 'info', 'ore_alla_prima_chiamata']);
+function anonimo(DATA) {
+  const out = {};
+  for (const [k, v] of Object.entries(DATA)) out[k] = Array.isArray(v) ? v.map(r => { const o = {}; for (const f in r) if (!VIETATI.has(f)) o[f] = r[f]; return o; }) : v;
+  return out;
+}
 function strumenti(DATA) {
+  DATA = anonimo(DATA);
   const NOMI_DS = Object.keys(DATA).filter(k => Array.isArray(DATA[k]) && DESC[k]);
   const ds = name => { const d = DATA[name]; if (!Array.isArray(d) || !DESC[name]) throw new Error('Dataset sconosciuto: ' + name + '. Usa: ' + NOMI_DS.join(', ')); return d; };
   return [
@@ -259,7 +268,7 @@ function strumenti(DATA) {
         }
         return out;
       } },
-    { name: 'aggregate', description: 'Filtra e raggruppa un dataset e calcola metriche. Metriche: count (=presentati), accettati, perc_accettazione (0-100), incassato, ticket_medio (incassato ÷ accettati), pdc_accettato, pdc_non_accettato, oppure "sum:campo", "avg:campo", "median:campo", "min:campo", "max:campo", "count_distinct:campo". Restituisce al massimo 300 gruppi.',
+    { name: 'aggregate', description: 'Filtra e raggruppa un dataset e calcola metriche. Metriche: count (=presentati), accettati, perc_accettazione (0-100), incassato, ticket_medio (incassato ÷ accettati), pdc_accettato, pdc_non_accettato, oppure "sum:campo", "avg:campo", "median:campo", "count_distinct:campo". Restituisce al massimo 300 gruppi.',
       input_schema: { type: 'object', properties: {
         dataset: { type: 'string', enum: NOMI_DS },
         filters: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, op: { type: 'string', enum: ['eq', 'ne', 'in', 'not_in', 'gt', 'gte', 'lt', 'lte', 'contains'] }, value: {} }, required: ['field', 'value'] } },
@@ -273,20 +282,15 @@ function strumenti(DATA) {
         const metrics = Array.isArray(input.metrics) && input.metrics.length ? input.metrics.map(String) : ['count'];
         const groups = new Map();
         for (const r of rows) { const k = JSON.stringify(gb.map(g => r[g])); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
-        let out = [...groups.entries()].map(([k, rs]) => { const o = {}; JSON.parse(k).forEach((v, i) => { o[gb[i]] = v; }); metrics.forEach(m => { o[m] = metric(rs, m); }); return o; });
+        // privacy: un gruppo con meno di MIN_CASI righe non mostra i numeri (così non si risale a una persona incrociando con altri dati)
+        let nascosti = 0;
+        let out = [...groups.entries()].map(([k, rs]) => { const o = {}; JSON.parse(k).forEach((v, i) => { o[gb[i]] = v; });
+          if (rs.length < MIN_CASI) { nascosti++; o.nota = `meno di ${MIN_CASI} casi: numeri nascosti per privacy`; return o; }
+          metrics.forEach(m => { o[m] = metric(rs, m); }); return o; });
         const sb = input.sort_by ? String(input.sort_by) : null;
         if (sb) out.sort((a, b) => { const x = a[sb], y = b[sb]; if (x == null) return 1; if (y == null) return -1; const c = typeof x === 'string' ? x.localeCompare(y, 'it') : x - y; return input.desc === false ? c : -c; });
         else if (gb.length) out.sort((a, b) => gb.reduce((c, g) => c || (typeof a[g] === 'number' ? a[g] - b[g] : String(a[g]).localeCompare(String(b[g]), 'it')), 0));
-        return { righe_filtrate: rows.length, gruppi_totali: out.length, risultati: out.slice(0, Math.min(Number(input.limit) || 300, 300)) };
-      } },
-    { name: 'rows', description: 'Restituisce righe singole (già senza dati dei pazienti) di un dataset filtrato, per esempi o controlli puntuali. Massimo 60 righe (200 per «lead», per leggere le note: filtra per esito, canale, setter o periodo e usa il filtro contains sulle note).',
-      input_schema: { type: 'object', properties: { dataset: { type: 'string', enum: NOMI_DS }, filters: { type: 'array', items: { type: 'object' } }, sort_by: { type: 'string' }, desc: { type: 'boolean' }, limit: { type: 'integer' } }, required: ['dataset'] },
-      execute(input) {
-        let rows = applyFilters(ds(String(input.dataset)), input.filters).slice();
-        if (input.sort_by) { const f = String(input.sort_by); rows.sort((a, b) => { const c = typeof a[f] === 'number' ? a[f] - b[f] : String(a[f]).localeCompare(String(b[f]), 'it'); return input.desc === false ? c : -c; }); }
-        // righe dei lead con note: al massimo 200 (per leggere le note e trovare temi ricorrenti)
-        const max = input.dataset === 'lead' ? 200 : 60;
-        return { totale: rows.length, righe: rows.slice(0, Math.min(Number(input.limit) || 30, max)) };
+        return { righe_filtrate: rows.length >= MIN_CASI ? rows.length : `meno di ${MIN_CASI}`, gruppi_totali: out.length, gruppi_nascosti_per_privacy: nascosti, risultati: out.slice(0, Math.min(Number(input.limit) || 300, 300)) };
       } },
   ];
 }

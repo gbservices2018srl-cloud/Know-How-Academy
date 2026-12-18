@@ -181,6 +181,8 @@ function motoreCliente(req, res) {
   if (await require('./lib/trasloco').eseguiSeServe()) { console.log('Trasloco completato: riavvio per caricare i dati copiati.'); process.exit(1); }
   http.createServer(async (req, res) => {
     if (req.url === '/healthz') { res.writeHead(200); return res.end('ok'); }
+    // protezione: niente agenti AI né programmi automatici, limite di velocità e registro sulle app con dati sensibili
+    if (await require('./lib/protezione').controlla(req, res).catch(e => { console.error('Protezione:', e.message); return false; })) return;
     // richieste per un cliente della suite (rossi.appgestione.it…): vanno al suo motore
     if (await suite.inoltra(req, res).catch(e => { console.error('Suite:', e.message); return false; })) return;
     if (SUITE.TENANT && !motoreCliente(req, res)) return;
