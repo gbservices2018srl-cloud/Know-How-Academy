@@ -1012,3 +1012,35 @@ async function start() { await db.migrate(); await semi().catch(e => console.war
   await db.q(`delete from impostazioni where k = '_attiva_rap_rul_2026_11'`).catch(() => {});
 }); }
 module.exports = { app, start };
+
+// CONTROLLO TEMPORANEO (da togliere): perché alcuni lead con appuntamento non portano incassato nella dashboard setter.
+// Nel log solo codici, date, importi e nome del setter: MAI nomi dei lead o dei pazienti.
+setTimeout(async () => {
+  try {
+    const { rows: leads } = await db.q(`select id, nome, cognome, esito, setter_nome, to_char(data_lead, 'YYYY-MM-DD') as data_lead, to_char(data_fissato, 'YYYY-MM-DD') as data_fissato,
+      to_char(data_app, 'YYYY-MM-DD') as data_app from leads`);
+    const { rows: prev } = await db.q(`select id, sede_nome, to_char(data, 'YYYY-MM-DD') as data, paziente, esito, pagato::float as pagato, tipo_ov from preventivi`);
+    const idx = new Map();
+    for (const p of prev) { p.pk = new Set(LD.parole(p.paziente)); for (const w of p.pk) (idx.get(w) || idx.set(w, []).get(w)).push(p); }
+    const motivi = {}, righe = [];
+    for (const l of leads) {
+      const pw = LD.parole(`${l.nome} ${l.cognome}`); if (!pw.length) continue;
+      // preventivi accettati o pagati che hanno almeno una parola del nome uguale (anche solo il cognome)
+      const cand = [...new Set(pw.flatMap(w => idx.get(w) || []))].filter(p => p.esito === 'A' || p.pagato > 0);
+      const tutti = cand.filter(p => pw.every(w => p.pk.has(w)));
+      if (!cand.length) continue;
+      const base = [l.data_fissato, l.data_app, l.data_lead].filter(Boolean).sort()[0], da = base ? LD.giorni(base, -7) : null;
+      const okData = tutti.filter(p => !da || (p.data && p.data >= da));
+      let m;
+      if (!LD.CON_APP.includes(l.esito)) { if (!tutti.length) continue; m = 'esito del lead non è appuntamento: ' + l.esito; }
+      else if (!tutti.length) m = 'nome diverso (stesso cognome o nome, non tutte le parole)';
+      else if (!okData.length) m = 'preventivo con data prima della settimana dell\'appuntamento';
+      else continue; // conta già
+      motivi[m] = (motivi[m] || 0) + 1;
+      const c = (tutti.length ? tutti : cand).slice(0, 3);
+      righe.push(`${m} · setter ${l.setter_nome || '-'} · parole lead ${pw.length} · lead ${l.data_lead || '-'} fissato ${l.data_fissato || '-'} app ${l.data_app || '-'} · CRM: ${c.map(p => `${p.data} ${p.esito} ${p.pagato}€ parole ${p.pk.size} comuni ${pw.filter(w => p.pk.has(w)).length}`).join(' | ')}`);
+    }
+    console.log('CRM controllo lead: ' + JSON.stringify(motivi));
+    for (const r of righe.slice(0, 80)) console.log('CRM controllo lead · ' + r);
+  } catch (e) { console.warn('CRM controllo lead:', e.message); }
+}, 90e3).unref();
