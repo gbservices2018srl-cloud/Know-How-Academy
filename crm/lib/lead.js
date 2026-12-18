@@ -145,7 +145,9 @@ function confronta(leads, prev, oggi) {
     return { id: l.id, stato: 'trovato', esito, preventivi: visite.length, pdc: Math.round(visite.reduce((a, p) => a + (Number(p.pdc) || 0), 0) * 100) / 100,
       // incassato = tutto il pagato del paziente nel CRM (preventivi e rate dei dilazionati) dalla settimana prima dell'appuntamento
       incassato: Math.round(trovati.reduce((a, p) => a + (Number(p.pagato) || 0), 0) * 100) / 100,
-      sede: [...new Set(trovati.map(p => p.sede_nome))].join(', '), data: date[0] || '' };
+      sede: [...new Set(trovati.map(p => p.sede_nome))].join(', '), data: date[0] || '',
+      // ogni incasso con la sua data nel CRM: nella dashboard l'incassato va nel giorno in cui è stato incassato
+      incassi: trovati.filter(p => Number(p.pagato) > 0).map(p => ({ data: p.data || '', pagato: Math.round(Number(p.pagato) * 100) / 100 })) };
   });
 }
 
