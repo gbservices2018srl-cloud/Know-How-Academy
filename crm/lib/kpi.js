@@ -188,7 +188,9 @@ function dashboard(ds) {
 }
 
 /* ---------- strumenti per "Chiedi al CRM" (stessi della vecchia pagina) ---------- */
-const NUMERIC = new Set(['anno', 'mese', 'trimestre', 'pdc', 'accettato', 'pagato', 'condiviso']);
+const NUMERIC = new Set(['anno', 'mese', 'trimestre', 'pdc', 'accettato', 'pagato', 'condiviso', 'ora', 'n_chiamata', 'risposto', 'chiamate', 'incassato', 'ore_alla_prima_chiamata', 'presentato', 'disdetto', 'appuntamento']);
+// campi di testo libero: niente elenco di valori in «schema»
+const LIBERI = new Set(['note', 'info', 'data', 'arrivato', 'fissato_il', 'data_appuntamento', 'lead']);
 function applyFilters(rows, filters) {
   if (!Array.isArray(filters)) return rows;
   return rows.filter(r => filters.every(f => {
@@ -232,11 +234,14 @@ const DESC = {
   preventivi: 'Un preventivo presentato per riga (esclusi i pagamenti dilazionati). È la base dei KPI della dashboard. Campi: sede, anno, mese (1-12), trimestre, venditore (gennaio-luglio 2026 = commerciale unico dello studio; poi quello indicato; "Non indicato" se manca), canale (uniformato), tipologia, pdc (€ piano di cura), accettato (0/1), pagato (€, solo se accettato).',
   medici: 'Un preventivo per medico che ha fatto la visita, da settembre 2026. Una visita con più medici compare una volta per ognuno (condiviso=1). Campi: sede, anno, mese, trimestre, medico, tipologia, pdc, accettato, pagato, condiviso.',
   dilazionati: 'Rate di pagamenti dilazionati: sede, anno, mese, pagato. Non entrano nei KPI; servono solo per il fatturato totale (incassato + dilazionati).',
+  chiamate: 'Una riga per ogni chiamata ai lead (Gestione lead; registrate dal 2 dicembre 2026): data, anno, mese, giorno (lunedì…), ora (0-23), setter (chi ha chiamato), esito (esito dato in quella chiamata), n_chiamata (1ª, 2ª… chiamata a quel lead), risposto (1 se esito appuntamento fissato, disdetto, da richiamare o non interessato), canale, sede (del lead), lead (codice anonimo, es. L12: stesso codice = stesso lead).',
+  lead: 'Un lead per riga (Gestione lead): lead (codice anonimo, uguale a quello di «chiamate»), arrivato (data di arrivo), anno, mese, canale, sede, origine (manuale/excel), esito (esito attuale), chiamate (quante), risposto (ha risposto almeno una volta: 1/0), stato_lavoro (ok, fermo = da lavorare, pausa, settima, esaurito, chiuso), ore_alla_prima_chiamata, setter (chi ha fissato l\'appuntamento), appuntamento (1/0, compresi i disdetti), fissato_il, data_appuntamento, disdetto (1/0), visita (presentato, disdetto, non_trovato, attesa, senza_data), presentato (1/0), esito_visita (A/S/R), incassato (€ pagato dal paziente nel CRM da quella data), note e info (testo scritto dai setter, con nomi, telefoni ed email tolti).',
   opportunita: 'Riga per riga (esclusi dilazionati), per analisi di dettaglio: sede, anno, mese, trimestre, data (AAAA-MM-GG), tipologia, canale_crm (marketing grezzo), dettaglio_canale (nome del partner per CONVENZIONI, nome dell\'evento per EVENTO), pdc, esito (A accettato, S sospeso, R rifiutato), accettato, pagato, tipo_pdc, venditore_crm, medici.',
 };
-const NOMI_DS = ['preventivi', 'medici', 'dilazionati', 'opportunita'];
+// dataset presenti in DATA: preventivi, medici, dilazionati, opportunita; chiamate e lead solo per chi ha Gestione lead
 function strumenti(DATA) {
-  const ds = name => { const d = DATA[name]; if (!Array.isArray(d)) throw new Error('Dataset sconosciuto: ' + name + '. Usa: ' + NOMI_DS.join(', ')); return d; };
+  const NOMI_DS = Object.keys(DATA).filter(k => Array.isArray(DATA[k]) && DESC[k]);
+  const ds = name => { const d = DATA[name]; if (!Array.isArray(d) || !DESC[name]) throw new Error('Dataset sconosciuto: ' + name + '. Usa: ' + NOMI_DS.join(', ')); return d; };
   return [
     { name: 'schema', description: 'Descrive i dataset del CRM: righe, campi e valori possibili dei campi testuali. Chiamalo per primo se non conosci i valori esatti (nomi di studi, medici, venditori, canali, tipologie).',
       input_schema: { type: 'object', properties: { dataset: { type: 'string', enum: NOMI_DS } } },
@@ -246,7 +251,7 @@ function strumenti(DATA) {
         for (const n of names) {
           const rows = ds(n), fields = rows.length ? Object.keys(rows[0]) : [];
           const valori = {};
-          for (const f of fields) if (!NUMERIC.has(f) && f !== 'data') {
+          for (const f of fields) if (!NUMERIC.has(f) && !LIBERI.has(f)) {
             const c = new Map(); rows.forEach(r => c.set(r[f], (c.get(r[f]) || 0) + 1));
             valori[f] = [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([v, k]) => `${v} (${k})`);
           }
@@ -274,12 +279,14 @@ function strumenti(DATA) {
         else if (gb.length) out.sort((a, b) => gb.reduce((c, g) => c || (typeof a[g] === 'number' ? a[g] - b[g] : String(a[g]).localeCompare(String(b[g]), 'it')), 0));
         return { righe_filtrate: rows.length, gruppi_totali: out.length, risultati: out.slice(0, Math.min(Number(input.limit) || 300, 300)) };
       } },
-    { name: 'rows', description: 'Restituisce righe singole (già senza dati dei pazienti) di un dataset filtrato, per esempi o controlli puntuali. Massimo 60 righe.',
+    { name: 'rows', description: 'Restituisce righe singole (già senza dati dei pazienti) di un dataset filtrato, per esempi o controlli puntuali. Massimo 60 righe (200 per «lead», per leggere le note: filtra per esito, canale, setter o periodo e usa il filtro contains sulle note).',
       input_schema: { type: 'object', properties: { dataset: { type: 'string', enum: NOMI_DS }, filters: { type: 'array', items: { type: 'object' } }, sort_by: { type: 'string' }, desc: { type: 'boolean' }, limit: { type: 'integer' } }, required: ['dataset'] },
       execute(input) {
         let rows = applyFilters(ds(String(input.dataset)), input.filters).slice();
         if (input.sort_by) { const f = String(input.sort_by); rows.sort((a, b) => { const c = typeof a[f] === 'number' ? a[f] - b[f] : String(a[f]).localeCompare(String(b[f]), 'it'); return input.desc === false ? c : -c; }); }
-        return { totale: rows.length, righe: rows.slice(0, Math.min(Number(input.limit) || 30, 60)) };
+        // righe dei lead con note: al massimo 200 (per leggere le note e trovare temi ricorrenti)
+        const max = input.dataset === 'lead' ? 200 : 60;
+        return { totale: rows.length, righe: rows.slice(0, Math.min(Number(input.limit) || 30, max)) };
       } },
   ];
 }

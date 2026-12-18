@@ -427,6 +427,13 @@ Regole dei KPI, uguali alla Dashboard dati:
 - Trimestri: Q1 gen-mar, Q2 apr-giu, Q3 lug-set, Q4 ott-dic.
 
 Formato: comincia con la risposta in una o due frasi, poi una tabella Markdown se ci sono più righe da confrontare, poi al massimo 2-3 osservazioni utili. Euro senza decimali con il punto delle migliaia (es. 12.450 €), percentuali con un decimale (es. 41,3%). Indica in una riga finale quali filtri hai usato se non è ovvio. Segnala quando un numero è basato su pochi preventivi (meno di 10). Nei dati non ci sono nomi di pazienti: non nominarli mai.`;
+const REGOLE_LEAD = `
+
+Gestione lead (dataset «chiamate» e «lead»):
+- Domande su chiamate, esiti, setter, risposte, orari migliori per chiamare → «chiamate» (una riga = una chiamata; le chiamate si registrano dal 2 dicembre 2026). % risposta = risposto ÷ chiamate.
+- Domande sui lead, sugli appuntamenti, sui presentati, sui disdetti, sull'incassato dei lead, sui canali che portano lead migliori → «lead» (una riga = un lead). Appuntamenti = appuntamento=1 (compresi i disdetti); non presentati = visita «disdetto» o «non_trovato».
+- Domande su cosa dicono i lead (obiezioni, motivi del no, richieste) → leggi le note con rows su «lead» (filtra per esito, canale, setter o periodo; al massimo 200 righe) e riassumi i temi ricorrenti con quante volte compaiono. Non riportare frasi che possano far riconoscere una persona.
+- Il lead è un codice anonimo (L12): non è un nome e non va presentato come tale. Nelle note nomi, telefoni ed email sono già tolti ([lead], [nome], [numero]).`;
 app.post('/api/chiedi', needUser, need('chiedi'), wrap(async (req, res) => {
   const turni = (Array.isArray(req.body.messaggi) ? req.body.messaggi : []).slice(-12)
     .map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '').slice(0, 6000) })).filter(m => m.content);
@@ -434,10 +441,13 @@ app.post('/api/chiedi', needUser, need('chiedi'), wrap(async (req, res) => {
   if (!turni.length || turni[turni.length - 1].role !== 'user') return bad(res, 400, 'Scrivi una domanda.');
   const sedi = sediDi(req, 'chiedi');
   const DATA = await datiKpi(sedi.map(s => s.id), null);
+  // chiamate e lead (Gestione lead) solo per chi ha la sezione
+  const conLead = !!req.me.perm.lead;
+  if (conLead) Object.assign(DATA, await datiLeadAI());
   const quando = new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' });
   try {
-    const r = await consumo.chiediConStrumenti('crm_chiedi', regole(sedi.map(s => s.nome), quando), turni, K.strumenti(DATA), 4000);
-    res.json({ testo: r.text, troncato: r.troncato, passi: r.passi.map(p => p.nome === 'aggregate' ? `calcolo su ${p.input.dataset}${(p.input.group_by || []).length ? ' per ' + p.input.group_by.join(', ') : ''}` : p.nome === 'rows' ? `righe di ${p.input.dataset}` : 'struttura dei dati') });
+    const r = await consumo.chiediConStrumenti('crm_chiedi', regole(sedi.map(s => s.nome), quando) + (conLead ? REGOLE_LEAD : ''), turni, K.strumenti(DATA), 4000);
+    res.json({ testo: r.text, troncato: r.troncato, conLead, passi: r.passi.map(p => p.nome === 'aggregate' ? `calcolo su ${p.input.dataset}${(p.input.group_by || []).length ? ' per ' + p.input.group_by.join(', ') : ''}` : p.nome === 'rows' ? `righe di ${p.input.dataset}` : 'struttura dei dati') });
   } catch (e) { if (e.status) return bad(res, e.status, e.message); throw e; }
 }));
 
@@ -733,15 +743,48 @@ app.post('/api/lead/importa/conferma', needUser, need('lead'), wrap(async (req, 
   res.json({ ok: true, inseriti: p.righe.length, doppioni: p.doppioni, scartate: p.scartate, senzaCanale: p.senzaCanale });
 }));
 // dashboard dei setter: chiamate, appuntamenti e, per chi ha l'appuntamento, cosa dice il CRM (cercato per nome e cognome)
-app.get('/api/lead/dashboard', needUser, need('lead'), wrap(async (req, res) => {
-  const { rows: leads } = await db.q(`select id, nome, cognome, marketing, esito, to_char(data_lead, 'YYYY-MM-DD') as data_lead, to_char(data_fissato, 'YYYY-MM-DD') as data_fissato,
-    to_char(data_app, 'YYYY-MM-DD') as data_app, setter_id, setter_nome, sede_nome, creato_il, to_char(creato_il at time zone 'Europe/Rome', 'YYYY-MM-DD') as caricato from leads`);
-  // appuntamenti: fissati e disdetti (il disdetto si cerca lo stesso nel CRM: se c'è, si è presentato comunque)
+// appuntamenti (fissati e disdetti) → visita nel CRM; il disdetto si cerca lo stesso: se c'è, si è presentato comunque
+async function visiteLead(leads) {
   const fiss = leads.filter(l => LD.CON_APP.includes(l.esito));
   const date = fiss.flatMap(l => [l.data_fissato, l.data_app, l.data_lead]).filter(Boolean).sort();
   let prev = [];
   if (date.length) prev = (await db.q(`select sede_nome, to_char(data, 'YYYY-MM-DD') as data, paziente, esito, pagato::float, pdc::float, tipo_ov from preventivi where data >= $1`, [LD.giorni(date[0], -7)])).rows;
-  const visite = new Map(LD.confronta(fiss, prev, oggi()).map(v => [v.id, v]));
+  return new Map(LD.confronta(fiss, prev, oggi()).map(v => [v.id, v]));
+}
+// Dataset di Gestione lead per Chiedi al CRM, senza dati personali: il lead è un codice (L1, L2…), le note sono ripulite (LD.oscura).
+async function datiLeadAI() {
+  const { rows: leads } = await db.q(`select ${LEAD_COL}, info, note from leads order by creato_il`);
+  const visite = await visiteLead(leads);
+  const cod = new Map(leads.map((l, i) => [l.id, 'L' + (i + 1)]));
+  // tutti i nomi e cognomi conosciuti (lead e pazienti del CRM): si tolgono dalle note prima di mandarle all'AI
+  const nomi = new Set();
+  for (const l of leads) LD.parole(`${l.nome || ''} ${l.cognome || ''}`).forEach(w => nomi.add(w));
+  for (const r of (await db.q(`select distinct paziente from preventivi where paziente <> ''`)).rows) LD.parole(r.paziente).forEach(w => nomi.add(w));
+  const { rows: ch } = await db.q(`select c.lead_id, c.esito, c.n, c.chi_nome, to_char(c.quando at time zone 'Europe/Rome', 'YYYY-MM-DD') as data,
+    extract(hour from c.quando at time zone 'Europe/Rome')::int as ora, extract(isodow from c.quando at time zone 'Europe/Rome')::int as dow, coalesce(l.marketing, '') as canale, coalesce(l.sede_nome, '') as sede
+    from lead_chiamate c join leads l on l.id = c.lead_id order by c.quando`);
+  const GIORNI = ['', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'], breve = s => String(s || '').replace(/^to\s*smile\s*/i, '') || 'Non indicata';
+  const prima = new Map(); for (const c of ch) if (!prima.has(c.lead_id)) prima.set(c.lead_id, c);
+  const { rows: pq } = await db.q(`select lead_id, min(quando) as t from lead_chiamate group by 1`);
+  const primaT = new Map(pq.map(p => [p.lead_id, p.t]));
+  const risposto = new Set(ch.filter(c => LD.RISPOSTE.includes(c.esito)).map(c => c.lead_id));
+  const chiamate = ch.map(c => ({ data: c.data, anno: +c.data.slice(0, 4), mese: +c.data.slice(5, 7), giorno: GIORNI[c.dow], ora: c.ora, setter: c.chi_nome || 'Non indicato', esito: c.esito,
+    n_chiamata: c.n, risposto: LD.RISPOSTE.includes(c.esito) ? 1 : 0, canale: c.canale || 'N/D', sede: breve(c.sede), lead: cod.get(c.lead_id) }));
+  const lead = leads.map(l => {
+    const v = visite.get(l.id), app = LD.CON_APP.includes(l.esito), t = primaT.get(l.id);
+    return { lead: cod.get(l.id), arrivato: l.data_lead, anno: +String(l.data_lead).slice(0, 4), mese: +String(l.data_lead).slice(5, 7), canale: l.marketing || 'N/D', sede: breve(l.sede_nome),
+      origine: l.origine, esito: l.esito, chiamate: l.chiamate || 0, risposto: risposto.has(l.id) || LD.RISPOSTE.includes(l.esito) ? 1 : 0, stato_lavoro: LD.statoLavoro(l).stato,
+      ore_alla_prima_chiamata: t ? Math.round((new Date(t) - new Date(l.creato_il)) / 36e4) / 10 : null,
+      setter: l.setter_nome || '', appuntamento: app ? 1 : 0, fissato_il: l.data_fissato || '', data_appuntamento: l.data_app || '', disdetto: l.esito === LD.DISDETTO ? 1 : 0,
+      visita: v ? (v.stato === 'trovato' ? 'presentato' : v.stato) : '', presentato: v?.stato === 'trovato' ? 1 : 0, esito_visita: v?.esito || '', incassato: v?.incassato || 0,
+      note: LD.oscura(l.note, l, nomi), info: LD.oscura(l.info, l, nomi) };
+  });
+  return { chiamate, lead };
+}
+app.get('/api/lead/dashboard', needUser, need('lead'), wrap(async (req, res) => {
+  const { rows: leads } = await db.q(`select id, nome, cognome, marketing, esito, to_char(data_lead, 'YYYY-MM-DD') as data_lead, to_char(data_fissato, 'YYYY-MM-DD') as data_fissato,
+    to_char(data_app, 'YYYY-MM-DD') as data_app, setter_id, setter_nome, sede_nome, creato_il, to_char(creato_il at time zone 'Europe/Rome', 'YYYY-MM-DD') as caricato from leads`);
+  const visite = await visiteLead(leads);
   res.set('Cache-Control', 'no-store');
   const { rows: lav } = await db.q(`select ${LEAD_COL} from leads`);
   // chiamate per giorno, chi ha chiamato, esito dato in quella chiamata e canale del lead (per esiti, performance setter e profilazione)

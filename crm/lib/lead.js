@@ -174,4 +174,26 @@ function statoLavoro(l, ora = Date.now()) {
   return ora - rif > H48 ? { stato: 'fermo' } : { stato: 'ok' };
 }
 
-module.exports = { DISDETTO, CON_APP, statoLavoro, senza48, CANALI_SENZA_48H, CHIUSI, RISPOSTE, ESITI, FISSATO, CAMPI, normTel, normNome, parole, giorni, leggiTabella, suggerisci, preparaImport, confronta, csv };
+// Testo dei setter (note, info) per l'AI: via telefoni, email, indirizzi web e TUTTI i nomi di persona che conosciamo
+// (nome e cognome di ogni lead e di ogni paziente del CRM, «nomi»), più i nomi dopo un titolo (sig., sig.ra, dott., signora…).
+// Le parole comuni che sono anche cognomi (Costa, Porta, Rosa…) restano solo se scritte minuscole.
+const COMUNI = new Set(('ROSA PORTA COSTA BELLA SOLE FIORE LUCE PACE MARINA CARO BIANCO BIANCHI NERO VERDE FERRO PIANO MONTE MARE SERA VITA GRANDE PICCOLO BASSO ALTO FORTE ' +
+  'LUNGO MORO RICCO SANTO CONTE PAPA DONNA MAGGIO APRILE AGOSTO MARZO NATALE PASQUA DENTE DENTI LEONE GALLO LUPO ORSO VOLPE CAMPO FONTANA CASA VILLA PORTO RIVA SALA TORRE SERRA ' +
+  'PALMA OLIVA CHIARA SERENA FELICE BENEDETTO AMATO SALVO GIUSTO FIGLIO FIGLIA MOGLIE MARITO MADRE PADRE NONNO NONNA').split(' '));
+function oscura(testo, l = {}, nomi = null) {
+  let t = String(testo || '').replace(/\s+/g, ' ').trim();
+  if (!t) return '';
+  t = t.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]').replace(/https?:\/\/\S+|www\.\S+/gi, '[link]')
+    .replace(/(?:\+|00)?\d[\d\s./-]{5,}\d/g, '[numero]');
+  const suo = new Set(parole(`${l.nome || ''} ${l.cognome || ''}`).filter(w => w.length >= 3));
+  t = t.replace(/[A-Za-zÀ-ÖØ-öø-ÿ]+/g, w => {
+    const n = normNome(w);
+    if (suo.has(n)) return '[lead]';
+    if (!nomi || n.length < 3 || !nomi.has(n)) return w;
+    return COMUNI.has(n) && w === w.toLowerCase() ? w : '[nome]';
+  });
+  t = t.replace(/\b(sig\.?(?:ra|na|nora|nor|nore)?|signor[ae]?|dott\.?(?:ssa)?|dottor(?:essa)?|dr\.?(?:ssa)?|prof\.?(?:ssa)?)\s+[A-ZÀ-Ý][\wÀ-ÿ']*(?:\s+[A-ZÀ-Ý][\wÀ-ÿ']*)?/g, '$1 [nome]');
+  return t.slice(0, 600);
+}
+
+module.exports = { oscura, DISDETTO, CON_APP, statoLavoro, senza48, CANALI_SENZA_48H, CHIUSI, RISPOSTE, ESITI, FISSATO, CAMPI, normTel, normNome, parole, giorni, leggiTabella, suggerisci, preparaImport, confronta, csv };
