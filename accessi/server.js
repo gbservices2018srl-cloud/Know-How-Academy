@@ -121,7 +121,7 @@ setInterval(() => { const now = Date.now(); for (const [k, a] of hits) if (!a.so
 // spente: app spente dal pannello (la persona vede il riquadro grigio, l'amministratore dell'app la usa normalmente)
 // una «micro app» (I miei compensi) non ha un suo riquadro per chi non la amministra: sta dentro Comunicazioni ed eventi
 const inMicro = (a, apps) => apps[a.key] !== 'admin' && APPS.some(v => v.micro?.some(m => m.key === a.key) && v.gruppo.some(k => apps[k]));
-const appsForUser = (apps, spente = new Set()) => APPS.filter(a => apps[a.key] && !(a.dentro && apps[a.dentro]) && !inMicro(a, apps)).map(a => ({ key: a.key, name: a.name, url: a.url, link: a.sso ? `/sso/${a.key}` : a.url,
+const appsForUser = (apps, spente = new Set()) => APPS.filter(a => apps[a.key] && !a.senzaRiquadro && !(a.dentro && apps[a.dentro]) && !inMicro(a, apps)).map(a => ({ key: a.key, name: a.name, url: a.url, link: a.sso ? `/sso/${a.key}` : a.url,
   color: a.color, desc: a.desc, role: apps[a.key],
   // un riquadro "contenitore" (Gestione ASO) è spento quando sono spente tutte le app che la persona ha lì dentro
   ...((a.virtuale ? (a.gruppo || []).filter(k => apps[k]).every(k => spente.has(k)) : spente.has(a.key)) ? { spenta: true } : {}) }));
@@ -252,7 +252,7 @@ const fullName = u => `${u.first_name} ${u.last_name}`.trim() || u.email;
 /* ---------- accesso ---------- */
 app.get('/api/me', needUser, wrap(async (req, res) => {
   res.json({ user: store.publicUser(req.user), apps: appsForUser(req.apps, await store.appSpente()), admin: isAdmin(req), mail: mail.enabled(),
-    classifiche: require('../lib/suite').accesa('classifiche'), collegamenti: !!req.user.owner || (!!require('../lib/suite').TENANT && req.apps?.accessi === 'admin') });
+    classifiche: require('../lib/suite').accesa('classifiche'), classificheTutte: !!req.apps?.classifiche, collegamenti: !!req.user.owner || (!!require('../lib/suite').TENANT && req.apps?.accessi === 'admin') });
 }));
 
 app.post('/api/login', wrap(async (req, res) => {

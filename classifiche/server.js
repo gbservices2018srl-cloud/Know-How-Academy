@@ -19,7 +19,7 @@ const CAT = ['comm', 'medici', 'rec', 'aso'];
 app.use(wrap(async (req, res, next) => {
   const c = await store.check(accessi.readCookie(req));
   if (c) {
-    const u = c.user, admin = !!u.owner || c.apps.accessi === 'admin';
+    const u = c.user, admin = !!u.owner || c.apps.accessi === 'admin' || !!c.apps.classifiche; // «vede tutto»: permesso in Gestione accessi
     const mia = C.CATEGORIA_DI[u.figura] || '';
     req.me = { id: u.id, nome: `${u.first_name || ''} ${u.last_name || ''}`.trim(), figura: u.figura || '', admin, mia, categorie: admin ? CAT : mia ? [mia] : [] };
   }

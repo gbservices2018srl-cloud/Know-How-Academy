@@ -202,6 +202,10 @@ module.exports = require('../lib/suite').filtraApps([
     desc: 'I lead in arrivo: esito della chiamata, appuntamento e setter. Vede i lead di tutte le sedi.' },
   { key: 'crm_liste', name: 'Liste (amministratore)', url: 'https://appgestione.it/crm/?v=liste', color: 'yellow', dentro: 'crm', adminOnly: true,
     desc: 'Elenchi delle scelte del CRM (tipi di opportunità, marketing, tipi PDC) e importazione dal vecchio foglio Google.' },
+  // Classifiche e medaglie: ognuno vede già la classifica del suo ruolo (RAP/RUL, Medico, REC, ASO) senza permesso.
+  // Questo permesso serve solo per far vedere TUTTE le classifiche e i medaglieri (come l'amministrazione) a chi non è admin. Nessun riquadro: si apre dal bottone in alto.
+  { key: 'classifiche', name: 'Classifiche e medaglie (vede tutto)', url: '/classifiche/', color: 'yellow', adminOnly: true, senzaRiquadro: true,
+    desc: 'Vede tutte le classifiche e tutti i medaglieri, come l\'amministrazione.' },
   { key: 'accessi', name: 'Gestione accessi', url: '/admin', color: 'grey', adminOnly: true,
     desc: 'Approva le registrazioni e decide chi entra in quali app.' },
 ]);
