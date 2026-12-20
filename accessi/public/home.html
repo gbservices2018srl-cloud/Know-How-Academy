@@ -291,7 +291,7 @@ fetch('/api/backup/stato', { credentials: 'include' }).then(r => r.ok ? r.json()
     e.preventDefault();
     const w = window.open('about:blank', '_blank'); // si apre subito (al tocco), poi riceve l'indirizzo
     try {
-      const r = await fetch('/api/backup/link?parte=' + encodeURIComponent(new URL(l.href).searchParams.get('parte')), { method: 'POST', credentials: 'include' });
+      const r = await fetch('/api/backup/link?parte=' + encodeURIComponent(new URL(l.href).searchParams.get('parte')), { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Errore');
       if (w) w.location.href = j.url; else location.href = j.url;
     } catch (x) { if (w) w.close(); alert(x.message || 'Download non riuscito: riprova.'); }
