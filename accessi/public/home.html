@@ -277,16 +277,25 @@ $('#pwf').addEventListener('submit', async e => {
 </script>
 <script>
 // backup completo della suite (solo il titolare): stato della copia di stanotte e download, in piccolo nel piè di pagina
-// i link si aprono in una nuova scheda: dall'app sulla schermata Home dell'iPhone un download nella stessa finestra non parte
+// i download si aprono in una nuova finestra con un link usa-e-getta: dall'app sulla schermata Home dell'iPhone nella stessa finestra non partono
 fetch('/api/backup/stato', { credentials: 'include' }).then(r => r.ok ? r.json() : null).then(b => {
   if (!b || !b.visibile) return;
   const el = document.getElementById('bk'), n = b.notte;
   const stato = n && n.ultimo ? (n.ok ? 'Backup di stanotte <b>OK</b>' : 'Backup di stanotte <b style="color:#b45309">non riuscito</b>') : 'Backup notturno <b>in preparazione</b>';
   const P = (n && n.parti) || {}, extra = [['finanza', 'Gestione finanziaria'], ['nuovalab', 'Nuovalab'], ['ticket', 'Ticket'], ['file', 'file allegati']]
     .filter(([k]) => k === 'file' ? (P['file-nuovalab'] || P['file-ticket']) : P[k] && typeof P[k] === 'object')
-    .map(([k, t]) => `<a target="_blank" rel="noopener" href="/api/backup/scarica?parte=${k}">${t}</a>`).join(' · ');
-  el.innerHTML = `${stato} · ${extra ? '<a target="_blank" rel="noopener" href="/api/backup/scarica?parte=tutto"><b>scarica tutto</b></a> (oppure solo: <a target="_blank" rel="noopener" href="/api/backup/scarica?parte=dati">dati delle app</a> · ' + extra + ')' : '<a target="_blank" rel="noopener" href="/api/backup/scarica?parte=dati">scarica</a>'}${b.avviso ? ' · <span style="color:#b45309">non scarichi una copia da più di 7 giorni</span>' : ''}`;
+    .map(([k, t]) => `<a data-bk href="/api/backup/scarica?parte=${k}">${t}</a>`).join(' · ');
+  el.innerHTML = `${stato} · ${extra ? '<a data-bk href="/api/backup/scarica?parte=tutto"><b>scarica tutto</b></a> (oppure solo: <a data-bk href="/api/backup/scarica?parte=dati">dati delle app</a> · ' + extra + ')' : '<a data-bk href="/api/backup/scarica?parte=dati">scarica</a>'}${b.avviso ? ' · <span style="color:#b45309">non scarichi una copia da più di 7 giorni</span>' : ''}`;
   el.hidden = false;
+  el.querySelectorAll('a[data-bk]').forEach(l => l.addEventListener('click', async e => {
+    e.preventDefault();
+    const w = window.open('about:blank', '_blank'); // si apre subito (al tocco), poi riceve l'indirizzo
+    try {
+      const r = await fetch('/api/backup/link?parte=' + encodeURIComponent(new URL(l.href).searchParams.get('parte')), { method: 'POST', credentials: 'include' });
+      const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Errore');
+      if (w) w.location.href = j.url; else location.href = j.url;
+    } catch (x) { if (w) w.close(); alert(x.message || 'Download non riuscito: riprova.'); }
+  }));
 }).catch(() => {});
 </script>
 </body>

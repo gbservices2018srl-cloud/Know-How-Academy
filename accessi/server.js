@@ -1527,9 +1527,23 @@ app.get('/api/_backup/esporta', wrap(async (req, res) => {
 }));
 // per l'amministratore: stato della copia di stanotte e download (solo il proprietario dell'azienda)
 const needOwner = (req, res, next) => req.user?.owner ? next() : bad(res, 403, 'Solo il titolare può scaricare il backup completo.');
-async function chiediBackup(percorso) {
-  return fetch(`${BACKUP_URL}${percorso}${percorso.includes('?') ? '&' : '?'}cliente=${encodeURIComponent(MIO())}`, { headers: { Authorization: 'Bearer ' + tokenMio() }, signal: AbortSignal.timeout(20000) });
+async function chiediBackup(percorso, ms = 20000) {
+  return fetch(`${BACKUP_URL}${percorso}${percorso.includes('?') ? '&' : '?'}cliente=${encodeURIComponent(MIO())}`, { headers: { Authorization: 'Bearer ' + tokenMio() }, signal: AbortSignal.timeout(ms) });
 }
+// link di download usa-e-getta (2 minuti): dall'app sulla schermata Home dell'iPhone il download si apre in Safari,
+// che non ha il cookie dell'accesso; il link vale una volta sola e solo per il titolare che l'ha chiesto
+const linkBackup = new Map();
+app.post('/api/backup/link', needUser, needOwner, wrap(async (req, res) => {
+  for (const [k, v] of linkBackup) if (v.scade < Date.now()) linkBackup.delete(k);
+  const t = nodeCrypto.randomBytes(24).toString('hex'), parte = String(req.query.parte || req.body?.parte || 'dati').slice(0, 20);
+  linkBackup.set(t, { email: req.user.email, scade: Date.now() + 120000 });
+  res.json({ url: `/api/backup/scarica?parte=${encodeURIComponent(parte)}&t=${t}` });
+}));
+const conLinkBackup = (req, res, next) => {
+  const v = req.query.t && linkBackup.get(String(req.query.t));
+  if (v) { linkBackup.delete(String(req.query.t)); if (v.scade >= Date.now()) { req.user = { email: v.email, owner: true }; return next(); } }
+  return needUser(req, res, () => needOwner(req, res, next));
+};
 app.get('/api/backup/stato', needUser, wrap(async (req, res) => {
   if (!req.user.owner) return res.json({ visibile: false });
   let notte = null; try { const r = await chiediBackup('/api/_backup/stato'); if (r.ok) notte = await r.json(); } catch {}
@@ -1537,13 +1551,13 @@ app.get('/api/backup/stato', needUser, wrap(async (req, res) => {
   const giorni = d?.il ? Math.floor((Date.now() - new Date(d.il)) / 86400000) : null;
   res.set('Cache-Control', 'no-store').json({ visibile: true, notte, scaricato: d?.il || null, avviso: giorni === null || giorni > 7 });
 }));
-app.get('/api/backup/scarica', needUser, needOwner, wrap(async (req, res) => {
+app.get('/api/backup/scarica', conLinkBackup, wrap(async (req, res) => {
   const parte = ['dati', 'finanza', 'nuovalab', 'ticket', 'file', 'tutto'].includes(req.query.parte) && MIO() === 'tosmile' ? req.query.parte : 'dati';
   const giorno = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
   await store.q(`insert into suite.backup_scarichi (slug, da) values ($1, $2)`, [MIO(), req.user.email]).catch(() => {});
   // prima la copia di stanotte (da Gestione finanziaria); se non c'è, i dati si esportano adesso
   try {
-    const r = await chiediBackup(`/api/_backup/ultimo?parte=${parte}`);
+    const r = await chiediBackup(`/api/_backup/ultimo?parte=${parte}`, 3 * 3600 * 1000); // file grandi: il download può durare a lungo
     if (r.ok && r.body) {
       res.set({ 'Content-Type': r.headers.get('content-type') || 'application/gzip', 'Content-Disposition': r.headers.get('content-disposition') || `attachment; filename="backup-${MIO()}-${parte}-${giorno}.tar.gz"`, 'Cache-Control': 'no-store' });
       const { Readable } = require('stream'); return Readable.fromWeb(r.body).pipe(res);
