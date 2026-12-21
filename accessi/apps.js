@@ -96,7 +96,9 @@ module.exports = require('../lib/suite').filtraApps([
     desc: 'Comunicazioni aziendali, calendario eventi e, per i medici, le comunicazioni cliniche con le ASO.' },
   { key: 'calendario', name: 'Calendario eventi', url: 'https://calendario.appgestione.it', color: 'yellow',
     dentro: 'area_comunicazioni', // si apre dal riquadro Comunicazioni (e dal pulsante "Eventi" di Comunicazioni aziendali)
-    segue: 'comunicazioni',  // non è più un'app a sé: permesso, ruolo, sospensione, interruttore e notifiche sono quelli di Comunicazioni ed eventi
+    // permesso proprio (dicembre 2026): Utente = vede gli eventi e si iscrive; Amministratore = vede tutto (iscritti, presenze) e crea eventi.
+    // Si dà da solo come Utente a chi viene attivato da ora; le persone già attive restano come sono.
+    auto: 'tutti',
     desc: 'Formazione, riunioni ed eventi aziendali, con iscrizione.' },
   // Gestione ASO: riquadro unico che raccoglie Magazzino, Compliance sterilizzazione e Registro impianti.
   // È "virtuale": non si assegna, compare a chi ha almeno una delle tre app (che non hanno più un riquadro proprio).

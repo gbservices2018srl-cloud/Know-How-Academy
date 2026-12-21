@@ -133,6 +133,10 @@ async function migrate() {
     for (const x of APPS.filter(x => x.autoFigura && x.key !== 'clinica'))
       await q(`insert into app_auto (user_id, app) select id, $1 from users where status <> 'pending' and figura = any($2) on conflict do nothing`, [x.key, [].concat(x.autoFigura)]);
   }
+  // Calendario eventi con permesso proprio (prima seguiva Comunicazioni): chi è già attivo resta com'è (stesso ruolo di oggi),
+  // l'accesso automatico da Utente vale solo per chi viene attivato da ora. Una volta sola.
+  if ((await q(`insert into migrazioni (k) values ('calendario-permesso-proprio') on conflict do nothing`)).rowCount)
+    await q(`insert into app_auto (user_id, app) select id, 'calendario' from users where status <> 'pending' on conflict do nothing`);
   // Compenso medici a tutti i medici e gli igienisti attivi (solo i loro compensi). Una volta sola: dopo vale la regola automatica.
   if (!process.env.TENANT_SLUG && (await q(`insert into migrazioni (k) values ('compensi-medici-igienisti') on conflict do nothing`)).rowCount) {   // solo To Smile
     const { rowCount } = await q(`insert into user_apps (user_id, app, role, livello) select id, 'compensi', 'user', 'medico' from users
