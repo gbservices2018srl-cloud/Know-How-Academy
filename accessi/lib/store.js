@@ -137,6 +137,11 @@ async function migrate() {
   // l'accesso automatico da Utente vale solo per chi viene attivato da ora. Una volta sola.
   if ((await q(`insert into migrazioni (k) values ('calendario-permesso-proprio') on conflict do nothing`)).rowCount)
     await q(`insert into app_auto (user_id, app) select id, 'calendario' from users where status <> 'pending' on conflict do nothing`);
+  // Calendario a tutti: ogni persona attiva che non l'ha lo riceve da Utente (chi l'ha già tiene il suo ruolo). Una volta sola.
+  if ((await q(`insert into migrazioni (k) values ('calendario-a-tutti') on conflict do nothing`)).rowCount) {
+    const { rowCount } = await q(`insert into user_apps (user_id, app, role) select id, 'calendario', 'user' from users where status = 'active' and not owner on conflict (user_id, app) do nothing`);
+    console.log(`Calendario eventi acceso da Utente a ${rowCount} persone`);
+  }
   // Compenso medici a tutti i medici e gli igienisti attivi (solo i loro compensi). Una volta sola: dopo vale la regola automatica.
   if (!process.env.TENANT_SLUG && (await q(`insert into migrazioni (k) values ('compensi-medici-igienisti') on conflict do nothing`)).rowCount) {   // solo To Smile
     const { rowCount } = await q(`insert into user_apps (user_id, app, role, livello) select id, 'compensi', 'user', 'medico' from users
