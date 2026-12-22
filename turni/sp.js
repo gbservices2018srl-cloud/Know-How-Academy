@@ -69,6 +69,9 @@ module.exports = function sp(app, ctx) {
       create table if not exists sp_turni (id text primary key, user_id text not null, giorno date not null, sede_id text, da text not null, a text not null,
         pausa int not null default 0, nota text not null default '', aggiornato timestamptz not null default now());
       create index if not exists sp_turni_g on sp_turni (giorno, user_id);
+      -- Turni a griglia (dicembre 2026): settimana tipo per sede; da qui l'app scrive da sola i turni dei giorni (sp_turni)
+      create table if not exists sp_griglia (id int primary key check (id = 1), data jsonb not null default '{"turni":[],"sost":{}}',
+        version int not null default 1, aggiornata_il timestamptz not null default now(), aggiornata_da text not null default '');
       create table if not exists sp_preset (id text primary key, nome text not null, da text not null, a text not null, pausa int not null default 0, ordine int not null default 0);
       create table if not exists sp_richieste (id text primary key, user_id text not null, tipo text not null, dal date not null, al date not null,
         ora_da text, ora_a text, quanti numeric, sost_id text, sost_ok boolean, stato text not null, nota text not null default '', prot text not null default '',
@@ -175,11 +178,8 @@ module.exports = function sp(app, ctx) {
       create table if not exists sp_sotto (user_id text not null, obiettivo_id text not null, chiave text not null, testo text not null default '',
         fatto timestamptz, verificato timestamptz, verificato_da text, verificato_nome text, primary key (user_id, obiettivo_id, chiave));
       create table if not exists sp_guadagni (user_id text not null, mese text not null, dati jsonb not null, aggiornato timestamptz not null default now(), primary key (user_id, mese));
-      -- turni dal planning dei medici: i file caricati (si tengono tutti), i cognomi collegati a mano, la bozza del mese
-      create table if not exists sp_plan (id text primary key, file_nome text not null default '', file bytea not null, foglio text not null default '', titolo text not null default '',
-        celle jsonb not null default '[]', avvisi jsonb not null default '[]', fogli jsonb not null default '[]', caricato timestamptz not null default now(), da text not null default '');
-      create table if not exists sp_plan_alias (nome text primary key, user_id text, il timestamptz not null default now());
-      create table if not exists sp_plan_bozza (mese text primary key, plan_id text, dati jsonb not null, creata timestamptz not null default now(), pubblicata timestamptz);
+      -- planning medici da Excel: tolto (dicembre 2026), al suo posto la griglia Turni di lavoro → Settimana tipo
+      drop table if exists sp_plan_bozza; drop table if exists sp_plan_alias; drop table if exists sp_plan;
     `);
     // turni tipo per riempire il calendario in fretta (si cambiano in Turni di lavoro)
     const { rows } = await q('select count(*)::int n from sp_preset');
@@ -1494,145 +1494,151 @@ module.exports = function sp(app, ctx) {
     res.json({ ok: true });
   }));
 
-  // turni: modifica di un giorno, copia della settimana, turni tipo
-  /* ---------- turni dal planning dei medici ---------- */
-  const PL = require('./lib/planning');
-  const pianoAttivo = async () => (await q('select id, file_nome, foglio, titolo, celle, avvisi, fogli, caricato from sp_plan order by caricato desc limit 1')).rows[0] || null;
-  const aliasPl = async () => Object.fromEntries((await q('select nome, user_id from sp_plan_alias')).rows.map(r => [r.nome, r.user_id || '']));
-  // medici (figura Medico o medico in Nuovalab) e igienisti
-  const mediciPl = async () => (await store.q(`select distinct u.id, u.first_name, u.last_name, u.figura from users u
-      left join user_apps ua on ua.user_id = u.id and ua.app = 'laboratorio' and ua.livello = 'MEDICO'
-      where u.status = 'active' and not u.owner and (u.figura in ($1, 'Igienista') or ua.user_id is not null) order by u.last_name, u.first_name`, [MEDICO])).rows
-    .map(r => ({ id: r.id, nome: `${r.first_name || ''} ${r.last_name || ''}`.trim(), cognome: r.last_name || '', igienista: r.figura === 'Igienista' }));
-  // per i turni: tutte le ASO, REC, RUL e RAP attive dell'anagrafica, anche partita IVA e chi non ha ancora la Scheda personale
-  async function personePl() {
-    const pp = new Map((await persone()).map(x => [x.id, x]));
-    const { rows } = await store.q(`select id, first_name, last_name, email, figura, sedi, contratto_ore from users where status = 'active' and not owner and figura = any($1)`, [['ASO', 'REC', 'RUL', 'RAP']]);
-    return rows.map(r => { const x = pp.get(r.id); return { id: r.id, nome: x?.nome || `${r.first_name || ''} ${r.last_name || ''}`.trim() || r.email, figura: r.figura,
-      sedi: x?.sedi?.length ? x.sedi : Array.isArray(r.sedi) ? r.sedi : [], ore: x ? x.ore : r.contratto_ore != null ? Number(r.contratto_ore) : null }; });
+  // turni: modifica di un giorno (passati e oggi), turni tipo
+  /* ---------- Turni a griglia: settimana tipo per sede → turni dei giorni ----------
+     Un turno della griglia: {id, sede, g (1=lun … 6=sab), r (riunito, da 0; REC/RAP/RUL/altro = 0), fascia (M, P o X = figure non cliniche),
+     chi (persona), da, a, ws (volte del giorno nel mese 1–5, 5 = «4 bis»; vuoto = sempre)}. sost: {"AAAA-MM-GG|idTurno": persona} = solo quel giorno.
+     Dal GRIGLIA_DAL in poi (e mai prima di domani) i turni dei giorni li scrive la griglia: per le prossime settimane si cancellano e si riscrivono
+     a ogni modifica e ogni 6 ore. I giorni già passati e quello di oggi non si toccano mai (timbrature, presenze e ore restano com'erano). */
+  const GRIGLIA_DAL = '2026-12-23', GRIGLIA_SETT = 8;
+  const okOraG = x => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(x));
+  const occG = g => Math.ceil(+g.slice(8, 10) / 7);
+  const stesseSettG = (a, b) => !a.length || !b.length || a.some(w => b.includes(w));
+  const wsTxtG = ws => ws.map(w => w === 5 ? '4 bis' : w).join('-');
+  const GIORNI_G = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
+  const pausaG = (da, a) => (min(a) - min(da) > 6 * 60 ? 60 : 0); // giornata intera: un'ora di pausa
+  async function grigliaCarica(qq = q, lock = false) {
+    let { rows } = await qq(`select data, version from sp_griglia where id = 1${lock ? ' for update' : ''}`);
+    if (!rows[0]) { await qq(`insert into sp_griglia (id) values (1) on conflict do nothing`); ({ rows } = await qq(`select data, version from sp_griglia where id = 1${lock ? ' for update' : ''}`)); }
+    const d = rows[0].data || {}; d.turni ||= []; d.sost ||= {};
+    return { d, version: rows[0].version };
   }
-  async function riepilogoPl() {
-    const p = await pianoAttivo();
-    if (!p) return { piano: null };
-    const [alias, medici, ss, { rows: bozze }] = await Promise.all([aliasPl(), mediciPl(), sch.sedi(), q('select mese, creata, pubblicata from sp_plan_bozza order by mese desc limit 12')]);
-    const sn = new Map(ss.map(x => [x.id, x.nome])), nomi = new Map();
-    for (const c of p.celle) {
-      const x = nomi.get(c.nome) || { nome: c.nome, testi: new Set(), sedi: new Set() };
-      x.testi.add(c.testo); x.sedi.add(sn.get(c.sede) || ''); nomi.set(c.nome, x);
-    }
-    const righe = [...nomi.values()].map(x => { const l = PL.collega(x.nome, medici, alias); return { nome: x.nome, testi: [...x.testi].slice(0, 4), sedi: [...x.sedi].filter(Boolean), user: l.user, manuale: !!l.manuale, piu: !!l.piu, candidati: l.candidati || [] }; })
-      .sort((a, b) => (!!a.user - !!b.user) || a.nome.localeCompare(b.nome));
-    return { piano: { id: p.id, file: p.file_nome, foglio: p.foglio, titolo: p.titolo, fogli: p.fogli, avvisi: p.avvisi, caricato: p.caricato, celle: p.celle.length }, righe,
-      medici: medici.map(m => ({ id: m.id, nome: m.nome, igienista: m.igienista })), bozze };
+  function grigliaConflitto(d, nomi, sn, chi, g, da, a, ws, senzaId) {
+    const t = d.turni.find(x => x.chi === chi && x.id !== senzaId && x.g === g && min(x.da) < min(a) && min(da) < min(x.a) && stesseSettG(x.ws || [], ws));
+    return t ? `${nomi.get(chi) || 'La persona'} è già in turno ${GIORNI_G[g]} a ${sn.get(t.sede) || 'un\'altra sede'}${t.fascia === 'X' ? '' : ' (riunito ' + (t.r + 1) + ')'} dalle ${t.da} alle ${t.a}${(t.ws || []).length ? ', settimane ' + wsTxtG(t.ws) : ''}.` : '';
   }
-  async function leggiPiano(id, file, nome, foglio, chi) {
-    const ss = await sch.sedi();
-    const r = await PL.leggi(file, ss, foglio);
-    if (id) await q('update sp_plan set foglio = $2, titolo = $3, celle = $4, avvisi = $5, fogli = $6 where id = $1', [id, r.foglio, r.titolo.slice(0, 200), JSON.stringify(r.celle), JSON.stringify(r.avvisi), JSON.stringify(r.fogli)]);
-    else await q('insert into sp_plan (id, file_nome, file, foglio, titolo, celle, avvisi, fogli, da) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-      [db.newId(), str(nome, 200), file, r.foglio, r.titolo.slice(0, 200), JSON.stringify(r.celle), JSON.stringify(r.avvisi), JSON.stringify(r.fogli), chi]);
+  async function grigliaSalva(qq, d, req) {
+    await qq(`update sp_griglia set data = $1, version = version + 1, aggiornata_il = now(), aggiornata_da = $2 where id = 1`, [JSON.stringify(d), req.user.email || '']);
+    grigliaPresto();
   }
-  app.get('/api/sp/admin/planning', needAd, wrap(async (req, res) => res.json(await riepilogoPl())));
-  app.post('/api/sp/admin/planning', needAd, upload.single('file'), wrap(async (req, res) => {
-    if (!req.file || !/\.xlsx$/i.test(req.file.originalname || '')) return bad(res, 400, 'Carica il file Excel (.xlsx) del planning.');
-    await leggiPiano(null, req.file.buffer, req.file.originalname, null, req.user.email);
-    res.json(await riepilogoPl());
-  }));
-  app.put('/api/sp/admin/planning/foglio', needAd, wrap(async (req, res) => {
-    const { rows: [p] } = await q('select id, file from sp_plan order by caricato desc limit 1');
-    if (!p) return bad(res, 400, 'Carica prima il planning.');
-    await leggiPiano(p.id, p.file, '', str(req.body.foglio, 100), req.user.email);
-    res.json(await riepilogoPl());
-  }));
-  // cognome del file → medico (vuoto = non è un medico dell'anagrafica: si salta)
-  app.put('/api/sp/admin/planning/alias', needAd, wrap(async (req, res) => {
-    const nome = PL.norm(req.body.nome), user = str(req.body.user, 64);
-    if (!nome) return bad(res, 400, 'Cognome mancante.');
-    if (user && !(await mediciPl()).some(m => m.id === user)) return bad(res, 400, 'Medico non trovato.');
-    if (req.body.auto) await q('delete from sp_plan_alias where nome = $1', [nome]); // torna al collegamento automatico (è solo un'impostazione)
-    else await q('insert into sp_plan_alias (nome, user_id) values ($1,$2) on conflict (nome) do update set user_id = excluded.user_id, il = now()', [nome, user || null]);
-    // i turni creati col solo cognome passano alla persona; se il mese è già pubblicato si aggiungono nei suoi giorni liberi
-    let passati = 0;
-    if (user) {
-      const { rows: bz } = await q('select mese, dati, pubblicata from sp_plan_bozza');
-      const nomi = new Map((await mediciPl()).map(m => [m.id, m.nome])), id = 'nome:' + nome;
-      for (const b of bz) {
-        const miei = b.dati.turni.filter(t => t.user === id);
-        if (!miei.length && !b.dati.turni.some(t => t.con === id)) continue;
-        await db.tx(async tq => {
-          if (b.pubblicata && miei.length) {
-            const { rows: occ } = await tq('select giorno from sp_turni where user_id = $1 and giorno = any($2)', [user, miei.map(t => t.giorno)]);
-            const pieni = new Set(occ.map(r => r.giorno));
-            for (const t of miei) {
-              if (pieni.has(t.giorno)) continue;
-              await tq(`insert into sp_turni (id, user_id, giorno, sede_id, da, a, pausa, nota) values ($1,$2,$3,$4,$5,$6,$7,$8)`, [db.newId(), user, t.giorno, t.sede, t.da, t.a, t.pausa || 0, `Riunito ${t.riunito}`]);
-              passati++;
-            }
+  // scrive i turni dei giorni dalla griglia (da domani, non prima di GRIGLIA_DAL, per GRIGLIA_SETT settimane)
+  // i giorni che scrive la griglia (da domani, non prima di GRIGLIA_DAL) non si cambiano a mano, se la griglia è in uso
+  const daGriglia = async giorni => { const da = [GRIGLIA_DAL, addG(oggi(), 1)].sort()[1]; if (!giorni.some(g => g >= da)) return false; return (await grigliaCarica()).d.turni.length > 0; };
+  let grigliaInCorso = false;
+  async function grigliaSincronizza() {
+    if (grigliaInCorso) return grigliaPresto();
+    grigliaInCorso = true;
+    try {
+      await migrate();
+      const dal = [GRIGLIA_DAL, addG(oggi(), 1)].sort()[1], al = addG(oggi(), 7 * GRIGLIA_SETT);
+      const { d } = await grigliaCarica();
+      if (!d.turni.length) return; // griglia ancora vuota: non si tocca niente
+      const pp = await persone(), nomi = new Map(pp.map(p => [p.id, p.nome])), fig = new Map(pp.map(p => [p.id, p.figura]));
+      const righe = [];
+      for (let g = dal; g <= al; g = addG(g, 1)) {
+        const wd = dow(g), w = occG(g);
+        const oggiT = d.turni.filter(t => t.g === wd && (!(t.ws || []).length || t.ws.includes(w))).map(t => ({ ...t, di: t.chi, chi: d.sost[g + '|' + t.id] || t.chi }));
+        for (const t of oggiT) {
+          if (!nomi.has(t.chi)) continue; // persona non più attiva
+          let nota = t.chi !== t.di ? `Sostituisce ${nomi.get(t.di) || ''}` : '';
+          if (fig.get(t.chi) === 'ASO' && t.fascia !== 'X') { // l'ASO accanto al medico dello stesso riunito
+            const med = oggiT.find(x => x !== t && x.sede === t.sede && x.r === t.r && x.fascia !== 'X' && ['Medico', 'Igienista'].includes(fig.get(x.chi)) && min(x.da) < min(t.a) && min(t.da) < min(x.a));
+            if (med) nota = `Con ${nomi.get(med.chi)} · riunito ${t.r + 1}` + (nota ? ' · ' + nota : '');
           }
-          for (const t of b.dati.turni) { if (t.user === id) t.user = user; if (t.con === id) t.con = user; }
-          if (b.pubblicata) await tq(`update sp_turni set nota = replace(nota, $3, $4) where giorno::text like $1 and nota like $2`, [b.mese + '%', `Con ${nome} ·%`, `Con ${nome} ·`, `Con ${nomi.get(user) || nome} ·`]);
-          await tq('update sp_plan_bozza set dati = $2 where mese = $1', [b.mese, JSON.stringify(b.dati)]);
-        });
+          righe.push([db.newId(), t.chi, g, t.sede, t.da, t.a, pausaG(t.da, t.a), nota.slice(0, 120)]);
+        }
       }
-    }
-    res.json({ ...(await riepilogoPl()), passati });
-  }));
-  // numero della settimana del mese, come scritto in Calendario eventi (a sinistra del calendario)
-  async function settimaneCal(dal, al) {
-    const sc = (process.env.CAL_DB_SCHEMA || 'calendario').replace(/[^a-z0-9_]/gi, '').toLowerCase() || 'calendario';
-    try { const { rows } = await q(`select week_start::text w, label from ${sc}.week_labels where week_start between $1::date - 6 and $2`, [dal, al]); return Object.fromEntries(rows.map(r => [r.w, r.label])); }
-    catch { return {}; }
+      await db.tx(async tq => {
+        await tq('delete from sp_turni where giorno between $1 and $2', [dal, al]);
+        for (let i = 0; i < righe.length; i += 200) {
+          const pz = righe.slice(i, i + 200), v = [];
+          await tq(`insert into sp_turni (id, user_id, giorno, sede_id, da, a, pausa, nota) values ${pz.map((r, j) => { v.push(...r); const b = j * 8; return `($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6},$${b + 7},$${b + 8})`; }).join(',')}`, v);
+        }
+      });
+      // assenze approvate con sostituto: i turni passano di nuovo al sostituto
+      const { rows: rr } = await q(`select * from sp_richieste where stato = 'approvata' and sost_id is not null and al >= $1 and dal <= $2 and tipo = any($3)`, [dal, al, ['ferie', 'malattia', 'altro', 'lutto']]);
+      for (const r of rr) await passaTurni(r, nomi.get(r.user_id) || '');
+      console.log(`Turni dalla griglia: ${righe.length} turni scritti dal ${dal} al ${al}`);
+    } catch (e) { console.warn('Turni dalla griglia:', e.message); }
+    finally { grigliaInCorso = false; }
   }
-  app.post('/api/sp/admin/planning/genera', needAd, wrap(async (req, res) => {
-    const mese = isM(req.body.mese) ? req.body.mese : null; if (!mese) return bad(res, 400, 'Scegli il mese.');
-    const p = await pianoAttivo(); if (!p) return bad(res, 400, 'Carica prima il planning.');
-    const g = giorniMese(mese);
-    const [alias, medici, pp, orari, settimane, { rows: ass }] = await Promise.all([aliasPl(), mediciPl(), personePl(), sch.orari(), settimaneCal(g[0], g[g.length - 1]),
-      q(`select user_id, dal, al from sp_richieste where stato = 'approvata' and ora_da is null and tipo <> 'smart' and dal <= $2 and al >= $1`, [g[0], g[g.length - 1]])]);
-    const out = PL.genera({ mese, celle: p.celle, alias, medici, orari, settimane, assenze: ass.map(a => ({ user: a.user_id, dal: a.dal, al: a.al })),
-      persone: pp });
-    await q(`insert into sp_plan_bozza (mese, plan_id, dati) values ($1,$2,$3) on conflict (mese) do update set plan_id = excluded.plan_id, dati = excluded.dati, creata = now(), pubblicata = null`,
-      [mese, p.id, JSON.stringify(out)]);
-    res.json(await bozzaPl(mese));
+  let grigliaTimer = null;
+  function grigliaPresto() { clearTimeout(grigliaTimer); grigliaTimer = setTimeout(grigliaSincronizza, 4000); grigliaTimer.unref?.(); }
+  setTimeout(grigliaSincronizza, 90000).unref();
+  setInterval(grigliaSincronizza, 6 * 3600 * 1000).unref();
+
+  app.get('/api/sp/admin/griglia', needAd, wrap(async (req, res) => {
+    const [{ d, version }, pp, ss, ors, { rows: pr }] = await Promise.all([grigliaCarica(), persone(), store.listSedi(), sch.orari(), q(`select id, da, a from sp_preset where id in ('mattina','pomeriggio')`)]);
+    const { rows: nn } = await store.q('select id, first_name, last_name from users where id = any($1)', [pp.map(p => p.id)]);
+    const nm = new Map(nn.map(r => [r.id, r]));
+    const om = new Map(ors.map(o => [o.id, o.orari]));
+    const fp = Object.fromEntries(pr.map(r => [r.id, [r.da, r.a]]));
+    res.json({ ...d, version, dal: GRIGLIA_DAL,
+      fasce: { M: fp.mattina || ['09:30', '13:30'], P: fp.pomeriggio || ['14:30', '18:30'] },
+      sedi: ss.filter(x => x.attiva).map(x => ({ id: x.id, nome: x.nome, riuniti: x.riuniti || 1, riunitiNomi: x.riunitiNomi || [], aperto: (om.get(x.id) || []).map(o => !!o?.aperto) })),
+      persone: pp.filter(p => !p.owner || p.figura).map(p => ({ id: p.id, nome: nm.get(p.id)?.first_name || '', cognome: nm.get(p.id)?.last_name || p.nome, figura: p.figura || '', ore: p.medico ? null : p.ore, sedi: p.sedi })) });
   }));
-  async function bozzaPl(mese) {
-    const { rows: [b] } = await q('select * from sp_plan_bozza where mese = $1', [mese]);
-    if (!b) return { bozza: null };
-    const nomi = new Map([...(await persone()).map(p => [p.id, p.nome]), ...(await personePl()).map(p => [p.id, p.nome]), ...(await mediciPl()).map(m => [m.id, m.nome])]);
-    return { bozza: { ...b.dati, mese, creata: b.creata, pubblicata: b.pubblicata, nomi: Object.fromEntries(nomi) } };
-  }
-  app.get('/api/sp/admin/planning/bozza', needAd, wrap(async (req, res) => res.json(isM(req.query.mese) ? await bozzaPl(req.query.mese) : { bozza: null })));
-  // pubblica nei Turni di lavoro. I turni già scritti a mano non si toccano, salvo che l'amministratore scelga di sostituirli.
-  app.post('/api/sp/admin/planning/pubblica', needAd, wrap(async (req, res) => {
-    const mese = isM(req.body.mese) ? req.body.mese : null; if (!mese) return bad(res, 400, 'Scegli il mese.');
-    const { rows: [b] } = await q('select dati from sp_plan_bozza where mese = $1', [mese]);
-    if (!b) return bad(res, 400, 'Crea prima i turni del mese.');
-    const ts = b.dati.turni, g = giorniMese(mese);
-    const esist = await turniDi(g[0], g[g.length - 1], [...new Set(ts.map(t => t.user))]);
-    const occ = new Set(esist.map(t => t.user + '|' + t.giorno)), coppie = new Set(ts.map(t => t.user + '|' + t.giorno));
-    const conflitti = [...coppie].filter(k => occ.has(k));
-    const modo = ['sostituisci', 'aggiungi'].includes(req.body.modo) ? req.body.modo : null;
-    if (conflitti.length && !modo) return res.json({ conflitti: conflitti.length, persone: new Set(conflitti.map(k => k.split('|')[0])).size });
-    const nomi = new Map((await mediciPl()).map(m => [m.id, m.nome]));
-    let n = 0;
-    await db.tx(async tq => {
-      if (modo === 'sostituisci') for (const k of conflitti) { const [u, gg] = k.split('|'); await tq('delete from sp_turni where user_id = $1 and giorno = $2', [u, gg]); }
-      for (const t of ts) {
-        if (PL.inAttesa(t.user)) continue; // medico non ancora nella app: va quando lo colleghi
-        if (modo !== 'sostituisci' && occ.has(t.user + '|' + t.giorno)) continue;
-        const nota = t.ruolo === 'ASO' && t.con ? `Con ${nomi.get(t.con) || (PL.inAttesa(t.con) ? t.con.slice(5) : 'medico')} · riunito ${t.riunito}` : t.riunito ? `Riunito ${t.riunito}` : '';
-        await tq(`insert into sp_turni (id, user_id, giorno, sede_id, da, a, pausa, nota) values ($1,$2,$3,$4,$5,$6,$7,$8)`, [db.newId(), t.user, t.giorno, t.sede, t.da, t.a, t.pausa || 0, nota.slice(0, 120)]);
-        n++;
-      }
-      await tq('update sp_plan_bozza set pubblicata = now() where mese = $1', [mese]);
+  app.post('/api/sp/admin/griglia/turno', needAd, wrap(async (req, res) => {
+    const b = req.body || {}, [ss, pp] = await Promise.all([store.listSedi(), persone()]);
+    const sede = ss.find(x => x.id === b.sede && x.attiva); if (!sede) return bad(res, 400, 'Sede non valida.');
+    if (!pp.some(p => p.id === b.chi)) return bad(res, 400, 'Scegli la persona dall\'elenco.');
+    const g = parseInt(b.g, 10), fascia = ['M', 'P', 'X'].includes(b.fascia) ? b.fascia : null, r = fascia === 'X' ? 0 : parseInt(b.r, 10);
+    if (!(g >= 1 && g <= 6) || !fascia) return bad(res, 400, 'Giorno o fascia non validi.');
+    if (fascia !== 'X' && !(r >= 0 && r < Math.max(1, sede.riuniti || 1))) return bad(res, 400, 'Riunito non valido.');
+    if (!okOraG(b.da) || !okOraG(b.a) || min(b.a) <= min(b.da)) return bad(res, 400, 'Orario non valido.');
+    const ws = [...new Set((Array.isArray(b.ws) ? b.ws : []).map(Number).filter(w => w >= 1 && w <= 5))].sort();
+    const nomi = new Map(pp.map(p => [p.id, p.nome])), sn = new Map(ss.map(x => [x.id, x.nome]));
+    const d = await db.tx(async tq => {
+      const { d } = await grigliaCarica(tq, true);
+      const c = grigliaConflitto(d, nomi, sn, b.chi, g, b.da, b.a, ws, b.id || null);
+      if (c) throw Object.assign(new Error('Non puoi salvare: ' + c), { status: 409 });
+      let t = b.id && d.turni.find(x => x.id === b.id);
+      if (b.id && !t) throw Object.assign(new Error('Turno non trovato: ricarica la pagina.'), { status: 404 });
+      if (!t) { t = { id: 'g' + db.newId().slice(0, 12) }; d.turni.push(t); }
+      Object.assign(t, { sede: sede.id, g, r, fascia, chi: b.chi, da: b.da, a: b.a, ws });
+      await grigliaSalva(tq, d, req);
+      return d;
     });
-    res.json({ ok: true, scritti: n, lasciati: modo === 'aggiungi' ? conflitti.length : 0 });
+    res.json({ turni: d.turni, sost: d.sost });
+  }));
+  app.delete('/api/sp/admin/griglia/turno/:id', needAd, wrap(async (req, res) => {
+    const d = await db.tx(async tq => {
+      const { d } = await grigliaCarica(tq, true);
+      const n = d.turni.length; d.turni = d.turni.filter(t => t.id !== req.params.id);
+      if (d.turni.length === n) throw Object.assign(new Error('Turno non trovato: ricarica la pagina.'), { status: 404 });
+      for (const k of Object.keys(d.sost)) if (k.split('|')[1] === req.params.id) delete d.sost[k];
+      await grigliaSalva(tq, d, req);
+      return d;
+    });
+    res.json({ turni: d.turni, sost: d.sost });
+  }));
+  app.post('/api/sp/admin/griglia/sost', needAd, wrap(async (req, res) => {
+    const b = req.body || {};
+    if (!isG(b.data) || b.data <= oggi()) return bad(res, 400, 'La sostituzione si segna per un giorno da domani in poi.');
+    const pp = await persone();
+    const d = await db.tx(async tq => {
+      const { d } = await grigliaCarica(tq, true);
+      const t = d.turni.find(x => x.id === b.turno); if (!t) throw Object.assign(new Error('Turno non trovato: ricarica la pagina.'), { status: 404 });
+      const k = b.data + '|' + t.id;
+      if (!b.chi) delete d.sost[k];
+      else {
+        if (!pp.some(p => p.id === b.chi)) throw Object.assign(new Error('Scegli la persona dall\'elenco.'), { status: 400 });
+        const w = occG(b.data), wd = dow(b.data);
+        const occupato = d.turni.some(x => x.id !== t.id && x.g === wd && min(x.da) < min(t.a) && min(t.da) < min(x.a) && (!(x.ws || []).length || x.ws.includes(w)) && (d.sost[b.data + '|' + x.id] || x.chi) === b.chi);
+        if (occupato) throw Object.assign(new Error('Non puoi salvare: la persona è già in turno quel giorno a quell\'ora.'), { status: 409 });
+        d.sost[k] = b.chi;
+      }
+      await grigliaSalva(tq, d, req);
+      return d;
+    });
+    res.json({ turni: d.turni, sost: d.sost });
   }));
 
   app.put('/api/sp/admin/turni', needAd, wrap(async (req, res) => {
     const b = req.body, giorni = Array.isArray(b.giorni) ? b.giorni.filter(isG).slice(0, 62) : [b.giorno].filter(isG);
     const users = Array.isArray(b.users) ? b.users.map(String).slice(0, 200) : [str(b.user, 64)];
     if (!giorni.length || !users[0]) return bad(res, 400, 'Giorno o persona mancanti.');
+    if (await daGriglia(giorni)) return bad(res, 409, 'Dal ' + fmtG([GRIGLIA_DAL, addG(oggi(), 1)].sort()[1]) + ' i turni si cambiano nella griglia (Settimana tipo): qui si correggono solo i giorni passati e oggi.');
     const lista = (Array.isArray(b.turni) ? b.turni : []).slice(0, 3);
     for (const t of lista) if (!isHM(t.da) || !isHM(t.a) || min(t.a) <= min(t.da)) return bad(res, 400, 'Orario del turno non valido.');
     await db.tx(async tq => {
@@ -1643,19 +1649,6 @@ module.exports = function sp(app, ctx) {
       }
     });
     res.json({ ok: true });
-  }));
-  app.post('/api/sp/admin/turni/copia', needAd, wrap(async (req, res) => {
-    const da = str(req.body.da, 10), a = str(req.body.a, 10), users = Array.isArray(req.body.users) ? req.body.users.map(String) : [];
-    if (!isG(da) || !isG(a) || !users.length) return bad(res, 400, 'Settimane non valide.');
-    const src = await turniDi(da, addG(da, 6), users);
-    await db.tx(async tq => {
-      await tq('delete from sp_turni where user_id = any($1) and giorno between $2 and $3', [users, a, addG(a, 6)]);
-      for (const t of src) {
-        const off = Math.round((Date.parse(t.giorno) - Date.parse(da)) / 864e5);
-        await tq(`insert into sp_turni (id, user_id, giorno, sede_id, da, a, pausa) values ($1,$2,$3,$4,$5,$6,$7)`, [db.newId(), t.user, addG(a, off), t.sede, t.da, t.a, t.pausa]);
-      }
-    });
-    res.json({ ok: true, copiati: src.length });
   }));
   app.post('/api/sp/admin/turni/avvisa', needAd, wrap(async (req, res) => {
     const m = isM(req.body.mese) ? req.body.mese : oggi().slice(0, 7);

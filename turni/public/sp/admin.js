@@ -294,6 +294,16 @@ async function aPersone(m){
 /* ---------- turni di lavoro: calendario del mese a riquadri ---------- */
 let TM = { mese: null, sede: '', pennello: null };
 async function aTurni(m){
+  // due viste: la settimana tipo (griglia, da cui l'app scrive i turni dei giorni) e il calendario del mese (turni dei singoli giorni)
+  const schede = `<div class="chips" style="margin-bottom:12px"><button class="chip" data-tv="griglia" aria-pressed="${TM.vista !== 'mese'}">Settimana tipo</button><button class="chip" data-tv="mese" aria-pressed="${TM.vista === 'mese'}">Calendario del mese</button></div>`;
+  if (TM.vista !== 'mese') {
+    m.innerHTML = `<div class="row"><h1 class="grow">Turni di lavoro</h1><button class="btn primary" id="avvisa">Avvisa le persone</button></div>${schede}<div id="grigliaTurni"></div>`;
+    m.onclick = async e => {
+      const tv = e.target.closest('[data-tv]'); if (tv) { TM.vista = tv.dataset.tv; return aTurni(m); }
+      if (e.target.id === 'avvisa') { const mese = oggiG().slice(0, 7); if (!confirm(`Mandare una notifica a chi ha turni in ${meseLbl(mese)}?`)) return; const x = await api('POST', '/api/sp/admin/turni/avvisa', {mese}); toast(`Avvisate ${x.persone} persone.`); }
+    };
+    return window.GrigliaTurni ? GrigliaTurni.admin($('#grigliaTurni')) : null;
+  }
   TM.mese = TM.mese || oggiG().slice(0, 7);
   const r = await api('GET', `/api/sp/turni?mese=${TM.mese}&tutti=1`);
   const sedi = (AD.persone || await api('GET', '/api/sp/admin/persone')).sedi;
@@ -302,13 +312,12 @@ async function aTurni(m){
   const sn = new Map(sedi.map(s => [s.id, s.nome]));
   const g = giorniMese(TM.mese), oggi = oggiG();
   const pp = r.persone.filter(p => !TM.sede || p.sedi.includes(TM.sede) || r.turni.some(t => t.user === p.id && t.sede === TM.sede));
-  const lun = g.filter(x => dowG(x) === 1);
   const cella = (p, x) => {
     const ts = r.turni.filter(t => t.user === p.id && t.giorno === x), as = r.assenze.find(a => a.user === p.id && a.dal <= x && a.al >= x);
     return `<td class="c ${[0, 6].includes(dowG(x)) ? 'we' : ''}" data-u="${p.id}" data-g="${x}">${ts.map(t => `<span class="s" title="${esc(sn.get(t.sede) || '')}${t.nota ? ' · ' + esc(t.nota) : ''}">${t.da.replace(/^0/, '')}–${t.a.replace(/^0/, '')}${t.sede && t.sede !== TM.sede ? '<br><span class="xs">' + esc((sn.get(t.sede) || '').slice(0, 10)) + '</span>' : ''}</span>`).join('')}${as ? `<span class="a">${as.tipo === 'permesso' ? 'perm.' : as.tipo.slice(0, 5)}</span>` : ''}</td>`;
   };
-  m.innerHTML = `<div class="row"><h1 class="grow">Turni di lavoro</h1><button class="btn" id="planning">Dal planning medici</button><button class="btn" id="preset">Turni tipo</button><button class="btn" id="copia">Copia una settimana</button><button class="btn primary" id="avvisa">Avvisa le persone</button></div>
-    <p class="sub">Scegli un turno tipo e tocca i riquadri per riempirli; senza turno scelto, il riquadro si apre per scrivere l'orario. Le persone vedono i loro turni nel calendario.</p>
+  m.innerHTML = `<div class="row"><h1 class="grow">Turni di lavoro</h1><button class="btn" id="preset">Turni tipo</button><button class="btn primary" id="avvisa">Avvisa le persone</button></div>${schede}
+    <p class="sub">I turni dei singoli giorni. Quelli da domani li scrive l'app dalla Settimana tipo: qui si correggono i giorni passati e oggi. Le persone vedono i loro turni nel calendario.</p>
     <div class="row" style="margin-bottom:12px"><button class="btn small" id="tPrev">‹</button><b style="min-width:130px;text-align:center">${meseLbl(TM.mese)}</b><button class="btn small" id="tNext">›</button>
       <span class="grow"></span><label class="f">Sede<select id="tSede">${sedi.map(s => `<option value="${s.id}" ${TM.sede === s.id ? 'selected' : ''}>${esc(s.nome)}</option>`).join('')}<option value="" ${!TM.sede ? 'selected' : ''}>Tutte le sedi</option></select></label></div>
     <div class="chips" style="margin-bottom:12px"><button class="chip" data-pen="" aria-pressed="${!TM.pennello}">✎ Scrivi l'orario</button>${r.preset.map(p => `<button class="chip" data-pen="${p.id}" aria-pressed="${TM.pennello === p.id}">${esc(p.nome)} ${p.da}–${p.a}</button>`).join('')}<button class="chip" data-pen="riposo" aria-pressed="${TM.pennello === 'riposo'}">Riposo</button></div>
@@ -320,6 +329,7 @@ async function aTurni(m){
   $('#tNext').onclick = () => { TM.mese = meseAdd(TM.mese, 1); aTurni(m); };
   m.onchange = e => { if (e.target.id === 'tSede') { TM.sede = e.target.value; aTurni(m); } };
   m.onclick = async e => {
+    const tv = e.target.closest('[data-tv]'); if (tv) { TM.vista = tv.dataset.tv; return aTurni(m); }
     const pen = e.target.closest('[data-pen]'); if (pen) { TM.pennello = pen.dataset.pen || null; return aTurni(m); }
     const c = e.target.closest('td.c');
     if (c) {
@@ -331,117 +341,8 @@ async function aTurni(m){
       }
       return editaTurno(p, c.dataset.g, r.turni.filter(t => t.user === p.id && t.giorno === c.dataset.g), sedi, sede, () => aTurni(m));
     }
-    if (e.target.id === 'planning') return aPlanning(m);
     if (e.target.id === 'preset') return editaPreset(r.preset, () => aTurni(m));
-    if (e.target.id === 'copia') {
-      const d = finestra(`<h2>Copia una settimana</h2><p class="muted small">I turni delle persone ${TM.sede ? 'di ' + esc(sn.get(TM.sede)) : ''} vengono copiati sulla settimana scelta (quelli già scritti lì vengono sostituiti).</p>
-        <div class="grid2"><label class="f">Copia la settimana del<select id="cDa">${lun.concat([addG(lun[0], -7)]).sort().map(x => `<option value="${x}">lunedì ${fmtG(x).slice(4)}</option>`).join('')}</select></label>
-        <label class="f">Sulla settimana del<select id="cA">${lun.concat([addG(lun[lun.length - 1], 7)]).map(x => `<option value="${x}">lunedì ${fmtG(x).slice(4)}</option>`).join('')}</select></label></div>
-        <div class="acts"><button class="btn" id="chiudi">Annulla</button><button class="btn primary" id="ok">Copia</button></div>`);
-      d.querySelector('#chiudi').onclick = chiudi;
-      d.querySelector('#ok').onclick = async () => { if ($('#cDa').value === $('#cA').value) return toast('Scegli due settimane diverse.'); try { const x = await api('POST', '/api/sp/admin/turni/copia', {da: $('#cDa').value, a: $('#cA').value, users: pp.map(p => p.id)}); chiudi(); toast(`Copiati ${x.copiati} turni.`); aTurni(m); } catch (er) { toast(er.message); } };
-    }
     if (e.target.id === 'avvisa') { if (!confirm(`Mandare una notifica a chi ha turni in ${meseLbl(TM.mese)}?`)) return; const x = await api('POST', '/api/sp/admin/turni/avvisa', {mese: TM.mese}); toast(`Avvisate ${x.persone} persone.`); }
-  };
-}
-/* ---------- turni dal planning dei medici: 1 carica e allinea · 2 turni della settimana · 3 ore per persona ---------- */
-let PLN = { tab: 1, mese: null, sede: '', sett: null };
-async function aPlanning(m){
-  PLN.mese = PLN.mese || meseAdd(oggiG().slice(0, 7), 1);
-  const [r, b] = await Promise.all([api('GET', '/api/sp/admin/planning'), api('GET', `/api/sp/admin/planning/bozza?mese=${PLN.mese}`)]);
-  const sedi = (AD.persone || (AD.persone = await api('GET', '/api/sp/admin/persone'))).sedi, sn = new Map(sedi.map(s => [s.id, s.nome]));
-  const bz = b.bozza, nome = id => String(id).startsWith('nome:') ? id.slice(5).toLowerCase().replace(/\b\w/g, l => l.toUpperCase()) + ' (da collegare)' : bz?.nomi[id] || r.medici?.find(x => x.id === id)?.nome || '';
-  const cogn = id => { if (String(id).startsWith('nome:')) return id.slice(5) + ' ⏳'; const n = nome(id).split(' '); return n.length > 1 ? n.slice(1).join(' ') : n[0]; };
-  const tabs = [[1, '1 · Carica e allinea'], [2, '2 · Turni della settimana'], [3, '3 · Ore per persona']];
-  let h = `<div class="row"><button class="btn small" id="plIndietro">‹ Turni di lavoro</button><h1 class="grow" style="margin:0">Turni dal planning</h1></div>
-    <div class="chips" style="margin:12px 0">${tabs.map(([k, t]) => `<button class="chip" data-pltab="${k}" aria-pressed="${PLN.tab === k}">${t}</button>`).join('')}</div>`;
-  if (PLN.tab === 1) {
-    const daColl = (r.righe || []).filter(x => !x.user && !x.manuale).length;
-    (r.righe || []).sort((a, b) => (!!b.user === !!a.user ? 0 : a.user ? 1 : -1));
-    h += `<div class="card"><div class="row"><div class="grow">${r.piano ? `<b>${esc(r.piano.titolo || r.piano.file)}</b><div class="muted small">${esc(r.piano.file)} · caricato il ${fmtG(String(r.piano.caricato).slice(0, 10))}</div>` : '<b>Carica il planning dei medici</b><div class="muted small">Il file Excel con le sedi, i giorni, i riuniti e i cognomi dei medici.</div>'}</div>
-        ${r.piano && r.piano.fogli.length > 1 ? `<label class="f">Foglio<select id="plFoglio">${r.piano.fogli.map(f => `<option ${f === r.piano.foglio ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select></label>` : ''}
-        <label class="btn ${r.piano ? '' : 'primary'}">${r.piano ? 'Carica un altro file' : 'Carica il file'}<input type="file" id="plFile" accept=".xlsx" hidden></label></div>
-      ${r.piano?.avvisi.length ? `<p class="small" style="color:var(--warn)">${r.piano.avvisi.map(esc).join('<br>')}</p>` : ''}</div>`;
-    if (r.piano) h += `<div class="card"><h2>Cognomi trovati nel file</h2><p class="muted small" style="margin-top:-4px">Stesso cognome = collegato da solo. Se ce ne sono due uguali o nessuno, scegli tu. I numeri vicino al cognome sono le settimane del mese (come in Calendario eventi); gli orari tra parentesi diventano l'orario del turno.</p>
-      <div class="tw"><table class="t plt"><thead><tr><th>Nel file</th><th>Medico o igienista</th><th class="nasc">Dove</th></tr></thead><tbody>
-      ${r.righe.map(x => { const cand = r.medici.filter(md => x.candidati.includes(md.id)), altri = r.medici.filter(md => !x.candidati.includes(md.id)), opt = md => `<option value="${md.id}" ${x.user === md.id ? 'selected' : ''}>${esc(md.nome)}${md.igienista ? ' (igienista)' : ''}</option>`;
-        return `<tr><td><b>${esc(x.nome)}</b><div>${x.user ? `<span class="tag ok">${x.manuale ? 'collegato a mano' : 'collegato'}</span>` : x.manuale ? '<span class="tag">si salta</span>' : `<span class="tag ${x.piu ? 'no' : ''}">${x.piu ? `${cand.length} con questo cognome: scegli` : 'non ancora nella app'}</span>`}</div>${x.testi.some(t => t.toUpperCase() !== x.nome) ? `<div class="muted xs">${x.testi.map(esc).join(' · ')}</div>` : ''}</td>
-        <td><select data-alias="${esc(x.nome)}" style="max-width:100%"><option value="">— scegli —</option>${cand.length ? `<optgroup label="Stesso cognome">${cand.map(opt).join('')}</optgroup><optgroup label="Tutti">${altri.map(opt).join('')}</optgroup>` : r.medici.map(opt).join('')}</select></td>
-        <td class="muted small nasc">${x.sedi.map(esc).join(', ')}</td></tr>`; }).join('')}</tbody></table></div>
-      ${daColl ? `<p class="small muted">Chi non è ancora nella app va nei turni col cognome del file (con la sua ASO). Quando lo colleghi qui, i turni passano a lui.</p>` : ''}
-      <div class="row" style="justify-content:flex-end;margin-top:10px"><label class="f">Mese<input type="month" id="plMese" value="${PLN.mese}"></label><button class="btn primary" id="plGenera">${bz ? 'Ricrea' : 'Crea'} i turni del mese</button></div></div>`;
-  } else if (!bz) {
-    h += `<div class="card"><p>Non ci sono ancora i turni di ${meseLbl(PLN.mese)}.</p><div class="row"><label class="f">Mese<input type="month" id="plMese" value="${PLN.mese}"></label><button class="btn primary" id="plGenera">Crea i turni del mese</button></div></div>`;
-  } else if (PLN.tab === 2) {
-    const lun = [...new Set(giorniMese(PLN.mese).filter(g => dowG(g) >= 1 && dowG(g) <= 5).map(g => addG(g, 1 - dowG(g))))];
-    if (!lun.includes(PLN.sett)) PLN.sett = lun[0];
-    if (!PLN.sede || !sn.has(PLN.sede)) PLN.sede = sedi[0]?.id || '';
-    const gg = [0, 1, 2, 3, 4].map(i => addG(PLN.sett, i)).filter(g => g.startsWith(PLN.mese));
-    const ts = bz.turni.filter(t => t.sede === PLN.sede && gg.includes(t.giorno)), sc = bz.scoperti.filter(x => x.sede === PLN.sede && gg.includes(x.giorno));
-    const riu = [...new Set(ts.filter(t => t.riunito).map(t => t.riunito))].sort();
-    const c = (cls, t) => `<div class="pl ${cls}">${t}</div>`, ora = t => `${t.da.replace(/^0/, '')}–${t.a.replace(/^0/, '')}`;
-    const riga = (lbl, f) => `<tr><td><b>${lbl}</b></td>${gg.map(g => `<td>${f(g) || '<span class="muted">—</span>'}</td>`).join('')}</tr>`;
-    h += `<div class="card"><div class="row"><label class="f">Sede<select id="plSede">${sedi.map(s => `<option value="${s.id}" ${s.id === PLN.sede ? 'selected' : ''}>${esc(s.nome)}</option>`).join('')}</select></label>
-      <label class="f">Settimana<select id="plSett">${lun.map(l => `<option value="${l}" ${l === PLN.sett ? 'selected' : ''}>dal lunedì ${fmtG(l).slice(4)}</option>`).join('')}</select></label>
-      <span class="grow"></span><span class="muted small">${bz.pubblicata ? '✓ pubblicati il ' + fmtG(String(bz.pubblicata).slice(0, 10)) : 'Bozza: le persone non la vedono ancora'}</span></div>
-      ${bz.avvisi.length ? `<p class="small" style="color:var(--warn)">${bz.avvisi.map(esc).join('<br>')}</p>` : ''}</div>
-      <div class="card tw"><table class="t dense"><thead><tr><th></th>${gg.map(g => `<th>${fmtG(g)}</th>`).join('')}</tr></thead><tbody>
-      ${riu.map(n => riga('Riunito ' + n, g => ts.filter(t => t.riunito === n && t.giorno === g && ['Medico', 'Igienista'].includes(t.ruolo)).map(t => {
-        if (t.ruolo === 'Igienista') { const a = ts.find(x => x.ruolo === 'ASO' && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user))); return c('med', esc(cogn(t.user)) + ' <span class="xs">igienista</span> ' + ora(t)) + (a ? c('aso', esc(cogn(a.user)) + ' ' + ora(a)) : ''); }
-        const a = ts.find(x => x.ruolo === 'ASO' && x.con && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user)) && x.riunito === n) || ts.find(x => x.ruolo === 'ASO' && x.giorno === g && (x.con === t.user || (x.conAltri || []).includes(t.user)));
-        return c('med', esc(cogn(t.user)) + ' ' + ora(t)) + (a ? c('aso', esc(cogn(a.user)) + ' ' + ora(a)) : c('no', 'nessuna ASO libera'));
-      }).join(''))).join('')}
-      ${riga('Libere', g => (bz.libere || []).filter(t => t.sede === PLN.sede && t.giorno === g).map(t => c('no', esc(cogn(t.user)) + ' · libera ' + ora(t))).join(''))}
-      ${riga('Senza medico', g => ts.filter(t => (['REC', 'RUL', 'RAP'].includes(t.ruolo) || (t.ruolo === 'ASO' && !t.con)) && t.giorno === g).map(t => c('st', t.ruolo + ' ' + esc(cogn(t.user)) + ' ' + ora(t))).join('') + sc.filter(x => x.giorno === g && ['REC', 'RUL', 'RAP'].includes(x.ruolo)).map(x => c('no', 'manca ' + x.ruolo)).join(''))}
-      </tbody></table>
-      <p class="muted small">Ogni medico ha la sua ASO (max 8 ore al giorno). Tutte le ore del contratto vanno in turno: prima con i medici, poi «Senza medico». In rosso le ore libere rispetto alle 40.</p>
-      <div class="row" style="justify-content:flex-end"><button class="btn" id="plGenera">Ricrea</button><button class="btn primary" id="plPubblica">Pubblica nei turni</button></div></div>`;
-  } else {
-    const lun = [...new Set(bz.ore.map(o => o.settimana))].sort();
-    if (!lun.includes(PLN.sett)) PLN.sett = lun[0];
-    const oo = bz.ore.filter(o => o.settimana === PLN.sett).sort((a, b) => a.figura.localeCompare(b.figura) || a.nome.localeCompare(b.nome));
-    h += `<div class="card"><div class="row"><label class="f">Settimana<select id="plSett">${lun.map(l => `<option value="${l}" ${l === PLN.sett ? 'selected' : ''}>dal lunedì ${fmtG(l).slice(4)}</option>`).join('')}</select></label></div>
-      <div class="plore">${oo.map(o => { const pc = o.contratto ? Math.min(100, Math.round(o.fatte / o.contratto * 100)) : 0; return `<div><b>${esc(o.nome)}</b> <span class="muted xs">${esc(eti(o.figura))} · ${o.oreContratto ?? '?'} h</span>
-        <div>${nume(Math.round(o.fatte / 6) / 10)} di ${nume(Math.round(o.contratto / 6) / 10)} h ${o.fatte >= o.contratto && o.contratto ? '<span class="tag ok">piena</span>' : ''}</div><div class="bar"><i style="width:${pc}%"></i></div></div>`; }).join('')}</div>
-      <p class="muted small">Ore della settimana dal contratto (Persone e contratti), in proporzione ai giorni lavorativi del mese. Mai più di 8 ore al giorno.</p></div>`;
-  }
-  m.innerHTML = h;
-  m.onchange = async e => {
-    const t = e.target;
-    try {
-      if (t.id === 'plFile' && t.files[0]) { const fd = new FormData(); fd.append('file', t.files[0]); toast('Leggo il planning…'); await api('POST', '/api/sp/admin/planning', undefined, fd); return aPlanning(m); }
-      if (t.id === 'plFoglio') { await api('PUT', '/api/sp/admin/planning/foglio', {foglio: t.value}); return aPlanning(m); }
-      if (t.dataset.alias !== undefined) { const x = await api('PUT', '/api/sp/admin/planning/alias', t.value ? {nome: t.dataset.alias, user: t.value} : {nome: t.dataset.alias, auto: true}); toast(x.passati ? `Collegato: ${x.passati} turni passati a lui.` : 'Salvato.'); return aPlanning(m); }
-      if (t.id === 'plMese') { PLN.mese = t.value; return aPlanning(m); }
-      if (t.id === 'plSede') { PLN.sede = t.value; return aPlanning(m); }
-      if (t.id === 'plSett') { PLN.sett = t.value; return aPlanning(m); }
-    } catch (er) { toast(er.message); }
-  };
-  m.onclick = async e => {
-    const t = e.target;
-    const tb = t.closest('[data-pltab]'); if (tb) { PLN.tab = +tb.dataset.pltab; return aPlanning(m); }
-    if (t.id === 'plIndietro') return aTurni(m);
-    try {
-      if (t.id === 'plGenera') {
-        if (bz && !confirm(`Ricreo la bozza di ${meseLbl(PLN.mese)}? I turni già pubblicati non cambiano.`)) return;
-        t.disabled = true; t.textContent = 'Creo…';
-        await api('POST', '/api/sp/admin/planning/genera', {mese: PLN.mese}); PLN.tab = 2; return aPlanning(m);
-      }
-      if (t.id === 'plPubblica') {
-        let x = await api('POST', '/api/sp/admin/planning/pubblica', {mese: PLN.mese});
-        if (x.conflitti) {
-          const d = finestra(`<h2>Ci sono già dei turni</h2><p>In ${meseLbl(PLN.mese)} ci sono già turni scritti per <b>${x.persone} persone</b> (${x.conflitti} giorni) che sono anche in questa bozza.</p>
-            <p class="small">«Sostituisci» <b>cancella</b> quei ${x.conflitti} giorni già scritti e mette quelli nuovi. «Lascia quelli già scritti» aggiunge solo i giorni vuoti.</p>
-            <div class="acts"><button class="btn" id="chiudi">Annulla</button><button class="btn" id="plAgg">Lascia quelli già scritti</button><button class="btn danger" id="plSos">Sostituisci</button></div>`);
-          d.querySelector('#chiudi').onclick = chiudi;
-          const vai = async modo => { try { x = await api('POST', '/api/sp/admin/planning/pubblica', {mese: PLN.mese, modo}); chiudi(); toast(`Pubblicati ${x.scritti} turni.`); aPlanning(m); } catch (er) { toast(er.message); } };
-          d.querySelector('#plAgg').onclick = () => vai('aggiungi');
-          d.querySelector('#plSos').onclick = () => vai('sostituisci');
-          return;
-        }
-        toast(`Pubblicati ${x.scritti} turni.`); return aPlanning(m);
-      }
-    } catch (er) { toast(er.message); t.disabled = false; }
   };
 }
 function editaTurno(p, g, ts, sedi, sede, dopo){

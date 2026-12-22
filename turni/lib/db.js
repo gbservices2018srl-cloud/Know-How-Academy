@@ -151,15 +151,15 @@ async function migrate() {
       dispositivo text not null default ''
     );
     create index if not exists richieste_eventi_idx on richieste_eventi(richiesta_id, il);
-    -- Turni a griglia (dicembre 2026): settimana tipo per sede, come il foglio Excel; sostituzioni per data
-    create table if not exists griglia (
-      id int primary key check (id = 1),
-      data jsonb not null default '{"turni":[],"sost":{}}',
-      version int not null default 1,
-      aggiornata_il timestamptz not null default now(),
-      aggiornata_da text
-    );
+    drop table if exists griglia; -- prova del 22/12/2026 nella vecchia app (mai usata): la griglia vera è sp_griglia
   `);
+  // vecchia app Turni (tolta a dicembre 2026): quante righe restano nelle sue tabelle (solo numeri nel log, per decidere se cancellarle)
+  try {
+    const n = {};
+    for (const t of ['config', 'piano', 'richieste', 'richieste_eventi', 'assenze_ai', 'privacy', 'buste', 'pagine_sospese'])
+      n[t] = (await q(`select count(*)::int c from ${t}`)).rows[0].c;
+    console.log('Vecchia app Turni, righe nelle tabelle: ' + JSON.stringify(n));
+  } catch (e) { console.warn('Vecchia app Turni, conteggio:', e.message); }
 }
 
 module.exports = { pool, q, tx, newId, SCHEMA, migrate };
