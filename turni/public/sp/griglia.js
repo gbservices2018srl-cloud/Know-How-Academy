@@ -38,6 +38,9 @@
   const fasce = () => FASCE;
   const durata = t => Math.max(0, hm(t.a) - hm(t.da) - (hm(t.a) - hm(t.da) > 360 ? 60 : 0)) / 60; // giornata intera: un'ora di pausa
   const attivo = t => !(t.ws || []).length || t.ws.includes(occ(dataDi(t.g)));
+  // turni validi in una data qualsiasi (settimana del Calendario eventi + sostituzioni di quel giorno)
+  const turniDel = d => { const g = (d.getDay() + 6) % 7 + 1, w = occ(d), k = iso(d);
+    return g > 6 ? [] : G.turni.filter(t => t.g === g && (!(t.ws || []).length || t.ws.includes(w))).map(t => { const s = G.sost[k + '|' + t.id]; return s ? { ...t, chi: s, sostDi: t.chi } : t; }); };
   function effettivi() {
     return G.turni.filter(attivo).map(t => { const s = G.sost[iso(dataDi(t.g)) + '|' + t.id]; return s ? { ...t, chi: s, sostDi: t.chi } : t; });
   }
@@ -74,6 +77,10 @@
     const st = document.createElement('style'); st.id = 'grigliaCss';
     st.textContent = `
 .gr-barra{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
+.gr-scarica{border:1px solid var(--line);background:var(--card,#fff);color:var(--fg);border-radius:999px;padding:6px 12px;font-weight:600;font-size:13px;cursor:pointer}
+.gr-mese-no{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:0 12px 6px}.gr-mese-no .tit{font-size:12.5px;color:var(--muted);margin-right:4px}
+.gr-mese-no .ch{background:#fdecec;color:#b42318;border-radius:999px;padding:4px 10px;font-size:13px;font-weight:600}.gr-mese-no .ok{color:#067647;font-size:13.5px}
+.gr-mese details{padding:0 12px 4px}.gr-mese summary{cursor:pointer;font-size:13.5px;font-weight:600;padding:6px 0}
 .gr-sett{display:flex;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:10px}
 .gr-sett button{border:0;background:none;min-width:40px;min-height:40px;cursor:pointer;font-size:18px;color:var(--fg)}
 .gr-sett b{padding:0 6px;font-size:14px;white-space:nowrap}
@@ -181,6 +188,7 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
     A.forEach(a => a.ids.forEach(id => { if (!cls[id] || a.k === 'r') cls[id] = a.k; }));
     const GG = giorni(), d1 = dataDi(GG[0]), dU = dataDi(GG[GG.length - 1]);
     let h = `<div class="gr-barra"><div class="gr-sett"><button type="button" data-gr="prev" aria-label="Settimana prima">‹</button><b>${d1.getDate()} ${d1.toLocaleDateString('it-IT', { month: 'short' })} – ${dU.getDate()} ${dU.toLocaleDateString('it-IT', { month: 'short' })}</b><button type="button" data-gr="next" aria-label="Settimana dopo">›</button></div>
+      <button type="button" class="gr-scarica" data-gr="pdf" title="Pagina orizzontale da stampare o salvare in PDF">⤓ Scarica ${sedeSel === 'tutte' ? 'tutte le sedi' : E(sedeNome(sedeSel))}</button>
       <b class="gr-num">${SETT[iso(lun)] ? 'Settimana ' + wLab(SETT[iso(lun)]) : '<span style="color:#b45309">Settimana senza numero nel Calendario eventi</span>'}</b>
       <span style="color:var(--muted);font-size:13px">«1-3» = settimane 1 e 3 del Calendario eventi. Dal ${E(new Date(DAL + 'T12:00:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }))} i turni dei giorni (timbrature, presenze, ore) li scrive l'app da qui.</span></div>`;
     if (!SEDI.length) return box.innerHTML = h + '<div class="card">Non ci sono sedi: aggiungile in Gestione accessi (con il numero di riuniti).</div>';
@@ -190,7 +198,7 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
     if (filtroAvv) { const F = A.filter(a => a.k === filtroAvv); h += `<div class="gr-box gr-lista">${F.length ? F.map(a => `<div>${E(a.txt)}</div>`).join('') : '<div>Nessun avviso.</div>'}</div>`; }
     h += `<div class="gr-chips">${[['tutte', 'Tutte'], ...SEDI.map(s => [s.id, s.nome])].map(([id, t]) => `<button type="button" data-sede="${E(id)}" aria-pressed="${sedeSel === id}">${E(t)}</button>`).join('')}</div>`;
     SEDI.forEach((S, i) => { if (sedeSel === 'tutte' || sedeSel === S.id) h += tabSede(S, i, L, cls, GG); });
-    h += daSistemare(L, A);
+    h += daSistemare(L, A) + mediciMese(diSede);
     box.innerHTML = h;
   }
   function cella(t, cls, slot, piccola) {
@@ -223,6 +231,69 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
     }
     return h + '</tbody></table></div></section>';
   }
+  // ---------- riepilogo: medici nel mese (quello della settimana mostrata) ----------
+  function mediciMese(diSede) {
+    const d0 = dataDi(giorni()[0]), y = d0.getFullYear(), m = d0.getMonth(), n = new Date(y, m + 1, 0).getDate();
+    const mese = d0.toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
+    const M = TUTTI.filter(e => e.figura === 'Medico' && diSede(e.id)), giorniDi = new Map(M.map(e => [e.id, { gg: new Set(), sedi: new Set() }]));
+    for (let i = 1; i <= n; i++) {
+      for (const t of turniDel(new Date(y, m, i))) { const x = giorniDi.get(t.chi); if (x && (sedeSel === 'tutte' || t.sede === sedeSel)) { x.gg.add(i); x.sedi.add(t.sede); } }
+    }
+    const ord = (a, b) => nomeIntero(a.id).localeCompare(nomeIntero(b.id), 'it');
+    const no = M.filter(e => !giorniDi.get(e.id).gg.size).sort(ord), si = M.filter(e => giorniDi.get(e.id).gg.size).sort((a, b) => giorniDi.get(b.id).gg.size - giorniDi.get(a.id).gg.size || ord(a, b));
+    return `<div class="gr-box gr-mese"><h3>Medici a ${E(mese)}${sedeSel === 'tutte' ? '' : ' · ' + E(sedeNome(sedeSel))} <small>${si.length} in turno · ${no.length} mai in turno</small></h3>
+      <div class="gr-mese-no"><span class="tit">Mai in turno nel mese</span>${no.length ? no.map(e => `<span class="ch">${E(nomeIntero(e.id))}</span>`).join('') : '<span class="ok">Nessuno: tutti i medici hanno almeno un turno ✓</span>'}</div>
+      ${si.length ? `<details><summary>In turno nel mese (${si.length})</summary><div class="gr-scroll"><table class="gr-tab"><thead><tr><th>Medico</th><th>Giorni</th><th>Sedi</th></tr></thead><tbody>${si.map(e => { const x = giorniDi.get(e.id);
+        return `<tr><td>${E(nomeIntero(e.id))}</td><td><b>${x.gg.size}</b> <small style="color:var(--muted)">${[...x.gg].sort((a, b) => a - b).join(', ')}</small></td><td>${[...x.sedi].map(sedeNome).map(E).join(', ')}</td></tr>`; }).join('')}</tbody></table></div></details>` : ''}
+      <p class="gr-nota" style="padding:4px 12px 10px">Dalla settimana tipo, con i numeri di settimana del Calendario eventi e le sostituzioni.</p></div>`;
+  }
+
+  // ---------- scarica: una pagina orizzontale per sede (si stampa o si salva in PDF) ----------
+  function scarica(w) {
+    const GG = giorni(), d1 = dataDi(GG[0]), dU = dataDi(GG[GG.length - 1]), F = fasce();
+    const per = { day: 'numeric', month: 'long', year: 'numeric' };
+    const sett = SETT[iso(lun)] ? 'Settimana ' + wLab(SETT[iso(lun)]) : '';
+    const L = effettivi(), cel = T => T.map(t => `<div class="p${t.sostDi ? ' s' : ''}"><b>${E(nome(t.chi))}${esterno(t.chi) ? ' ⓘ' : ''}</b><span>${t.da}–${t.a}${t.sostDi ? ' · al posto di ' + E(nome(t.sostDi)) : ''}</span></div>`).join('');
+    const pagina = (S, si) => {
+      const R = Math.max(1, S.riuniti || 1);
+      const clin = (g, r, fascia, gr) => L.filter(t => t.sede === S.id && t.g === g && t.r === r && t.fascia !== 'X' && rigaDi(t) === gr && (t.fascia === fascia || (fascia === 'P' && t.fascia === 'M' && hm(t.a) > hm(F.P[0]))));
+      const ex = (g, gr) => L.filter(t => t.sede === S.id && t.g === g && t.fascia === 'X' && rigaDi(t) === gr);
+      let h = `<section><header><span class="bar" style="background:${COL[si % COL.length]}"></span><h1>${E(S.nome)}</h1><span class="sub">${[sett, d1.toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }) + ' – ' + dU.toLocaleDateString('it-IT', per)].filter(Boolean).map(E).join(' · ')}</span></header>
+        <table><colgroup><col class="c0">${GG.map(() => Array.from({ length: R }, () => '<col>').join('')).join('')}</colgroup><thead><tr><th></th>${GG.map(g => `<th class="gs" colspan="${R}">${GN[g]} ${dataDi(g).getDate()}</th>`).join('')}</tr>
+        ${R > 1 ? `<tr class="rn"><th></th>${GG.map(() => Array.from({ length: R }, (_, r) => `<th class="${r ? '' : 'gs'}">${E((S.riunitiNomi || [])[r] || 'Riunito ' + (r + 1))}</th>`).join('')).join('')}</tr>` : ''}</thead><tbody>`;
+      for (const [fascia, gr, lab] of [['M', 'MED', 'Mattina'], ['M', 'ASO', 'ASO'], ['P', 'MED', 'Pomeriggio'], ['P', 'ASO', 'ASO']])
+        h += `<tr class="${gr === 'ASO' ? 'aso' : 'med'}${gr === 'MED' && fascia === 'P' ? ' rr' : ''}"><th>${lab}${gr === 'MED' ? `<small>${F[fascia].join('–')}</small>` : ''}</th>${GG.map(g => Array.from({ length: R }, (_, r) => `<td class="${r ? '' : 'gs'}">${cel(clin(g, r, fascia, gr))}</td>`).join('')).join('')}</tr>`;
+      for (const [gr, lab] of [['REC', 'REC'], ['RAP', 'RAP'], ['RUL', 'RUL'], ['ALTRO', 'Altro']]) {
+        if (!GG.some(g => ex(g, gr).length)) continue; // riga vuota: non si stampa
+        h += `<tr class="ex${gr === 'REC' ? ' rr' : ''}"><th>${lab}</th>${GG.map(g => `<td class="gs" colspan="${R}"><div class="exl">${cel(ex(g, gr))}</div></td>`).join('')}</tr>`;
+      }
+      return h + `</tbody></table><footer>To Smile · Turni di lavoro · stampato il ${E(new Date().toLocaleDateString('it-IT', per))}</footer></section>`;
+    };
+    const sedi = SEDI.map((S, i) => [S, i]).filter(([S]) => sedeSel === 'tutte' || S.id === sedeSel);
+    const titolo = `Turni ${sedeSel === 'tutte' ? 'tutte le sedi' : sedeNome(sedeSel)} ${iso(d1)}`;
+    w.document.open();
+    w.document.write(`<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${E(titolo)}</title><style>
+@page{size:A4 landscape;margin:9mm}
+*{box-sizing:border-box}body{margin:0;font:11px/1.3 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#1f2937;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+section{page-break-after:always;break-after:page;padding:2px}section:last-child{page-break-after:auto;break-after:auto}
+header{display:flex;align-items:center;gap:10px;margin:0 0 8px}header .bar{width:6px;height:26px;border-radius:3px}
+h1{font-size:20px;margin:0;letter-spacing:-.2px}.sub{color:#6b7280;font-size:12.5px}
+table{width:100%;border-collapse:collapse;table-layout:fixed}col.c0{width:80px}
+th,td{border:1px solid #e5e7eb;padding:5px 5px;vertical-align:top}
+thead th{background:#f3f4f6;font-size:12px;font-weight:700;text-align:center}thead tr.rn th{font-weight:600;font-size:10px;color:#4b5563;background:#f9fafb}
+tbody th{background:#f9fafb;text-align:left;font-size:11.5px;font-weight:700}tbody th small{display:block;font-weight:400;color:#6b7280;font-size:9.5px}
+.gs{border-left:2px solid #6b7280}tr.rr>*{border-top:2px solid #9ca3af}tr.aso td{background:#fffaf0}
+.p{margin:0 0 3px}.p:last-child{margin:0}.p b{display:block;font-size:12px;overflow-wrap:anywhere}.p span{color:#6b7280;font-size:10px}.p.s b{color:#b45309}
+.exl{display:flex;flex-wrap:wrap;gap:2px 10px}
+footer{margin-top:6px;color:#9ca3af;font-size:8.5px;text-align:right}
+.barra{position:sticky;top:0;background:#fff;padding:10px;border-bottom:1px solid #e5e7eb;display:flex;gap:10px;align-items:center;font-size:13px;z-index:1}
+.barra button{font:inherit;padding:7px 14px;border-radius:8px;border:0;background:#0f766e;color:#fff;font-weight:600;cursor:pointer}
+main{padding:10px}@media print{.barra{display:none}main{padding:0}}
+</style></head><body><div class="barra"><button onclick="print()">Stampa / Salva PDF</button><span>Nella finestra di stampa scegli «Salva come PDF».</span></div><main>${sedi.map(([S, i]) => pagina(S, i)).join('')}</main></body></html>`);
+    w.document.close();
+    setTimeout(() => { try { w.focus(); w.print(); } catch (e) {} }, 400);
+  }
+
   function statoPers(id, ore) { const h = ore[id] || 0, m = monte(id); if (!h) return ['y', 'da inserire']; if (m && h < m - 0.4) return ['o', `${fmtH(h)} su ${m} h`]; return ['ok', fmtH(h) + (m ? ` su ${m} h` : '')]; }
   function guida(L) {
     const ore = oreMedie(), conta = k => STAFF.filter(e => gruppo(e.figura) === k && statoPers(e.id, ore)[0] !== 'ok').length;
@@ -397,6 +468,7 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
     if (b.dataset.gr === 'prev') { lun.setDate(lun.getDate() - 7); disegna(); }
     else if (b.dataset.gr === 'next') { lun.setDate(lun.getDate() + 7); disegna(); }
     else if (b.dataset.gr === 'avanti') { passo++; mostraOk = false; disegna(); }
+    else if (b.dataset.gr === 'pdf') { const w = window.open('', '_blank'); if (!w) return toast('Il browser ha bloccato la nuova finestra: consenti i popup e riprova.'); scarica(w); }
     else if (b.dataset.gr === 'ok') { mostraOk = !mostraOk; disegna(); }
     else if (b.dataset.passo) { passo = +b.dataset.passo; mostraOk = false; disegna(); }
     else if (b.dataset.avv) { filtroAvv = filtroAvv === b.dataset.avv ? '' : b.dataset.avv; disegna(); }
