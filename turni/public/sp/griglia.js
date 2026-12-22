@@ -129,6 +129,9 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
 .gr-f input,.gr-f select{font-size:16px;min-height:42px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--bg);color:var(--fg)}
 .gr-due{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .gr-ws{display:flex;gap:6px;flex-wrap:wrap}
+.gr-sug{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;max-height:240px;overflow:auto;margin-top:-4px}
+.gr-sug button{text-align:left;padding:9px 12px;border:0;border-bottom:1px solid var(--line);background:none;cursor:pointer;font-size:14px;color:var(--fg)}
+.gr-sug button:last-child{border-bottom:0}.gr-sug small{color:var(--muted)}.gr-sug p{margin:8px 12px}
 .gr-multi{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px 8px}
 .gr-multi label{display:flex;align-items:center;gap:8px;padding:6px 0;font-size:14px;border-bottom:1px solid var(--line)}
 .gr-multi label:last-child{border-bottom:0}.gr-multi label[hidden]{display:none}.gr-multi small{color:var(--muted)}
@@ -273,13 +276,26 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
       <p class="dove">${GN[g]} · ${E(S?.nome || '')}${fascia === 'X' ? '' : ' · riunito ' + (r + 1)} · ${E(PASSI.find(p => p[0] === gr)[1])}</p>
       ${multi ? `<div><span style="font-size:13px;color:var(--muted)">Persone (anche più di una)</span><input type="search" data-x="cerca" placeholder="Cerca…" style="width:100%;margin:4px 0">
         <div class="gr-multi">${P.map(e => `<label><input type="checkbox" value="${E(e.id)}"> ${E(nomeIntero(e.id))} <small>${E(etichetta(e.figura))}</small></label>`).join('')}</div></div>`
-      : `<label>Persona<select name="chi"><option value="">Scegli…</option>${P.map(e => `<option value="${E(e.id)}"${t && t.chi === e.id ? ' selected' : ''}>${E(nomeIntero(e.id))}${e.figura ? ' · ' + E(etichetta(e.figura)) : ''}</option>`).join('')}</select></label>`}
+      : `<label>Persona<input type="search" data-x="pers" autocomplete="off" placeholder="Scrivi il nome…" value="${t ? E(nomeIntero(t.chi)) : ''}"><input type="hidden" name="chi" value="${t ? E(t.chi) : ''}"></label><div class="gr-sug" hidden></div>`}
       ${X ? `<div><span style="font-size:13px;color:var(--muted)">Giorni</span><div class="gr-ws">${[...new Set([...giorniSede(S), ...gg])].sort().map(x => `<button type="button" data-g="${x}" aria-pressed="${gg.includes(x)}">${GN[x].slice(0, 3)}</button>`).join('')}</div></div>` : ''}
       ${oraHtml(t ? t.da : STD[0], t ? t.a : STD[1])}${wsHtml(ws)}<p class="gr-ban" role="alert" hidden></p>${sos}
       <div class="gr-btns">${t ? '<button type="button" class="ko" data-x="del">Togli</button>' : ''}<button type="button" data-x="ann">Annulla</button><button class="ok" type="submit">Salva</button></div>`);
     legaComuni(d, ws);
     const f = d.querySelector('form');
     d.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { const x = +b.dataset.g, i = gg.indexOf(x); i >= 0 ? gg.splice(i, 1) : gg.push(x); gg.sort(); b.setAttribute('aria-pressed', gg.includes(x)); });
+    // persona: si scrive il nome e compaiono i nomi che corrispondono
+    const pers = d.querySelector('[data-x=pers]'), sug = d.querySelector('.gr-sug');
+    if (pers) {
+      const trova = q => P.filter(e => `${nomeIntero(e.id)} ${e.nome || ''}`.toLowerCase().includes(q));
+      const mostra = () => {
+        const q = pers.value.trim().toLowerCase(); f.chi.value = '';
+        const L = q ? trova(q) : P; const esatto = L.find(e => nomeIntero(e.id).toLowerCase() === q) || (q && L.length === 1 ? L[0] : null); if (esatto) f.chi.value = esatto.id;
+        sug.innerHTML = L.slice(0, 8).map(e => `<button type="button" data-p="${E(e.id)}">${E(nomeIntero(e.id))}${e.figura ? ` <small>${E(etichetta(e.figura))}</small>` : ''}</button>`).join('') || '<p class="gr-nota">Nessun nome trovato.</p>';
+        sug.hidden = false;
+      };
+      pers.oninput = mostra; pers.onfocus = () => { if (!f.chi.value) mostra(); };
+      sug.onclick = ev => { const b = ev.target.closest('[data-p]'); if (!b) return; f.chi.value = b.dataset.p; pers.value = nomeIntero(b.dataset.p); sug.hidden = true; };
+    }
     const cerca = d.querySelector('[data-x=cerca]');
     if (cerca) cerca.oninput = () => { const q = cerca.value.trim().toLowerCase(); d.querySelectorAll('.gr-multi label').forEach(l => { l.hidden = !!q && !l.textContent.toLowerCase().includes(q); }); };
     f.onsubmit = async ev => {
