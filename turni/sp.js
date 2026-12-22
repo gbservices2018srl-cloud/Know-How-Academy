@@ -1585,6 +1585,12 @@ module.exports = function sp(app, ctx) {
   let grigliaTimer = null;
   function grigliaPresto() { clearTimeout(grigliaTimer); grigliaTimer = setTimeout(grigliaSincronizza, 4000); grigliaTimer.unref?.(); }
   setTimeout(grigliaSincronizza, 90000).unref();
+  // DIAGNOSI TEMPORANEA (22/12): quanti turni per giorno nella settimana tipo e nei giorni scritti (solo numeri)
+  setTimeout(async () => { try {
+    const { d } = await grigliaCarica(); const pg = {}; d.turni.forEach(t => { pg[t.g] = (pg[t.g] || 0) + 1; });
+    const { rows } = await q(`select giorno::text g, count(*)::int n from sp_turni where giorno between '2027-02-01' and '2027-02-14' group by 1 order by 1`);
+    console.log('DIAGNOSI griglia per giorno ' + JSON.stringify(pg) + ' · scritti ' + rows.map(r => r.g.slice(5) + ':' + r.n).join(' '));
+  } catch (e) { console.warn('DIAGNOSI', e.message); } }, 30000).unref();
   setInterval(grigliaSincronizza, 6 * 3600 * 1000).unref();
 
   app.get('/api/sp/admin/griglia', needAd, wrap(async (req, res) => {
