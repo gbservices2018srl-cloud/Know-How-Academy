@@ -216,7 +216,6 @@ const pc = n => (Math.round((n || 0) * 10) / 10).toString().replace('.', ',') + 
 const stelle = n => `<span class="st" title="${n} stelle su 5"><span class="on">${'★'.repeat(n)}</span><span class="off">${'★'.repeat(5 - n)}</span></span>`;
 const NOMI = { comm: 'Commerciali', medici: 'Medici', rec: 'REC', aso: 'ASO', bacheca: 'Bacheca', regole: 'Regolamento' };
 const S = { st: null, v: '', mese: '' };
-const posN = i => `<span class="n ${i < 3 ? 'p' + (i + 1) : ''}">${i + 1}</span>`;
 
 async function boot() {
   try { S.st = await api('GET', 'api/stato'); } catch (x) { $('#main').innerHTML = `<div class="err">${esc(x.message)}</div>`; return; }

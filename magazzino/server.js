@@ -116,7 +116,6 @@ app.get('/api/state', needUser, wrap(async (req, res) => {
 /* ---------- prenotazioni (clienti) ---------- */
 // Spedizione: almeno 72 ore di anticipo → prima data possibile = il giorno (ora italiana) fra 72 ore
 const primaDataSpedizione = () => new Date(Date.now() + 72 * 3600e3).toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' });
-app.get('/api/spedizione/prima-data', needUser, (req, res) => res.json({ data: primaDataSpedizione() }));
 app.post('/api/prenotazioni', needUser, wrap(async (req, res) => {
   const righe = (Array.isArray(req.body.righe) ? req.body.righe : [])
     .map(r => ({ articoloId: str(r.articoloId, 64), quantita: int(r.quantita, 0, 100000) }))

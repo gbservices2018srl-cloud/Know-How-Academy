@@ -14,7 +14,7 @@ Tutte le app sono su **Render** (workspace "Giancarlo's workspace"), il codice �
 | Protocolli | protocolli.appgestione.it | `/admin` | `appgestione-eu` (Node, Francoforte) — **lo stesso servizio fa girare anche il Calendario** | `Know-How-Academy` |
 | Calendario eventi | calendario.appgestione.it | `/admin` → accesso | `appgestione-eu` (lo stesso dei Protocolli) | `Know-How-Academy`, cartella `calendario/` (il repository `app-calendario-eventi` non si usa più) |
 | Magazzino centrale | magazzino.appgestione.it | stessa app: chi è Amministratore nel pannello accessi vede Richieste, Articoli, Riordino, Fornitori | `appgestione-eu` (lo stesso di Protocolli e Calendario) | `Know-How-Academy`, cartella `magazzino/` |
-| Turni | turni.appgestione.it | stessa app: Amministratore = planning, richieste, personale, regole, sedi, buste paga; Utente = il dipendente (riconosciuto dall'email scritta nella sua scheda) | `appgestione-eu` | `Know-How-Academy`, cartella `turni/` |
+| Turni | turni.appgestione.it | Scheda personale: timbratura, turni di lavoro (Settimana tipo), assenze, documenti, buste paga, performance | `appgestione-eu` | `Know-How-Academy`, cartella `turni/` |
 | Radiografia studio | radiografia-studio-eu.onrender.com | — | `radiografia-studio-eu` (Python, Francoforte, Starter) + database `radiografia-db-eu` | `app-radiografia-studi-dentalia` |
 
 I vecchi indirizzi `www.appgestione.it/finanziario`, `/ticketassistenza` e `/laboratorio` portano da soli ai nuovi sottodomini.
@@ -88,7 +88,7 @@ Protocolli e Calendario: `ADMIN_USERNAME` / `ADMIN_PASSWORD` nelle impostazioni 
 
 ## Turni
 - Solo con l'accesso unico. Il dipendente è riconosciuto dall'email della sua scheda in Personale; al primo accesso accetta l'informativa privacy (registrata con data e dispositivo).
-- Il motore che calcola i turni è `turni/public/motore.js`, lo stesso file usato dalla pagina e dal server (`turni/lib/motore.js`). "Genera turni" ricalcola da oggi in avanti; i giorni passati restano.
+- Turni di lavoro (Scheda personale): la «Settimana tipo» (griglia per sede, `turni/public/sp/griglia.js`, dati in `sp_griglia`) scrive i turni dei giorni in `sp_turni` da domani per un anno; per ogni data vale il planning adottato più recente («Nuovo planning» = copia con data di adozione). La vecchia app Turni (motore automatico e planning dei medici) è stata tolta a dicembre 2026.
 - Il dipendente riceve dal server solo i suoi turni, con chi lavora, le sue richieste e le sue buste: non vede la configurazione né i dati degli altri.
 - Ferie e ROL: serve il sostituto, che conferma; poi approva l'amministratore e i turni passano al sostituto. La malattia (con protocollo del certificato) vale subito.
 - Regole scritte a parole: interpretate con l'API di Claude (`ANTHROPIC_API_KEY`, modello in `TURNI_AI_MODEL`, predefinito `claude-sonnet-5-5`), applicate solo dopo conferma.

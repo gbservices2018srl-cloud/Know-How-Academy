@@ -565,7 +565,6 @@ async function inviaMis(regolamento) {
 }
 
 /* ============ sterilizzazione: le sterilizzatrici ============ */
-const pillTest = (nome, es) => `<span class="pill ${es === 'ok' ? 'ok' : es === 'ko' ? 'ko' : ''}">${es === 'ok' ? ic('check') : es === 'ko' ? ic('x') : ''}${nome}${es ? '' : ': da fare'}</span>`;
 function vSteri() {
   const p = S.st.sterilizzazione, ms = S.macchine || [];
   const sedi = p.sedi;

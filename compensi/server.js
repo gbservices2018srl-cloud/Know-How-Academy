@@ -190,13 +190,6 @@ app.post('/api/ritira', needAdmin, wrap(async (req, res) => {
   else avvisa([r.medico_id], { title: 'Compenso ritirato', body: `Il compenso di ${MESI[r.mese - 1]} ${r.anno} (${r.sede_nome}) è stato ritirato per una correzione: ti arriverà di nuovo.`, url: 'https://appgestione.it/compensi/' });
   res.json({ ok: true });
 }));
-// approvati → da pagare
-app.post('/api/da-pagare', needAdmin, wrap(async (req, res) => {
-  const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(x => str(x, 60)).slice(0, 500);
-  const { rows } = await q(`update compensi set stato = 'da_pagare', da_pagare_il = now(), da_pagare_da = $2 where id = any($1) and stato = 'approvato' returning *`, [ids, req.me.id]);
-  rows.forEach(r => log('da pagare', r.id, req.me.nome, null, { importo: num(r.importo) }));
-  res.json({ ok: true, n: rows.length });
-}));
 // da pagare → pagato (con la data) → Consuntivo della Gestione finanziaria
 app.post('/api/pagato', needAdmin, wrap(async (req, res) => {
   const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(x => str(x, 60)).slice(0, 500);

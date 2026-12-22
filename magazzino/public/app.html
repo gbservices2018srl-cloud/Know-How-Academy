@@ -269,7 +269,6 @@ function render() {
 }
 
 /* ================= CLIENTE ================= */
-function catOptions() { return S.categorie.filter(c => S.articoli.some(a => a.categoriaId === c.id && (isAdmin() || a.disponibile > 0 || cart[a.id]))); }
 function filtroArticoli(list) {
   const q = query.trim().toLowerCase();
   return list.filter(a => !q || `${a.nome} ${a.codice}`.toLowerCase().includes(q));

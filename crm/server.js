@@ -939,71 +939,7 @@ app.use((err, req, res, next) => {
   bad(res, err.status || 500, err.status ? err.message : 'Errore del server. Riprova.');
 });
 
-// Una volta sola (novembre 2026): CRM Commerciale a tutti i RAP e RUL attivi, come Commerciale/Operatore con le sedi
-// della loro anagrafica (Inserimento, Richiami, Dashboard, Chiedi; Liste no), e una notifica. Chi ha già una micro app non si tocca.
-async function attivaCommerciali() {
-  if (!(await db.q(`insert into impostazioni (k, v) values ('_attiva_rap_rul_2026_11', 'true') on conflict do nothing`)).rowCount) return;
-  const tutte = await tutteLeSedi();
-  const { rows: us } = await store.q(`select id, sedi from users where status = 'active' and not owner and figura in ('RAP', 'RUL')`);
-  const attivati = [];
-  for (const u of us) {
-    const enti = tutte.filter(s => Array.isArray(u.sedi) && u.sedi.includes(s.id));
-    const { rows: ha } = await store.q(`select app from user_apps where user_id = $1 and app like 'crm%'`, [u.id]);
-    let nuovo = false;
-    for (const k of ['crm_preventivi', 'crm_richiami', 'crm_dashboard', 'crm_chiedi']) {
-      if (ha.some(r => r.app === k)) continue;
-      await store.setAppRole(u.id, k, 'user', { livello: 'operatore', ente: enti[0]?.id || null, enteNome: enti[0]?.nome || null, enti });
-      nuovo = true;
-    }
-    if (nuovo) attivati.push(u.id);
-  }
-  let raggiunti = 0;
-  if (attivati.length) {
-    try {
-      const r = await require('../accessi/lib/notifiche').notifica(attivati, 'crm_richiami', { title: 'Nuovo: CRM Commerciale',
-        body: 'Da oggi trovi tra le tue app il CRM Commerciale: inserimento preventivi, richiami dei pazienti, dashboard e domande sui numeri. Il vecchio foglio Google non si usa più, e da oggi non si usa più nemmeno il link dato da Marco a suo tempo.',
-        url: 'https://appgestione.it/crm/' });
-      raggiunti = r.raggiunti.size;
-    } catch (e) { console.warn('CRM: notifica non inviata:', e.message); }
-  }
-  console.log(`CRM: attivato a ${attivati.length} commerciali (RAP/RUL su ${us.length}); notifica arrivata a ${raggiunti}.`);
-}
-// Setter di Gestione lead: Ilaria Sanna e Silvia Loi, se sono in Gestione accessi (altrimenti si aggiungono da Liste).
-async function semi() {
-  // Cabras: tutte le righe del vecchio foglio vanno a Luca Annunziata (l'errore era solo nella compilazione del foglio;
-  // nell'app si sceglie nome e cognome). Si scrive sulle righe, con lo storico. Se Luca Annunziata non è in Gestione accessi si riprova al prossimo avvio.
-  if (!(await imp('_cabras_import_annunziata'))) {
-    const cabras = (await tutteLeSedi()).find(s => K.normSede(s.nome) === 'cabras');
-    const { rows } = await store.q(`select id, first_name, last_name from users where lower(trim(first_name)) = 'luca' and lower(trim(last_name)) = 'annunziata'`);
-    if (cabras && rows.length === 1) {
-      const u = rows[0], nome = nomeDi(u).toUpperCase();
-      const client = await db.pool.connect();
-      try {
-        await client.query('begin');
-        await client.query(`insert into storico (preventivo_id, chi, campo, prima, dopo)
-          select id, 'Correzione Cabras → Luca Annunziata', 'commerciale', commerciale, $2 from preventivi where sede_id = $1 and origine = 'import' and commerciale is distinct from $2`, [cabras.id, nome]);
-        const { rowCount } = await client.query(`update preventivi set commerciale_id = $2, commerciale = $3, aggiornato_il = now()
-          where sede_id = $1 and origine = 'import' and (commerciale is distinct from $3 or commerciale_id is distinct from $2)`, [cabras.id, u.id, nome]);
-        await client.query(`insert into impostazioni (k, v) values ('_cabras_import_annunziata', 'true') on conflict (k) do update set v = excluded.v`);
-        await client.query('commit');
-        console.log(`CRM: Cabras, ${rowCount} righe del vecchio foglio assegnate a Luca Annunziata.`);
-      } catch (e) { await client.query('rollback').catch(() => {}); throw e; } finally { client.release(); }
-    } else console.warn('CRM: Cabras → Luca Annunziata non fatto: ' + (cabras ? `in Gestione accessi ci sono ${rows.length} persone «Luca Annunziata» (ne serve una).` : 'sede Cabras non trovata.'));
-  }
-  if ((await db.q(`insert into impostazioni (k, v) values ('_seme_setter_2026_11', 'true') on conflict do nothing`)).rowCount) {
-    let n = 0;
-    for (const [f, l] of [['ilaria', 'sanna'], ['silvia', 'loi']]) {
-      const { rows } = await store.q(`select id, first_name, last_name from users where lower(trim(first_name)) = $1 and lower(trim(last_name)) = $2`, [f, l]);
-      if (rows.length === 1) { await db.q(`insert into setter (user_id, nome) values ($1,$2) on conflict (user_id) do nothing`, [rows[0].id, nomeDi(rows[0])]); n++; }
-    }
-    setCache = null;
-    console.log(`CRM: setter di Gestione lead impostati: ${n} su 2.`);
-  }
-}
-async function start() { await db.migrate(); await semi().catch(e => console.warn('CRM: impostazioni iniziali non riuscite:', e.message));
-  assegnaMedici().then(n => n && console.log(`CRM: medici registrati collegati a ${n} righe del vecchio foglio.`)).catch(e => console.warn('CRM: assegnazione medici non riuscita:', e.message)); attivaCommerciali().catch(async e => {
-  console.warn('CRM: attivazione commerciali non riuscita (si riprova al prossimo avvio):', e.message);
-  await db.q(`delete from impostazioni where k = '_attiva_rap_rul_2026_11'`).catch(() => {});
-}); }
+async function start() { await db.migrate();
+  assegnaMedici().then(n => n && console.log(`CRM: medici registrati collegati a ${n} righe del vecchio foglio.`)).catch(e => console.warn('CRM: assegnazione medici non riuscita:', e.message)); }
 module.exports = { app, start };
 
