@@ -319,15 +319,18 @@ async function aTurni(m){
   m.innerHTML = `<div class="row"><h1 class="grow">Turni di lavoro</h1><button class="btn" id="preset">Turni tipo</button><button class="btn primary" id="avvisa">Avvisa le persone</button></div>${schede}
     <p class="sub">I turni dei singoli giorni. Quelli da domani li scrive l'app dalla Settimana tipo: qui si correggono i giorni passati e oggi. Le persone vedono i loro turni nel calendario.</p>
     <div class="row" style="margin-bottom:12px"><button class="btn small" id="tPrev">‹</button><b style="min-width:130px;text-align:center">${meseLbl(TM.mese)}</b><button class="btn small" id="tNext">›</button>
-      <span class="grow"></span><label class="f">Sede<select id="tSede">${sedi.map(s => `<option value="${s.id}" ${TM.sede === s.id ? 'selected' : ''}>${esc(s.nome)}</option>`).join('')}<option value="" ${!TM.sede ? 'selected' : ''}>Tutte le sedi</option></select></label></div>
+      <span class="grow"></span><label class="f">Cerca<input id="tCerca" type="search" placeholder="Nome o cognome" autocomplete="off" value="${esc(TM.cerca || '')}"></label><label class="f">Sede<select id="tSede">${sedi.map(s => `<option value="${s.id}" ${TM.sede === s.id ? 'selected' : ''}>${esc(s.nome)}</option>`).join('')}<option value="" ${!TM.sede ? 'selected' : ''}>Tutte le sedi</option></select></label></div>
     <div class="chips" style="margin-bottom:12px"><button class="chip" data-pen="" aria-pressed="${!TM.pennello}">✎ Scrivi l'orario</button>${r.preset.map(p => `<button class="chip" data-pen="${p.id}" aria-pressed="${TM.pennello === p.id}">${esc(p.nome)} ${p.da}–${p.a}</button>`).join('')}<button class="chip" data-pen="riposo" aria-pressed="${TM.pennello === 'riposo'}">Riposo</button></div>
     <div class="tw"><table class="t dense tg"><thead><tr><th class="stk">Persona</th>${g.map(x => `<th class="${x === oggi ? 'oggi' : ''}">${'DLMMGVS'[dowG(x)]}<br>${+x.slice(8)}</th>`).join('')}<th>Ore</th></tr></thead><tbody>
     ${pp.map(p => { const min = r.turni.filter(t => t.user === p.id).reduce((s, t) => s + Math.max(0, (+t.a.slice(0, 2) * 60 + +t.a.slice(3)) - (+t.da.slice(0, 2) * 60 + +t.da.slice(3)) - (t.pausa || 0)), 0);
-      return `<tr><td class="stk"><b>${esc(p.nome)}</b><br><span class="muted xs">${esc(eti(p.figura))}${p.ore ? ' · ' + nume(p.ore) + ' h/sett.' : ''}</span></td>${g.map(x => cella(p, x)).join('')}<td><b>${hm(min)}</b></td></tr>`; }).join('') || `<tr><td class="stk muted" colspan="${g.length + 2}">Nessuna persona in questa sede. Assegna le sedi in Persone e contratti.</td></tr>`}
+      return `<tr data-nome="${esc(String(p.nome || '').toLowerCase())}"><td class="stk"><b>${esc(p.nome)}</b><br><span class="muted xs">${esc(eti(p.figura))}${p.ore ? ' · ' + nume(p.ore) + ' h/sett.' : ''}</span></td>${g.map(x => cella(p, x)).join('')}<td><b>${hm(min)}</b></td></tr>`; }).join('') || `<tr><td class="stk muted" colspan="${g.length + 2}">Nessuna persona in questa sede. Assegna le sedi in Persone e contratti.</td></tr>`}
     </tbody></table></div>`;
   $('#tPrev').onclick = () => { TM.mese = meseAdd(TM.mese, -1); aTurni(m); };
   $('#tNext').onclick = () => { TM.mese = meseAdd(TM.mese, 1); aTurni(m); };
   m.onchange = e => { if (e.target.id === 'tSede') { TM.sede = e.target.value; aTurni(m); } };
+  // cerca per nome o cognome: si nascondono le righe che non corrispondono (resta scritto anche cambiando mese o sede)
+  const filtra = () => { const q = (TM.cerca || '').trim().toLowerCase().split(/\s+/).filter(Boolean); m.querySelectorAll('tr[data-nome]').forEach(tr => { tr.hidden = q.length > 0 && !q.every(w => tr.dataset.nome.includes(w)); }); };
+  $('#tCerca').oninput = e => { TM.cerca = e.target.value; filtra(); }; filtra();
   m.onclick = async e => {
     const tv = e.target.closest('[data-tv]'); if (tv) { TM.vista = tv.dataset.tv; return aTurni(m); }
     const pen = e.target.closest('[data-pen]'); if (pen) { TM.pennello = pen.dataset.pen || null; return aTurni(m); }
