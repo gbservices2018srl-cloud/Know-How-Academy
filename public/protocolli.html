@@ -254,6 +254,9 @@ const adminArea = () => isAdmin(); // l'amministratore vede solo l'area admin, l
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const fmtD = s => s ? s.split('-').reverse().join('/') : '';
 const figNome = id => (S.figure.find(f => f.id === id) || {}).nome || id;
+// «Chi lo fa»: figura e/o persone scelte per nome
+const nomiChi = n => (n.persone || []).map(x => ((S.persone || []).find(p => p.id === x.id) || x).nome).filter(Boolean);
+const chiTesto = n => [n.chi ? figNome(n.chi) : '', ...nomiChi(n)].filter(Boolean).join(', ');
 function toast(m, ms = 3200){ if (!m) return; let t = document.querySelector('.toast'); if (!t) { t = document.createElement('div'); t.className = 'toast'; document.body.append(t); } t.textContent = m; clearTimeout(toastT); toastT = setTimeout(() => t.remove(), ms); }
 async function api(method, url, body, isForm){
   const o = { method, credentials: 'same-origin', headers: {} };
@@ -541,7 +544,7 @@ function disegna(host, f, opts){
       const c = TIPI.some(t => t[0] === n.c) ? n.c : 'op';
       return `<button class="fn c-${c} ${n.locked ? 'locked' : ''} ${opts.sel === n.id ? 'sel' : ''} ${opts.from === n.id ? 'from' : ''}" data-n="${esc(n.id)}" style="left:${n.x - minX}px;top:${n.y - minY}px">
         <span class="l">${esc(n.label || (c === 'dec' ? 'Domanda?' : ''))}</span>${(n.sub || []).length && c !== 'dec' ? `<span class="sb">${(n.sub || []).map(esc).join('<br>')}</span>` : ''}
-        ${n.chi ? `<span class="ch">${esc(n.chi)}</span>` : ''}${pr.length && !n.locked ? `<span class="pi" title="Protocollo collegato">${I.doc}</span>` : ''}</button>`;
+        ${n.chi || nomiChi(n).length ? `<span class="ch">${esc([n.chi, ...nomiChi(n)].filter(Boolean).join(' · '))}</span>` : ''}${pr.length && !n.locked ? `<span class="pi" title="Protocollo collegato">${I.doc}</span>` : ''}</button>`;
     }).join('')}
     </div></div>`;
   host._off = { minX, minY };
@@ -613,7 +616,7 @@ function apriFlusso(id){
     host.innerHTML = `<div class="guida">${strada.length ? `<div class="crumbs">${strada.slice(-4).map(s => `<span>${esc(s)}</span>`).join('')}</div>` : ''}
       <div class="g-card ${nodo.c === 'dec' ? 'dec' : ''}"><span class="eyebrow">${tipo}</span><span class="q">${esc(nodo.label)}</span>
         ${(nodo.sub || []).length ? `<span class="muted">${(nodo.sub || []).map(esc).join('<br>')}</span>` : ''}
-        ${nodo.chi ? `<span>Chi lo fa: <b>${esc(figNome(nodo.chi))}</b></span>` : ''}
+        ${chiTesto(nodo) ? `<span>Chi lo fa: <b>${esc(chiTesto(nodo))}</b></span>` : ''}
         ${pr.map(p => `<button class="btn small" style="align-self:flex-start" data-prot="${p.id}">${I.doc}${esc(p.titolo)}</button>`).join('')}</div>
       ${usc.map((u, i) => `<button class="g-btn ${/^no$/i.test(u.lab) ? 'no' : /^s[iì]$/i.test(u.lab) ? '' : usc.length > 1 ? 'alt' : ''}" data-u="${i}">${esc(u.lab || (usc.length > 1 ? u.to.label : 'Avanti'))}</button>`).join('')}
       ${!usc.length ? '<p class="muted">Fine del flusso.</p><button class="btn" data-reset>Ricomincia</button>' : ''}</div>`;
@@ -951,7 +954,9 @@ function editorFlusso(host, f){
       <label class="f">Testo<input class="inp" data-lab value="${esc(n.label)}"></label>
       <label class="f">Note (una per riga)<textarea class="inp" rows="3" data-sub>${esc((n.sub || []).join('\n'))}</textarea></label>
       <div><span class="eyebrow">Tipo</span><div class="chips" style="margin-top:6px">${TIPI.map(t => `<button class="chip ${n.c === t[0] ? 'on' : ''}" data-tipo="${t[0]}">${t[1]}</button>`).join('')}</div></div>
-      <div><span class="eyebrow">Chi lo fa</span><div class="chips" style="margin-top:6px"><button class="chip ${!n.chi ? 'on' : ''}" data-chi="">Nessuno</button>${S.figure.map(x => `<button class="chip ${n.chi === x.id ? 'on' : ''}" data-chi="${esc(x.id)}">${esc(x.id)}</button>`).join('')}</div></div>
+      <div><span class="eyebrow">Chi lo fa</span><div class="chips" style="margin-top:6px"><button class="chip ${!n.chi ? 'on' : ''}" data-chi="">Nessuno</button>${S.figure.map(x => `<button class="chip ${n.chi === x.id ? 'on' : ''}" data-chi="${esc(x.id)}">${esc(x.id)}</button>`).join('')}</div>
+        <div class="chips" style="margin-top:8px">${(n.persone || []).map((x, i) => `<button class="chip on" data-pdel="${i}" title="Togli">${esc(nomiChi({ persone: [x] })[0] || x.nome)} ✕</button>`).join('')}</div>
+        <input class="inp" data-pcerca placeholder="Aggiungi una persona per nome…" autocomplete="off" style="margin-top:6px"><div data-psug style="display:flex;flex-direction:column;gap:2px;margin-top:4px"></div></div>
       <label class="f">Protocollo collegato<select class="inp" data-prot><option value="">Nessuno</option>${S.prot.map(p => `<option value="${p.id}" ${n.prot === p.id ? 'selected' : ''}>${esc(p.titolo)}</option>`).join('')}</select></label>
       <div><span class="eyebrow">Frecce in uscita</span>${f.edges.map((e, i) => e[0] === n.id ? `<div class="row" style="margin-top:6px"><span style="flex:1;font-size:13.5px">→ ${esc((f.nodes.find(x => x.id === e[1]) || {}).label || '')}</span>
         <input class="inp" style="width:90px" data-elab="${i}" value="${esc(typeof e[2] === 'string' && e[2] !== 'loop' ? e[2] : '')}" placeholder="etichetta"><button class="btn small danger" data-edel="${i}">Togli</button></div>` : '').join('') || '<div class="muted" style="font-size:13px">Nessuna</div>'}</div>
@@ -990,6 +995,11 @@ function editorFlusso(host, f){
     if (e.target.matches('[data-nome]')) { f.name = e.target.value; salva(); return; }
     if (!n) return;
     if (e.target.matches('[data-lab]')) { n.label = e.target.value; salva(); const el = cv.querySelector(`.fn[data-n="${CSS.escape(n.id)}"] .l`); if (el) el.textContent = n.label; frecce(cv, f); }
+    if (e.target.matches('[data-pcerca]')) { // persone per nome: compaiono mentre si scrive
+      const q = e.target.value.trim().toLowerCase(), box = e.target.nextElementSibling, gia = new Set((n.persone || []).map(x => x.id));
+      box.innerHTML = q ? (S.persone || []).filter(p => !gia.has(p.id) && p.nome.toLowerCase().includes(q)).slice(0, 8).map(p => `<button class="btn small" style="justify-content:flex-start" data-padd="${esc(p.id)}">${esc(p.nome)}${p.figura ? ` <span class="muted" style="font-size:12px">· ${esc(p.figura)}</span>` : ''}</button>`).join('') || '<span class="muted" style="font-size:13px">Nessun nome trovato</span>' : '';
+      return;
+    }
     if (e.target.matches('[data-sub]')) { n.sub = e.target.value.split('\n').map(s => s.trim()).filter(Boolean); salva(); }
     if (e.target.dataset.elab !== undefined) { const ed = f.edges[+e.target.dataset.elab]; if (e.target.value) ed[2] = e.target.value; else ed.length = 2; salva(); frecce(cv, f); }
   });
@@ -1005,6 +1015,8 @@ function editorFlusso(host, f){
     }
     if (e.target.closest('[data-collega]')) { st.collega = !st.collega; st.from = null; editorFlusso(host, f); return; }
     const tp = e.target.closest('[data-tipo]'); if (tp && n) { n.c = tp.dataset.tipo; salva(); draw(); }
+    const ps = e.target.closest('[data-padd]'); if (ps && n) { const p = (S.persone || []).find(x => x.id === ps.dataset.padd); if (p && !(n.persone || []).some(x => x.id === p.id)) { n.persone = [...(n.persone || []), { id: p.id, nome: p.nome }]; salva(); draw(); } return; }
+    const pd = e.target.closest('[data-pdel]'); if (pd && n) { n.persone = (n.persone || []).filter((_, i) => i !== +pd.dataset.pdel); if (!n.persone.length) delete n.persone; salva(); draw(); return; }
     const ch = e.target.closest('[data-chi]'); if (ch && n) { if (ch.dataset.chi) n.chi = ch.dataset.chi; else delete n.chi; salva(); draw(); }
     const ed = e.target.closest('[data-edel]'); if (ed) { f.edges.splice(+ed.dataset.edel, 1); salva(); draw(); }
     const nd = e.target.closest('[data-ndel]'); if (nd && n) { if (!armed(nd, 'Conferma: elimina elemento')) return; f.nodes = f.nodes.filter(x => x.id !== n.id); f.edges = f.edges.filter(x => x[0] !== n.id && x[1] !== n.id); st.sel = null; salva(); draw(); }
@@ -1159,7 +1171,7 @@ function bottoneChat(){
 (async () => {
   try {
     const [p, f] = await Promise.all([api('GET', '/api/p/state'), api('GET', '/api/state')]);
-    S = p; S.flows = f.flows; S.figureAcc = f.figure || [];
+    S = p; S.flows = f.flows; S.figureAcc = f.figure || []; S.persone = f.persone || [];
     me = S.me;
     if (MODE === 'admin' && !isAdmin()) { location.href = '/'; return; }
     if (!isAdmin()) proteggi();
@@ -1178,7 +1190,7 @@ function bottoneChat(){
     barraRete(); inviaCoda();
   } catch (e) { document.getElementById('main').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
 })();
-async function refresh(){ const [p, f] = await Promise.all([api('GET', '/api/p/state'), api('GET', '/api/state')]); S = p; S.flows = f.flows; S.figureAcc = f.figure || []; render(); }
+async function refresh(){ const [p, f] = await Promise.all([api('GET', '/api/p/state'), api('GET', '/api/state')]); S = p; S.flows = f.flows; S.figureAcc = f.figure || []; S.persone = f.persone || []; render(); }
 </script>
 </body>
 </html>

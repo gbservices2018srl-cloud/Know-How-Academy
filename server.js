@@ -184,6 +184,11 @@ app.get('/api/state', needUser, wrap(async (req, res) => {
       access: Object.fromEntries(acc.filter(a => a.user_id === u.id).map(a => [a.flow_id, { mode: a.mode, hide: a.hide, nodes: a.nodes }])),
     }));
     const { rows: af } = await db.q('select * from access_figura');
+    // persone attive dell'accesso unico, per «Chi lo fa» nei flussi (Cognome Nome)
+    try {
+      const { rows: pp } = await require('./accessi/lib/store').q(`select id, first_name, last_name, figura from users where status = 'active' order by last_name, first_name`);
+      out.persone = pp.map(u => ({ id: u.id, nome: [u.last_name, u.first_name].filter(Boolean).join(' ').trim(), figura: u.figura || '' })).filter(u => u.nome);
+    } catch (e) { out.persone = []; }
     out.figure = FIGURE.map(f => ({ ...f, access: Object.fromEntries(af.filter(a => a.figura === f.id).map(a => [a.flow_id, { mode: a.mode, hide: a.hide, nodes: a.nodes }])) }));
   }
   res.json(out);
@@ -194,7 +199,10 @@ function cleanFlow(b) {
   const nodes = (Array.isArray(b.nodes) ? b.nodes : []).map(n => ({
     id: String(n.id).slice(0, 64), label: String(n.label ?? '').slice(0, 200), sub: (Array.isArray(n.sub) ? n.sub : []).map(s => String(s).slice(0, 300)).slice(0, 20),
     c: String(n.c || 'op').slice(0, 10), x: Math.round(+n.x || 0), y: Math.round(+n.y || 0), ...(n.z && +n.z !== 1 ? { z: +(+n.z).toFixed(3) } : {}),
-    ...(n.chi ? { chi: String(n.chi).slice(0, 40) } : {}), ...(n.prot ? { prot: String(n.prot).slice(0, 64) } : {}),
+    ...(n.chi ? { chi: String(n.chi).slice(0, 40) } : {}),
+    // persone che lo fanno (oltre o al posto della figura): id dell'accesso unico + nome com'era quando sono state scelte
+    ...(Array.isArray(n.persone) && n.persone.length ? { persone: n.persone.filter(x => x && x.id).slice(0, 20).map(x => ({ id: String(x.id).slice(0, 64), nome: String(x.nome || '').slice(0, 80) })) } : {}),
+    ...(n.prot ? { prot: String(n.prot).slice(0, 64) } : {}),
   }));
   const ids = new Set(nodes.map(n => n.id));
   const edges = (Array.isArray(b.edges) ? b.edges : []).filter(e => Array.isArray(e) && ids.has(e[0]) && ids.has(e[1])).map(e => { const o = [String(e[0]), String(e[1])]; if (e[2] && typeof e[2] === 'object') o.push(e[2]); else if (e[2]) o.push(String(e[2]).slice(0, 40)); return o; });

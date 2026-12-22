@@ -1500,7 +1500,7 @@ module.exports = function sp(app, ctx) {
      chi (persona), da, a, ws (numeri di settimana del Calendario eventi 1–5, 5 = «4 bis»; vuoto = sempre)}. sost: {"AAAA-MM-GG|idTurno": persona} = solo quel giorno.
      Dal GRIGLIA_DAL in poi (e mai prima di domani) i turni dei giorni li scrive la griglia: per le prossime settimane si cancellano e si riscrivono
      a ogni modifica e ogni 6 ore. I giorni già passati e quello di oggi non si toccano mai (timbrature, presenze e ore restano com'erano). */
-  const GRIGLIA_DAL = '2026-12-23', GRIGLIA_SETT = 8;
+  const GRIGLIA_DAL = '2026-12-23', GRIGLIA_SETT = 26;
   const okOraG = x => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(x));
   // numero della settimana (1, 2, 3, 4, 4 bis = 5): quello messo nel Calendario eventi per quella settimana;
   // se lì manca, si conta la volta del giorno nel mese (come prima)
@@ -1585,17 +1585,6 @@ module.exports = function sp(app, ctx) {
   let grigliaTimer = null;
   function grigliaPresto() { clearTimeout(grigliaTimer); grigliaTimer = setTimeout(grigliaSincronizza, 4000); grigliaTimer.unref?.(); }
   setTimeout(grigliaSincronizza, 90000).unref();
-  // DIAGNOSI TEMPORANEA (22/12): quanti turni per giorno nella settimana tipo e nei giorni scritti (solo numeri)
-  setTimeout(async () => { try {
-    const { d } = await grigliaCarica(); const pg = {}; d.turni.forEach(t => { pg[t.g] = (pg[t.g] || 0) + 1; });
-    const { rows } = await q(`select giorno::text g, count(*)::int n from sp_turni where giorno between '2027-02-01' and '2027-02-14' group by 1 order by 1`);
-    console.log('DIAGNOSI griglia per giorno ' + JSON.stringify(pg) + ' · scritti ' + rows.map(r => r.g.slice(5) + ':' + r.n).join(' '));
-    const pp = await personeGriglia(), nm = new Map(pp.map(p => [p.id, p.nome])), ss = new Map((await store.listSedi()).map(x => [x.id, x.nome]));
-    const sab = [...new Set(d.turni.filter(t => t.g === 6).map(t => t.chi))];
-    for (const c of sab) console.log('DIAGNOSI sabato: ' + (nm.get(c) || c) + ' → ' + d.turni.filter(t => t.chi === c).sort((a, b) => a.g - b.g).map(t => `g${t.g} ${ss.get(t.sede) || '?'} ${t.fascia}${t.r} ${t.da}-${t.a}${(t.ws || []).length ? ' w' + t.ws.join('') : ''}`).join(' | '));
-    const { rows: w } = await q(`select giorno::text g, count(*)::int n from sp_turni where giorno between '2027-02-15' and '2027-03-31' group by 1 order by 1`);
-    console.log('DIAGNOSI dopo il 15/02: ' + w.map(r => r.g.slice(5) + ':' + r.n).join(' '));
-  } catch (e) { console.warn('DIAGNOSI', e.message); } }, 30000).unref();
   setInterval(grigliaSincronizza, 6 * 3600 * 1000).unref();
 
   app.get('/api/sp/admin/griglia', needAd, wrap(async (req, res) => {
