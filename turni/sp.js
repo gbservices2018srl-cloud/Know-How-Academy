@@ -1531,6 +1531,16 @@ module.exports = function sp(app, ctx) {
     const d = rows[0].data || {}; d.turni ||= []; d.sost ||= {};
     return { d, version: rows[0].version };
   }
+  // planning: d.turni = quello di partenza (dal GRIGLIA_DAL); d.piani = copie con «adottato dal» (bozza finché non si adotta)
+  // per ogni giorno vale l'ultimo planning adottato con data «dal» non oltre quel giorno
+  function pianoDi(d, id) {
+    if (!id || id === 'base') return { id: 'base', get turni() { return d.turni; }, set turni(v) { d.turni = v; } };
+    const p = (d.piani || []).find(x => x.id === id);
+    if (!p) throw Object.assign(new Error('Planning non trovato: ricarica la pagina.'), { status: 404 });
+    return p;
+  }
+  const pianoPerData = (d, g) => (d.piani || []).filter(p => p.adottato && p.dal && p.dal <= g).sort((a, b) => b.dal.localeCompare(a.dal))[0] || pianoDi(d, 'base');
+  const vistaG = d => ({ turni: d.turni, sost: d.sost, piani: d.piani || [] });
   function grigliaConflitto(d, nomi, sn, chi, g, da, a, ws, senzaId) {
     const t = d.turni.find(x => x.chi === chi && x.id !== senzaId && x.g === g && min(x.da) < min(a) && min(da) < min(x.a) && stesseSettG(x.ws || [], ws));
     return t ? `${nomi.get(chi) || 'La persona'} è già in turno ${GIORNI_G[g]} a ${sn.get(t.sede) || 'un\'altra sede'}${t.fascia === 'X' ? '' : ' (riunito ' + (t.r + 1) + ')'} dalle ${t.da} alle ${t.a}${(t.ws || []).length ? ', settimane ' + wsTxtG(t.ws) : ''}.` : '';
@@ -1557,7 +1567,7 @@ module.exports = function sp(app, ctx) {
       const righe = [];
       for (let g = dal; g <= al; g = addG(g, 1)) {
         const wd = dow(g), w = occG(g, sett);
-        const oggiT = d.turni.filter(t => t.g === wd && (!(t.ws || []).length || t.ws.includes(w))).map(t => ({ ...t, di: t.chi, chi: d.sost[g + '|' + t.id] || t.chi }));
+        const oggiT = pianoPerData(d, g).turni.filter(t => t.g === wd && (!(t.ws || []).length || t.ws.includes(w))).map(t => ({ ...t, di: t.chi, chi: d.sost[g + '|' + t.id] || t.chi }));
         for (const t of oggiT) {
           if (!conScheda.has(t.chi)) continue; // persona non più attiva, senza Scheda personale o non presente in app
           let nota = t.chi !== t.di ? `Sostituisce ${nomi.get(t.di) || String(t.di).replace(/^ext:/, '')}` : '';
@@ -1628,30 +1638,31 @@ module.exports = function sp(app, ctx) {
     const ws = [...new Set((Array.isArray(b.ws) ? b.ws : []).map(Number).filter(w => w >= 1 && w <= 5))].sort();
     const nomi = new Map(pp.map(p => [p.id, p.nome])), sn = new Map(ss.map(x => [x.id, x.nome]));
     const d = await db.tx(async tq => {
-      const { d } = await grigliaCarica(tq, true);
-      const c = grigliaConflitto(d, nomi, sn, b.chi, g, b.da, b.a, ws, b.id || null);
+      const { d } = await grigliaCarica(tq, true), P = pianoDi(d, b.piano);
+      const c = grigliaConflitto({ turni: P.turni }, nomi, sn, b.chi, g, b.da, b.a, ws, b.id || null);
       if (c) throw Object.assign(new Error('Non puoi salvare: ' + c), { status: 409 });
-      let t = b.id && d.turni.find(x => x.id === b.id);
+      let t = b.id && P.turni.find(x => x.id === b.id);
       if (b.id && !t) throw Object.assign(new Error('Turno non trovato: ricarica la pagina.'), { status: 404 });
-      if (!t) { t = { id: 'g' + db.newId().slice(0, 12) }; d.turni.push(t); }
+      if (!t) { t = { id: 'g' + db.newId().slice(0, 12) }; P.turni.push(t); }
       Object.assign(t, { sede: sede.id, g, r, fascia, chi: b.chi, da: b.da, a: b.a, ws });
       // riga scelta: «Altro» (chiunque, anche di altre figure) e persone non presenti in app
       if (['MED', 'ASO', 'REC', 'RAP', 'RUL', 'ALTRO'].includes(b.riga) && (b.riga === 'ALTRO' ? fascia === 'X' : true) && (b.riga === 'ALTRO' || b.chi.startsWith('ext:'))) t.riga = b.riga; else delete t.riga;
       await grigliaSalva(tq, d, req);
       return d;
     });
-    res.json({ turni: d.turni, sost: d.sost });
+    res.json(vistaG(d));
   }));
   app.delete('/api/sp/admin/griglia/turno/:id', needAd, wrap(async (req, res) => {
     const d = await db.tx(async tq => {
-      const { d } = await grigliaCarica(tq, true);
-      const n = d.turni.length; d.turni = d.turni.filter(t => t.id !== req.params.id);
-      if (d.turni.length === n) throw Object.assign(new Error('Turno non trovato: ricarica la pagina.'), { status: 404 });
-      for (const k of Object.keys(d.sost)) if (k.split('|')[1] === req.params.id) delete d.sost[k];
+      const { d } = await grigliaCarica(tq, true), P = pianoDi(d, String(req.query.piano || ''));
+      const n = P.turni.length; P.turni = P.turni.filter(t => t.id !== req.params.id);
+      if (P.turni.length === n) throw Object.assign(new Error('Turno non trovato: ricarica la pagina.'), { status: 404 });
+      // le sostituzioni di quel turno, nei giorni in cui vale questo planning
+      for (const k of Object.keys(d.sost)) { const [g, id] = k.split('|'); if (id === req.params.id && pianoPerData(d, g).id === P.id) delete d.sost[k]; }
       await grigliaSalva(tq, d, req);
       return d;
     });
-    res.json({ turni: d.turni, sost: d.sost });
+    res.json(vistaG(d));
   }));
   app.post('/api/sp/admin/griglia/sost', needAd, wrap(async (req, res) => {
     const b = req.body || {};
@@ -1659,20 +1670,65 @@ module.exports = function sp(app, ctx) {
     const pp = await personeGriglia();
     const d = await db.tx(async tq => {
       const { d } = await grigliaCarica(tq, true);
-      const t = d.turni.find(x => x.id === b.turno); if (!t) throw Object.assign(new Error('Turno non trovato: ricarica la pagina.'), { status: 404 });
+      const TT = pianoPerData(d, b.data).turni; // il planning in vigore quel giorno
+      const t = TT.find(x => x.id === b.turno); if (!t) throw Object.assign(new Error('Quel giorno vale un altro planning: la sostituzione si segna lì.'), { status: 404 });
       const k = b.data + '|' + t.id;
       if (!b.chi) delete d.sost[k];
       else {
         if (!pp.some(p => p.id === b.chi)) throw Object.assign(new Error('Scegli la persona dall\'elenco.'), { status: 400 });
         const w = occG(b.data, await settimaneCal(b.data, b.data)), wd = dow(b.data);
-        const occupato = d.turni.some(x => x.id !== t.id && x.g === wd && min(x.da) < min(t.a) && min(t.da) < min(x.a) && (!(x.ws || []).length || x.ws.includes(w)) && (d.sost[b.data + '|' + x.id] || x.chi) === b.chi);
+        const occupato = TT.some(x => x.id !== t.id && x.g === wd && min(x.da) < min(t.a) && min(t.da) < min(x.a) && (!(x.ws || []).length || x.ws.includes(w)) && (d.sost[b.data + '|' + x.id] || x.chi) === b.chi);
         if (occupato) throw Object.assign(new Error('Non puoi salvare: la persona è già in turno quel giorno a quell\'ora.'), { status: 409 });
         d.sost[k] = b.chi;
       }
       await grigliaSalva(tq, d, req);
       return d;
     });
-    res.json({ turni: d.turni, sost: d.sost });
+    res.json(vistaG(d));
+  }));
+  // nuovo planning: copia di un planning (modificabile senza toccare quello in vigore), poi «adottato dal»
+  app.post('/api/sp/admin/griglia/piano', needAd, wrap(async (req, res) => {
+    const b = req.body || {};
+    const d = await db.tx(async tq => {
+      const { d } = await grigliaCarica(tq, true), da = pianoDi(d, b.da);
+      d.piani ||= [];
+      if (d.piani.length >= 20) throw Object.assign(new Error('Ci sono già 20 planning.'), { status: 400 });
+      d.piani.push({ id: 'p' + db.newId().slice(0, 10), nome: str(b.nome, 60) || '', dal: '', adottato: false, creato: oggi(), turni: JSON.parse(JSON.stringify(da.turni)) });
+      await grigliaSalva(tq, d, req);
+      return d;
+    });
+    res.json({ ...vistaG(d), nuovo: d.piani[d.piani.length - 1].id });
+  }));
+  app.put('/api/sp/admin/griglia/piano/:id', needAd, wrap(async (req, res) => {
+    const b = req.body || {};
+    const d = await db.tx(async tq => {
+      const { d } = await grigliaCarica(tq, true), P = pianoDi(d, req.params.id);
+      if (P.id === 'base') throw Object.assign(new Error('Il planning di partenza non ha una data da cambiare.'), { status: 400 });
+      if (b.nome !== undefined) P.nome = str(b.nome, 60) || '';
+      if (b.adottato === false) { if (P.adottato && P.dal <= oggi()) throw Object.assign(new Error('Questo planning è già in vigore: non si può tornare a bozza.'), { status: 409 }); P.adottato = false; }
+      if (b.dal !== undefined || b.adottato === true) {
+        const dal = b.dal !== undefined ? String(b.dal) : P.dal;
+        if (!isG(dal) || dal <= oggi() || dal < GRIGLIA_DAL) throw Object.assign(new Error('Scegli una data da domani in poi.'), { status: 400 });
+        if (P.adottato && P.dal <= oggi()) throw Object.assign(new Error('Questo planning è già in vigore: la data non si cambia più.'), { status: 409 });
+        if ((d.piani || []).some(x => x !== P && x.adottato && x.dal === dal)) throw Object.assign(new Error('C\'è già un planning adottato da quella data.'), { status: 409 });
+        P.dal = dal; if (b.adottato === true) P.adottato = true;
+      }
+      await grigliaSalva(tq, d, req);
+      return d;
+    });
+    res.json(vistaG(d));
+  }));
+  // si toglie solo un planning non ancora in vigore (bozza o adottato da una data futura)
+  app.delete('/api/sp/admin/griglia/piano/:id', needAd, wrap(async (req, res) => {
+    const d = await db.tx(async tq => {
+      const { d } = await grigliaCarica(tq, true), P = pianoDi(d, req.params.id);
+      if (P.id === 'base') throw Object.assign(new Error('Il planning di partenza non si elimina.'), { status: 400 });
+      if (P.adottato && P.dal <= oggi()) throw Object.assign(new Error('Questo planning è già in vigore: non si elimina.'), { status: 409 });
+      d.piani = d.piani.filter(x => x !== P);
+      await grigliaSalva(tq, d, req);
+      return d;
+    });
+    res.json(vistaG(d));
   }));
 
   app.put('/api/sp/admin/turni', needAd, wrap(async (req, res) => {

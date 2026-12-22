@@ -21,7 +21,7 @@
   const E = s => (typeof esc === 'function' ? esc(s) : String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   let SEDI = [], STAFF = [], TUTTI = [], FASCE = null, DAL = '', SETT = {};
   const etichetta = f => (typeof eti === 'function' ? eti(f) : f) || '';
-  let G = null, presoIl = 0, carico = null, lun = lunedi(new Date()), sedeSel = 'tutte', filtroAvv = '', passo = 0, mostraOk = false, box = null;
+  let G = null, RAW = null, pianoSel = 'base', presoIl = 0, carico = null, lun = lunedi(new Date()), sedeSel = 'tutte', filtroAvv = '', passo = 0, mostraOk = false, box = null;
   function lunedi(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
   // giorni in cui una sede è aperta (dalle impostazioni di sede; senza indicazioni: lunedì–venerdì)
   const giorniSede = S => giorni().filter(g => S && Array.isArray(S.aperto) && S.aperto.length ? !!S.aperto[g - 1] : g <= 5);
@@ -77,6 +77,13 @@
     const st = document.createElement('style'); st.id = 'grigliaCss';
     st.textContent = `
 .gr-barra{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
+.gr-piani{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px}.gr-piani .tit{font-size:12.5px;color:var(--muted);margin-right:2px}
+.gr-piani button{border:1px solid var(--line);background:var(--card,#fff);color:var(--fg);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600;cursor:pointer}
+.gr-piani button[aria-pressed=true]{background:#0f766e;border-color:#0f766e;color:#fff}.gr-piani button.bozza{border-style:dashed}.gr-piani button.nuovo{color:#0f766e;border-style:dashed}
+.gr-piano-sel{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;border-radius:12px;background:#ecfdf5;margin:0 0 10px;font-size:13.5px}
+.gr-piano-sel.bozza{background:#fffbeb}.gr-piano-sel input{padding:5px 8px;border:1px solid var(--line);border-radius:8px;font:inherit}
+.gr-piano-sel button{border:0;border-radius:8px;padding:6px 12px;font-weight:600;background:#0f766e;color:#fff;cursor:pointer;font-size:13px}.gr-piano-sel button.sec{background:#e5e7eb;color:#111}.gr-piano-sel button.ko{background:#fee2e2;color:#b42318}
+.gr-piano-sel .nota{color:var(--muted);font-size:12.5px;flex-basis:100%}
 .gr-scarica{border:1px solid var(--line);background:var(--card,#fff);color:var(--fg);border-radius:999px;padding:6px 12px;font-weight:600;font-size:13px;cursor:pointer}
 .gr-mese-no{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:0 12px 6px}.gr-mese-no .tit{font-size:12.5px;color:var(--muted);margin-right:4px}
 .gr-mese-no .ch{background:#fdecec;color:#b42318;border-radius:999px;padding:4px 10px;font-size:13px;font-weight:600}.gr-mese-no .ok{color:#067647;font-size:13.5px}
@@ -165,10 +172,35 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
     document.head.appendChild(st);
   }
 
+  // planning: «base» = quello di partenza; RAW.piani = copie con «adottato dal». G.turni = il planning che si sta guardando
+  function applica(r) {
+    RAW = r; if (pianoSel !== 'base' && !(r.piani || []).some(p => p.id === pianoSel)) pianoSel = 'base';
+    G = { turni: pianoSel === 'base' ? r.turni : r.piani.find(p => p.id === pianoSel).turni, sost: r.sost };
+    return G;
+  }
+  const pianoPerData = k => (RAW.piani || []).filter(p => p.adottato && p.dal && p.dal <= k).sort((a, b) => b.dal.localeCompare(a.dal))[0]?.id || 'base';
+  const fmtD = k => new Date(k + 'T12:00:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' });
+  const qPiano = () => pianoSel === 'base' ? '' : '?piano=' + encodeURIComponent(pianoSel);
+  function barraPiani() {
+    const P = RAW.piani || [], oggiK = iso(new Date()), vig = pianoPerData(oggiK);
+    const eti = p => p.adottato ? (p.dal <= oggiK ? 'In vigore dal ' : 'Dal ') + fmtD(p.dal) : 'Bozza' + (p.nome ? ' · ' + p.nome : '');
+    let h = `<div class="gr-piani"><span class="tit">Planning</span><button type="button" data-piano="base" aria-pressed="${pianoSel === 'base'}">${vig === 'base' ? 'In vigore' : 'Precedente'} · dal ${E(fmtD(DAL))}</button>`
+      + P.slice().sort((a, b) => (a.dal || '9999').localeCompare(b.dal || '9999')).map(p => `<button type="button" data-piano="${E(p.id)}" aria-pressed="${pianoSel === p.id}" class="${p.adottato ? '' : 'bozza'}">${E(eti(p))}</button>`).join('')
+      + `<button type="button" class="nuovo" data-gr="nuovopiano">+ Nuovo planning (copia di questo)</button></div>`;
+    const S = P.find(p => p.id === pianoSel);
+    if (S) {
+      const inVig = S.adottato && S.dal <= oggiK, dom = (() => { const x = new Date(); x.setDate(x.getDate() + 1); return iso(x); })();
+      h += `<div class="gr-piano-sel ${S.adottato ? '' : 'bozza'}">${inVig ? `<span>In vigore dal <b>${E(fmtD(S.dal))}</b>. Le modifiche valgono da domani.</span>`
+        : `<span>${S.adottato ? 'Adottato dal' : 'Bozza: non è ancora usato. Adottalo dal'}</span><input type="date" data-x="pdal" min="${dom}" value="${E(S.dal || '')}">
+          <button type="button" data-gr="adotta">${S.adottato ? 'Cambia data' : 'Adotta'}</button>${S.adottato ? '<button type="button" class="sec" data-gr="bozza">Torna bozza</button>' : ''}<button type="button" class="ko" data-gr="delpiano">Elimina</button>`}
+        <span class="nota">Fino al giorno prima restano i turni del planning precedente.</span></div>`;
+    }
+    return h;
+  }
   async function carica() {
     // fuori = senza Scheda personale: nella guida e negli avvisi «senza turno» compaiono solo i medici
     const d = await api('GET', '/api/sp/admin/griglia');
-    SEDI = d.sedi; TUTTI = d.persone; STAFF = TUTTI.filter(p => p.figura && (!p.fuori || ['Medico', 'Igienista'].includes(p.figura))); FASCE = d.fasce; DAL = d.dal; SETT = d.settimane || {}; G = { turni: d.turni, sost: d.sost }; presoIl = Date.now();
+    SEDI = d.sedi; TUTTI = d.persone; STAFF = TUTTI.filter(p => p.figura && (!p.fuori || ['Medico', 'Igienista'].includes(p.figura))); FASCE = d.fasce; DAL = d.dal; SETT = d.settimane || {}; applica(d); presoIl = Date.now();
     return G;
   }
 
@@ -191,6 +223,7 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
       <button type="button" class="gr-scarica" data-gr="pdf" title="Pagina orizzontale da stampare o salvare in PDF">⤓ Scarica ${sedeSel === 'tutte' ? 'tutte le sedi' : E(sedeNome(sedeSel))}</button>
       <b class="gr-num">${SETT[iso(lun)] ? 'Settimana ' + wLab(SETT[iso(lun)]) : '<span style="color:#b45309">Settimana senza numero nel Calendario eventi</span>'}</b>
       <span style="color:var(--muted);font-size:13px">«1-3» = settimane 1 e 3 del Calendario eventi. Dal ${E(new Date(DAL + 'T12:00:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }))} i turni dei giorni (timbrature, presenze, ore) li scrive l'app da qui.</span></div>`;
+    h += barraPiani();
     if (!SEDI.length) return box.innerHTML = h + '<div class="card">Non ci sono sedi: aggiungile in Gestione accessi (con il numero di riuniti).</div>';
     h += guida(L);
     const n = k => A.filter(a => a.k === k).length;
@@ -332,7 +365,7 @@ main{padding:10px}@media print{.barra{display:none}main{padding:0}}
     d.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { const [x, y] = b.dataset.f.split('|'); d.querySelector('[name=da]').value = x; d.querySelector('[name=a]').value = y; });
     d.querySelector('[data-x=ann]').onclick = () => d.close();
   }
-  async function salva(corpo) { G = await api('POST', '/api/sp/admin/griglia/turno', corpo); disegna(); }
+  async function salva(corpo) { applica(await api('POST', '/api/sp/admin/griglia/turno', { ...corpo, piano: pianoSel })); disegna(); }
   function apriTurno(t, slot) {
     const [sid, g0, r0, fascia0, gr0] = t ? [t.sede, t.g, t.r, t.fascia, rigaDi(t)] : slot.split('|');
     const g = +g0, r = +r0, fascia = fascia0, gr = gr0;
@@ -347,7 +380,7 @@ main{padding:10px}@media print{.barra{display:none}main{padding:0}}
     const multi = !t && gr === 'ALTRO';
     const gg = X ? (t ? uguali.map(x => x.g) : giorniSede(S).length ? giorniSede(S) : [g]).sort() : [g];
     let sos = '';
-    if (t && eff && iso(data) > iso(new Date())) {
+    if (t && eff && iso(data) > iso(new Date()) && pianoPerData(iso(data)) === pianoSel) {
       const L = effettivi(), ore = oreSett(L), libero = id => !L.some(x => x.chi === id && x.g === g && hm(x.da) < hm(t.a) && hm(t.da) < hm(x.a));
       const C = P.filter(e => e.id !== eff.chi && libero(e.id)).map(e => ({ e, res: monte(e.id) ? monte(e.id) - (ore[e.id] || 0) : null })).sort((a, b) => (b.res ?? -999) - (a.res ?? -999)).slice(0, 6);
       sos = `<div class="gr-sos"><h4>Sostituisci solo ${GN[g].toLowerCase()} ${data.getDate()}</h4>${eff.sostDi ? `<p class="gr-nota">Oggi c'è ${E(nomeIntero(eff.chi))} al posto di ${E(nomeIntero(t.chi))}. <a href="#" data-x="nosost">Togli la sostituzione</a></p>` : ''}`
@@ -414,7 +447,7 @@ main{padding:10px}@media print{.barra{display:none}main{padding:0}}
       for (const p of tanti) for (const x of gg) { const c = conflitto(p, x, da, a, ws, vecchi.get(x)); if (c) return banner(d, c); }
       try {
         for (const p of tanti) for (const x of gg) await salva({ id: vecchi.get(x), sede: sid, g: x, r: 0, fascia: 'X', riga: rigaX(p), chi: p, da, a, ws });
-        for (const [x, id] of vecchi) if (!gg.includes(x)) { G = await api('DELETE', '/api/sp/admin/griglia/turno/' + encodeURIComponent(id)); disegna(); }
+        for (const [x, id] of vecchi) if (!gg.includes(x)) { applica(await api('DELETE', '/api/sp/admin/griglia/turno/' + encodeURIComponent(id) + qPiano())); disegna(); }
         d.close(); toast((tanti.length > 1 ? `${tanti.length} persone, ` : '') + (gg.length > 1 ? `turno salvato per ${gg.length} giorni` : 'turno salvato'));
       } catch (e) { banner(d, e.message); }
     };
@@ -424,13 +457,13 @@ main{padding:10px}@media print{.barra{display:none}main{padding:0}}
       if (!del.dataset.ok) { del.dataset.ok = '1'; del.textContent = 'Conferma: togli il turno'; return; }
       try {
         const via = X ? uguali.filter(x => gg.includes(x.g)).map(x => x.id) : [t.id];
-        for (const id of via) G = await api('DELETE', '/api/sp/admin/griglia/turno/' + encodeURIComponent(id));
+        for (const id of via) applica(await api('DELETE', '/api/sp/admin/griglia/turno/' + encodeURIComponent(id) + qPiano()));
         disegna(); d.close(); toast(via.length > 1 ? `Turno tolto da ${via.length} giorni` : 'Turno tolto');
       } catch (e) { banner(d, e.message); }
     };
-    d.querySelectorAll('[data-sos]').forEach(b => b.onclick = async () => { try { G = await api('POST', '/api/sp/admin/griglia/sost', { turno: t.id, data: iso(data), chi: b.dataset.sos }); disegna(); d.close(); toast(`${nomeIntero(b.dataset.sos)} sostituisce ${nomeIntero(t.chi)} ${GN[g].toLowerCase()}`); } catch (e) { banner(d, e.message); } });
+    d.querySelectorAll('[data-sos]').forEach(b => b.onclick = async () => { try { applica(await api('POST', '/api/sp/admin/griglia/sost', { turno: t.id, data: iso(data), chi: b.dataset.sos })); disegna(); d.close(); toast(`${nomeIntero(b.dataset.sos)} sostituisce ${nomeIntero(t.chi)} ${GN[g].toLowerCase()}`); } catch (e) { banner(d, e.message); } });
     const ns = d.querySelector('[data-x=nosost]');
-    if (ns) ns.onclick = async ev => { ev.preventDefault(); try { G = await api('POST', '/api/sp/admin/griglia/sost', { turno: t.id, data: iso(data), chi: '' }); disegna(); d.close(); toast('Sostituzione tolta'); } catch (e) { banner(d, e.message); } };
+    if (ns) ns.onclick = async ev => { ev.preventDefault(); try { applica(await api('POST', '/api/sp/admin/griglia/sost', { turno: t.id, data: iso(data), chi: '' })); disegna(); d.close(); toast('Sostituzione tolta'); } catch (e) { banner(d, e.message); } };
   }
   function apriInserisci(id) {
     const e = persona(id), gr = gruppo(e.figura), cl = clinico(gr), ws = [], GG = giorni();
@@ -462,6 +495,7 @@ main{padding:10px}@media print{.barra{display:none}main{padding:0}}
     };
   }
 
+  async function azionePiano(f) { try { await f(); disegna(); } catch (e) { toast(e.message); } }
   document.addEventListener('click', e => {
     if (!box || !box.contains(e.target)) return;
     const b = e.target.closest('button'); if (!b) return;
@@ -469,6 +503,11 @@ main{padding:10px}@media print{.barra{display:none}main{padding:0}}
     else if (b.dataset.gr === 'next') { lun.setDate(lun.getDate() + 7); disegna(); }
     else if (b.dataset.gr === 'avanti') { passo++; mostraOk = false; disegna(); }
     else if (b.dataset.gr === 'pdf') { const w = window.open('', '_blank'); if (!w) return toast('Il browser ha bloccato la nuova finestra: consenti i popup e riprova.'); scarica(w); }
+    else if (b.dataset.piano) { pianoSel = b.dataset.piano; applica(RAW); const P = (RAW.piani || []).find(p => p.id === pianoSel); if (P && P.dal) lun = lunedi(new Date(P.dal + 'T12:00:00')); disegna(); }
+    else if (b.dataset.gr === 'nuovopiano') azionePiano(async () => { const r = await api('POST', '/api/sp/admin/griglia/piano', { da: pianoSel }); pianoSel = r.nuovo; applica(r); toast('Nuovo planning creato: è una copia, modificalo e poi adottalo da una data'); });
+    else if (b.dataset.gr === 'adotta') { const v = box.querySelector('[data-x=pdal]').value; if (!v) return toast('Scegli da quando adottarlo.'); azionePiano(async () => { applica(await api('PUT', '/api/sp/admin/griglia/piano/' + encodeURIComponent(pianoSel), { dal: v, adottato: true })); lun = lunedi(new Date(v + 'T12:00:00')); toast('Planning adottato dal ' + fmtD(v)); }); }
+    else if (b.dataset.gr === 'bozza') azionePiano(async () => { applica(await api('PUT', '/api/sp/admin/griglia/piano/' + encodeURIComponent(pianoSel), { adottato: false })); toast('Tornato bozza'); });
+    else if (b.dataset.gr === 'delpiano') { if (b.dataset.ok !== '1') { b.dataset.ok = '1'; b.textContent = 'Confermi? Si elimina questo planning'; return; } azionePiano(async () => { applica(await api('DELETE', '/api/sp/admin/griglia/piano/' + encodeURIComponent(pianoSel))); pianoSel = 'base'; applica(RAW); toast('Planning eliminato'); }); }
     else if (b.dataset.gr === 'ok') { mostraOk = !mostraOk; disegna(); }
     else if (b.dataset.passo) { passo = +b.dataset.passo; mostraOk = false; disegna(); }
     else if (b.dataset.avv) { filtroAvv = filtroAvv === b.dataset.avv ? '' : b.dataset.avv; disegna(); }
