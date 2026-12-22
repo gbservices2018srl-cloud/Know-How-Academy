@@ -1497,12 +1497,22 @@ module.exports = function sp(app, ctx) {
   // turni: modifica di un giorno (passati e oggi), turni tipo
   /* ---------- Turni a griglia: settimana tipo per sede → turni dei giorni ----------
      Un turno della griglia: {id, sede, g (1=lun … 6=sab), r (riunito, da 0; REC/RAP/RUL/altro = 0), fascia (M, P o X = figure non cliniche),
-     chi (persona), da, a, ws (volte del giorno nel mese 1–5, 5 = «4 bis»; vuoto = sempre)}. sost: {"AAAA-MM-GG|idTurno": persona} = solo quel giorno.
+     chi (persona), da, a, ws (numeri di settimana del Calendario eventi 1–5, 5 = «4 bis»; vuoto = sempre)}. sost: {"AAAA-MM-GG|idTurno": persona} = solo quel giorno.
      Dal GRIGLIA_DAL in poi (e mai prima di domani) i turni dei giorni li scrive la griglia: per le prossime settimane si cancellano e si riscrivono
      a ogni modifica e ogni 6 ore. I giorni già passati e quello di oggi non si toccano mai (timbrature, presenze e ore restano com'erano). */
   const GRIGLIA_DAL = '2026-12-23', GRIGLIA_SETT = 8;
   const okOraG = x => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(x));
-  const occG = g => Math.ceil(+g.slice(8, 10) / 7);
+  // numero della settimana (1, 2, 3, 4, 4 bis = 5): quello messo nel Calendario eventi per quella settimana;
+  // se lì manca, si conta la volta del giorno nel mese (come prima)
+  const lunG = g => addG(g, -((dow(g) + 6) % 7));
+  async function settimaneCal(dal, al) {
+    try {
+      const cal = require('../calendario/lib/db');
+      const { rows } = await cal.q(`select to_char(week_start, 'YYYY-MM-DD') s, label from week_labels where week_start between $1::date and $2::date`, [lunG(dal), al]);
+      return Object.fromEntries(rows.map(r => [r.s, r.label === '4bis' ? 5 : +r.label]).filter(([, n]) => n >= 1 && n <= 5));
+    } catch (e) { console.warn('Settimana tipo: numeri di settimana del calendario non letti:', e.message); return {}; }
+  }
+  const occG = (g, sett) => sett[lunG(g)] || Math.ceil(+g.slice(8, 10) / 7);
   const stesseSettG = (a, b) => !a.length || !b.length || a.some(w => b.includes(w));
   const wsTxtG = ws => ws.map(w => w === 5 ? '4 bis' : w).join('-');
   const GIORNI_G = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
@@ -1534,9 +1544,10 @@ module.exports = function sp(app, ctx) {
       const { d } = await grigliaCarica();
       if (!d.turni.length) return; // griglia ancora vuota: non si tocca niente
       const pp = await persone(), nomi = new Map(pp.map(p => [p.id, p.nome])), fig = new Map(pp.map(p => [p.id, p.figura]));
+      const sett = await settimaneCal(dal, al);
       const righe = [];
       for (let g = dal; g <= al; g = addG(g, 1)) {
-        const wd = dow(g), w = occG(g);
+        const wd = dow(g), w = occG(g, sett);
         const oggiT = d.turni.filter(t => t.g === wd && (!(t.ws || []).length || t.ws.includes(w))).map(t => ({ ...t, di: t.chi, chi: d.sost[g + '|' + t.id] || t.chi }));
         for (const t of oggiT) {
           if (!nomi.has(t.chi)) continue; // persona non più attiva
@@ -1573,7 +1584,8 @@ module.exports = function sp(app, ctx) {
     const nm = new Map(nn.map(r => [r.id, r]));
     const om = new Map(ors.map(o => [o.id, o.orari]));
     const fp = Object.fromEntries(pr.map(r => [r.id, [r.da, r.a]]));
-    res.json({ ...d, version, dal: GRIGLIA_DAL,
+    const settimane = await settimaneCal(addG(oggi(), -400), addG(oggi(), 400));
+    res.json({ ...d, version, dal: GRIGLIA_DAL, settimane,
       fasce: { M: fp.mattina || ['09:30', '13:30'], P: fp.pomeriggio || ['14:30', '18:30'] },
       sedi: ss.filter(x => x.attiva).map(x => ({ id: x.id, nome: x.nome, riuniti: x.riuniti || 1, riunitiNomi: x.riunitiNomi || [], aperto: (om.get(x.id) || []).map(o => !!o?.aperto) })),
       persone: pp.filter(p => !p.owner || p.figura).map(p => ({ id: p.id, nome: nm.get(p.id)?.first_name || '', cognome: nm.get(p.id)?.last_name || p.nome, figura: p.figura || '', ore: p.medico ? null : p.ore, sedi: p.sedi })) });
@@ -1623,7 +1635,7 @@ module.exports = function sp(app, ctx) {
       if (!b.chi) delete d.sost[k];
       else {
         if (!pp.some(p => p.id === b.chi)) throw Object.assign(new Error('Scegli la persona dall\'elenco.'), { status: 400 });
-        const w = occG(b.data), wd = dow(b.data);
+        const w = occG(b.data, await settimaneCal(b.data, b.data)), wd = dow(b.data);
         const occupato = d.turni.some(x => x.id !== t.id && x.g === wd && min(x.da) < min(t.a) && min(t.da) < min(x.a) && (!(x.ws || []).length || x.ws.includes(w)) && (d.sost[b.data + '|' + x.id] || x.chi) === b.chi);
         if (occupato) throw Object.assign(new Error('Non puoi salvare: la persona è già in turno quel giorno a quell\'ora.'), { status: 409 });
         d.sost[k] = b.chi;

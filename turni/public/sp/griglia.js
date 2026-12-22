@@ -1,6 +1,6 @@
 // Scheda personale → Turni di lavoro → Settimana tipo (dicembre 2026): griglia per sede come il foglio Excel.
 // Righe: Mattina (medici e igienisti, ASO), Pomeriggio (medici e igienisti, ASO), poi REC, RAP, RUL e Altro.
-// Colonne: giorni × riuniti (quelli della sede in Gestione accessi). «1-3» = 1ª e 3ª volta del giorno nel mese, 5 = «4 bis».
+// Colonne: giorni × riuniti (quelli della sede in Gestione accessi). «1-3» = settimane 1 e 3 del Calendario eventi, 5 = «4 bis».
 // Avvisi: sovrapposizioni (non si possono salvare), monte ore (ore settimanali del contratto), senza turno.
 // Dal giorno indicato in poi i turni dei giorni li scrive l'app dalla griglia: timbrature, presenze e ore li usano già.
 (function () {
@@ -13,12 +13,13 @@
   const pad = n => String(n).padStart(2, '0');
   const hm = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + (m || 0); };
   const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  const occ = d => Math.ceil(d.getDate() / 7);
-  const wLab = w => w === 5 ? '4 bis' : w + 'ª';
+  // numero della settimana: quello del Calendario eventi (SETT, dal lunedì); se lì manca, la volta del giorno nel mese
+  const occ = d => SETT[iso(lunedi(d))] || Math.ceil(d.getDate() / 7);
+  const wLab = w => w === 5 ? '4 bis' : String(w);
   const wsTxt = ws => ws.map(w => w === 5 ? '4bis' : w).join('-');
   const fmtH = h => (Math.round(h * 2) / 2).toLocaleString('it-IT') + ' h';
   const E = s => (typeof esc === 'function' ? esc(s) : String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
-  let SEDI = [], STAFF = [], FASCE = null, DAL = '';
+  let SEDI = [], STAFF = [], FASCE = null, DAL = '', SETT = {};
   const etichetta = f => (typeof eti === 'function' ? eti(f) : f) || '';
   let G = null, presoIl = 0, carico = null, lun = lunedi(new Date()), sedeSel = 'tutte', filtroAvv = '', passo = 0, mostraOk = false, box = null;
   function lunedi(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
@@ -143,7 +144,7 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
 
   async function carica() {
     const d = await api('GET', '/api/sp/admin/griglia');
-    SEDI = d.sedi; STAFF = d.persone.filter(p => p.figura); FASCE = d.fasce; DAL = d.dal; G = { turni: d.turni, sost: d.sost }; presoIl = Date.now();
+    SEDI = d.sedi; STAFF = d.persone.filter(p => p.figura); FASCE = d.fasce; DAL = d.dal; SETT = d.settimane || {}; G = { turni: d.turni, sost: d.sost }; presoIl = Date.now();
     return G;
   }
 
@@ -160,7 +161,8 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
     A.forEach(a => a.ids.forEach(id => { if (!cls[id] || a.k === 'r') cls[id] = a.k; }));
     const GG = giorni(), d1 = dataDi(GG[0]), dU = dataDi(GG[GG.length - 1]);
     let h = `<div class="gr-barra"><div class="gr-sett"><button type="button" data-gr="prev" aria-label="Settimana prima">‹</button><b>${d1.getDate()} ${d1.toLocaleDateString('it-IT', { month: 'short' })} – ${dU.getDate()} ${dU.toLocaleDateString('it-IT', { month: 'short' })}</b><button type="button" data-gr="next" aria-label="Settimana dopo">›</button></div>
-      <span style="color:var(--muted);font-size:13px">«1-3» = 1ª e 3ª volta del giorno nel mese (5 = 4 bis). Dal ${E(new Date(DAL + 'T12:00:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }))} i turni dei giorni (timbrature, presenze, ore) li scrive l'app da qui.</span></div>`;
+      <b class="gr-num">${SETT[iso(lun)] ? 'Settimana ' + wLab(SETT[iso(lun)]) : '<span style="color:#b45309">Settimana senza numero nel Calendario eventi</span>'}</b>
+      <span style="color:var(--muted);font-size:13px">«1-3» = settimane 1 e 3 del Calendario eventi. Dal ${E(new Date(DAL + 'T12:00:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }))} i turni dei giorni (timbrature, presenze, ore) li scrive l'app da qui.</span></div>`;
     if (!SEDI.length) return box.innerHTML = h + '<div class="card">Non ci sono sedi: aggiungile in Gestione accessi (con il numero di riuniti).</div>';
     h += guida(L);
     const n = k => A.filter(a => a.k === k).length;
@@ -232,7 +234,7 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
     return d;
   }
   const banner = (d, t) => { const b = d.querySelector('.gr-ban'); b.textContent = t ? (t.startsWith('Non puoi') ? t : 'Non puoi salvare: ' + t) : ''; b.hidden = !t; };
-  function wsHtml(sel) { return `<div><span style="font-size:13px;color:var(--muted)">Settimane del mese (nessuna = tutte)</span><div class="gr-ws">${[1, 2, 3, 4, 5].map(w => `<button type="button" data-w="${w}" aria-pressed="${sel.includes(w)}">${wLab(w)}</button>`).join('')}</div></div>`; }
+  function wsHtml(sel) { return `<div><span style="font-size:13px;color:var(--muted)">Settimane del Calendario eventi (nessuna = tutte)</span><div class="gr-ws">${[1, 2, 3, 4, 5].map(w => `<button type="button" data-w="${w}" aria-pressed="${sel.includes(w)}">${wLab(w)}</button>`).join('')}</div></div>`; }
   function oraHtml(da, a) { const F = fasce(); return `<div class="gr-fs">${[['Standard', STD], ['Mattina', F.M], ['Pomeriggio', F.P]].map(([l, v]) => `<button type="button" data-f="${v.join('|')}">${l} ${v[0]}–${v[1]}</button>`).join('')}</div>
     <div class="gr-due"><label>Dalle<input name="da" type="time" step="900" value="${da}"></label><label>Alle<input name="a" type="time" step="900" value="${a}"></label></div>`; }
   function legaComuni(d, ws) {
