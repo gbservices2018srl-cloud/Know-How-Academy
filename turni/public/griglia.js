@@ -1,0 +1,343 @@
+// Turni a griglia (dicembre 2026): settimana tipo per sede, come il foglio Excel.
+// Righe: Mattina (medici e igienisti, ASO), Pomeriggio (medici e igienisti, ASO), poi REC, RAP, RUL e Altro.
+// Colonne: giorni × riuniti (i riuniti sono quelli della sede in Gestione accessi). «1-3» = 1ª e 3ª volta del giorno nel mese, 5 = «4 bis».
+// Avvisi: sovrapposizioni (non si possono salvare), monte ore (somma delle ore per sede in Personale), senza turno.
+// Usa le variabili della pagina Turni: SEDI, STAFF, REG, STATE, api(), toast(), esc().
+(function () {
+  const STD = ['09:30', '18:30'];
+  const GN = ['', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato'];
+  const COL = ['#e53935', '#3b8fd6', '#c9a227', '#e36db6', '#e9a93a', '#3fb7b0', '#a463e0', '#6d8f3a', '#d9673a', '#5b6bd6'];
+  const PASSI = [['MED', 'Medici e igienisti'], ['ASO', 'ASO'], ['REC', 'REC'], ['RAP', 'RAP'], ['RUL', 'RUL'], ['ALTRO', 'Altro']];
+  const gruppo = tipo => ['Medico', 'Igienista'].includes(tipo) ? 'MED' : ['ASO', 'REC', 'RAP', 'RUL'].includes(tipo) ? tipo : 'ALTRO';
+  const clinico = gr => gr === 'MED' || gr === 'ASO';
+  const pad = n => String(n).padStart(2, '0');
+  const hm = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + (m || 0); };
+  const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const occ = d => Math.ceil(d.getDate() / 7);
+  const wLab = w => w === 5 ? '4 bis' : w + 'ª';
+  const wsTxt = ws => ws.map(w => w === 5 ? '4bis' : w).join('-');
+  const fmtH = h => (Math.round(h * 2) / 2).toLocaleString('it-IT') + ' h';
+  const E = s => (typeof esc === 'function' ? esc(s) : String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+  let G = null, presoIl = 0, carico = null, lun = lunedi(new Date()), sedeSel = 'tutte', filtroAvv = '', passo = 0, mostraOk = false, box = null;
+  function lunedi(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+  const giorni = () => [1, 2, 3, 4, 5, 6].filter(g => { const o = (REG.orario || [])[g]; return !o || o.M || o.P; });
+  const dataDi = g => { const d = new Date(lun); d.setDate(d.getDate() + g - 1); return d; };
+  const persona = id => STAFF.find(e => e.id === id);
+  const nome = id => { const e = persona(id); if (!e) return '—'; const omonimi = STAFF.filter(x => (x.cognome || '').toLowerCase() === (e.cognome || '').toLowerCase()).length > 1; return (e.cognome || e.nome || '') + (omonimi && e.nome ? ' ' + e.nome.charAt(0) + '.' : ''); };
+  const nomeIntero = id => { const e = persona(id); return e ? `${e.cognome || ''} ${e.nome || ''}`.trim() : '—'; };
+  const monte = id => { const e = persona(id); if (!e || ['Medico'].includes(e.tipo)) return null; const t = Object.values(e.ore || {}).reduce((a, b) => a + (+b || 0), 0); return t > 0 ? t : null; };
+  const fasce = () => ({ M: (REG.ore || {}).M || ['09:00', '13:00'], P: (REG.ore || {}).P || ['15:00', '19:00'] });
+  const attivo = t => !(t.ws || []).length || t.ws.includes(occ(dataDi(t.g)));
+  function effettivi() {
+    return G.turni.filter(attivo).map(t => { const s = G.sost[iso(dataDi(t.g)) + '|' + t.id]; return s ? { ...t, chi: s, sostDi: t.chi } : t; });
+  }
+  const oreSett = L => { const o = {}; L.forEach(t => { o[t.chi] = (o[t.chi] || 0) + (hm(t.a) - hm(t.da)) / 60; }); return o; };
+  function avvisi(L) {
+    const A = [], per = {};
+    L.forEach(t => (per[t.chi] = per[t.chi] || []).push(t));
+    for (const [chi, T] of Object.entries(per)) for (let i = 0; i < T.length; i++) for (let j = i + 1; j < T.length; j++) {
+      const x = T[i], y = T[j];
+      if (x.g === y.g && hm(x.da) < hm(y.a) && hm(y.da) < hm(x.a)) A.push({ k: 'r', chi, ids: [x.id, y.id], txt: `${nomeIntero(chi)}: ${GN[x.g]} ${sedeNome(x.sede)} ${x.da}–${x.a} e ${sedeNome(y.sede)} ${y.da}–${y.a}` });
+    }
+    const ore = oreSett(L);
+    for (const e of STAFF) {
+      const m = monte(e.id), h = ore[e.id] || 0;
+      if (!h) A.push({ k: 'y', chi: e.id, ids: [], txt: `${nomeIntero(e.id)} (${e.tipo || ''}): nessun turno questa settimana` });
+      else if (m && Math.abs(h - m) >= 0.5) A.push({ k: 'o', chi: e.id, ids: L.filter(t => t.chi === e.id).map(t => t.id), txt: `${nomeIntero(e.id)}: ${fmtH(h)} su ${m} h (${h < m ? 'mancano ' + fmtH(m - h) : 'in più ' + fmtH(h - m)})` });
+    }
+    return A;
+  }
+  const sedeNome = id => (SEDI.find(s => s.id === id) || {}).nome || '?';
+  function conflitto(chi, g, da, a, ws, senzaId) {
+    const st = (x, y) => !x.length || !y.length || x.some(w => y.includes(w));
+    const t = G.turni.find(x => x.chi === chi && x.id !== senzaId && x.g === g && hm(x.da) < hm(a) && hm(da) < hm(x.a) && st(x.ws || [], ws));
+    return t ? `${nomeIntero(chi)} è già in turno ${GN[g].toLowerCase()} a ${sedeNome(t.sede)}${t.fascia === 'X' ? '' : ' (riunito ' + (t.r + 1) + ')'} dalle ${t.da} alle ${t.a}${(t.ws || []).length ? ', settimane ' + wsTxt(t.ws) : ''}.` : '';
+  }
+
+  // ---------- stile ----------
+  function stile() {
+    if (document.getElementById('grigliaCss')) return;
+    const st = document.createElement('style'); st.id = 'grigliaCss';
+    st.textContent = `
+.gr-barra{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
+.gr-sett{display:flex;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:10px}
+.gr-sett button{border:0;background:none;min-width:40px;min-height:40px;cursor:pointer;font-size:18px;color:var(--fg)}
+.gr-sett b{padding:0 6px;font-size:14px;white-space:nowrap}
+.gr-chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px}
+.gr-chips button{flex:none;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:6px 12px;min-height:36px;cursor:pointer;font-weight:600;font-size:13.5px;color:var(--fg)}
+.gr-chips button[aria-pressed=true]{background:var(--fg);color:var(--surface);border-color:var(--fg)}
+.gr-box{background:var(--surface);border:1px solid var(--line);border-radius:14px;margin:0 0 12px;overflow:hidden}
+.gr-box h3{margin:0;padding:11px 12px 6px;font-size:16px}
+.gr-box h3 small{font-weight:400;color:var(--muted);font-size:13px}
+.gr-passi{display:flex;gap:6px;padding:0 12px 10px;overflow-x:auto}
+.gr-passi button{flex:none;display:flex;gap:6px;align-items:center;border:1px solid var(--line);background:none;border-radius:999px;padding:4px 12px 4px 5px;min-height:36px;cursor:pointer;font-size:13.5px;color:var(--fg)}
+.gr-passi i{font-style:normal;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--line);font-size:12px;font-weight:700}
+.gr-passi .fatto i{background:var(--ok);color:#fff}
+.gr-passi button[aria-pressed=true]{border:2px solid var(--fg)}
+.gr-passi em{font-style:normal;color:var(--bad);font-size:12px;font-weight:700}
+.gr-p{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:6px 12px;border-top:1px solid var(--line);font-size:14px}
+.gr-p small{color:var(--muted)}
+.gr-p .st{font-size:12.5px;font-weight:700}.gr-p .y{color:var(--warn)}.gr-p .o{color:var(--warn)}.gr-p .ok{color:var(--ok)}
+.gr-p button,.gr-fine button{border:0;background:var(--teal);color:#fff;border-radius:9px;min-height:34px;padding:0 12px;font-weight:700;cursor:pointer}
+.gr-p button.sec,.gr-fine button.sec{background:none;color:var(--fg);border:1px solid var(--line)}
+.gr-fine{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:9px 12px;border-top:1px solid var(--line);font-size:14px;flex-wrap:wrap}
+.gr-avv{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 10px}
+.gr-avv button{border:0;border-radius:12px;padding:8px 12px;text-align:left;cursor:pointer;min-height:52px}
+.gr-avv b{display:block;font-size:20px;line-height:1.1}.gr-avv span{font-size:12.5px}
+.gr-avv .r{background:var(--bad-soft);color:var(--bad)}.gr-avv .o{background:var(--warn-soft);color:var(--warn)}.gr-avv .y{background:var(--sunken);color:var(--fg)}
+.gr-avv button[aria-pressed=true]{outline:2px solid currentColor;outline-offset:-2px}
+.gr-lista div{padding:7px 12px;border-top:1px solid var(--line);font-size:13.5px}
+.gr-sede{background:var(--surface);border:1px solid var(--line);border-radius:14px;margin:0 0 12px;overflow:hidden}
+.gr-sede h3{margin:0;padding:9px 12px;font-size:16px;color:#fff}
+.gr-sede h3 small{font-weight:400;opacity:.9;font-size:13px}
+.gr-scroll{overflow-x:auto}
+table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
+.gr th,.gr td{border:1px solid var(--line);padding:0;text-align:center;height:30px}
+.gr thead th{font-weight:700;background:var(--sunken);padding:3px 4px;white-space:nowrap}
+.gr .fx{position:sticky;left:0;z-index:1;background:var(--surface);text-align:left;padding:0 8px;font-weight:700;white-space:nowrap;min-width:86px}
+.gr .fx small{display:block;font-weight:400;color:var(--muted);font-size:11px}
+.gr .gs{border-left:2px solid var(--fg)}
+.gr .rr td{border-top:2px solid var(--line)}
+.gr-c{display:block;width:100%;min-height:30px;border:0;background:none;cursor:pointer;padding:3px 4px;line-height:1.15;min-width:76px;color:var(--fg);font:inherit}
+.gr-c:hover{background:var(--sunken)}
+.gr-c .n{font-weight:700}.gr-c.aso .n{font-weight:500}
+.gr-c small{display:block;color:var(--muted);font-size:10.5px}
+.gr-c.off{opacity:.35}.gr-c.r{background:var(--bad-soft)}.gr-c.o{background:var(--warn-soft)}.gr-c.sost{background:var(--accent-soft)}
+.gr-c.vuota::after{content:"+";color:var(--line);font-size:15px}
+.gr-ex{display:flex;flex-wrap:wrap}.gr-ex .gr-c{flex:1 1 90px;width:auto}.gr-ex .gr-c.vuota{flex:0 0 34px;min-width:34px}
+.gr-tab{width:100%;border-collapse:collapse;font-size:13.5px}
+.gr-tab th,.gr-tab td{padding:6px 10px;border-top:1px solid var(--line);text-align:left}
+.gr-tab th{color:var(--muted);font-weight:600;font-size:12.5px}
+.gr-dlg{border:0;border-radius:18px;padding:0;width:min(500px,calc(100vw - 20px));background:var(--surface);color:var(--fg)}
+.gr-dlg::backdrop{background:rgba(0,0,0,.45)}
+.gr-f{padding:16px;display:grid;gap:11px}
+.gr-f h3{margin:0;font-size:19px}
+.gr-f .dove{color:var(--muted);font-size:13.5px;margin:-6px 0 0}
+.gr-f label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
+.gr-f input,.gr-f select{font-size:16px;min-height:42px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--bg);color:var(--fg)}
+.gr-due{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.gr-ws{display:flex;gap:6px;flex-wrap:wrap}
+.gr-ws button{min-width:46px;min-height:38px;border:1px solid var(--line);border-radius:10px;background:none;cursor:pointer;font-weight:700;color:var(--fg)}
+.gr-ws button[aria-pressed=true]{background:var(--fg);color:var(--surface)}
+.gr-fs{display:flex;gap:6px;flex-wrap:wrap}
+.gr-fs button{border:1px solid var(--line);border-radius:999px;background:none;min-height:34px;padding:0 12px;cursor:pointer;font-size:13.5px;color:var(--fg)}
+.gr-ban{margin:0;background:var(--bad);color:#fff;border-radius:10px;padding:10px 12px;font-weight:700;font-size:14px}
+.gr-nota{font-size:12.5px;color:var(--muted);margin:0}
+.gr-sos{border-top:1px solid var(--line);padding-top:10px}
+.gr-sos h4{margin:0 0 6px;font-size:15px}
+.gr-sos button{display:flex;justify-content:space-between;gap:8px;width:100%;border:1px solid var(--line);border-radius:10px;background:none;padding:8px 10px;margin:0 0 6px;cursor:pointer;text-align:left;min-height:44px;color:var(--fg)}
+.gr-btns{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.gr-btns button{min-height:44px;border-radius:10px;padding:0 16px;border:1px solid var(--line);background:none;cursor:pointer;font-weight:700;color:var(--fg)}
+.gr-btns .ok{background:var(--fg);color:var(--surface);border-color:var(--fg)}
+.gr-btns .ko{color:var(--bad);margin-right:auto}
+.gr-mia .gg{display:grid;grid-template-columns:88px minmax(0,1fr);border-top:1px solid var(--line);padding:8px 12px;gap:8px;font-size:14px}
+.gr-mia .gg small{color:var(--muted)}
+@media(max-width:560px){.gr-avv b{font-size:17px}.gr-avv span{font-size:11.5px}}`;
+    document.head.appendChild(st);
+  }
+
+  async function carica(forza, vista) {
+    if (!forza && G && Date.now() - presoIl < 60000) return G;
+    if (carico) return carico;
+    carico = api('GET', '/api/griglia' + (vista ? '?vista=dipendente' : '')).then(d => { G = d; presoIl = Date.now(); carico = null; return G; }).catch(e => { carico = null; throw e; });
+    return carico;
+  }
+
+  // ---------- amministratore ----------
+  async function admin(el) {
+    stile(); box = el;
+    if (!G || G.io) { el.innerHTML = '<p style="color:var(--muted)">Carico i turni…</p>'; try { G = null; await carica(true); } catch (e) { el.innerHTML = `<div class="alert">${E(e.message)}</div>`; return; } }
+    if (!document.body.contains(el)) return;
+    disegna();
+  }
+  function disegna() {
+    if (!box || !document.body.contains(box)) return;
+    const L = effettivi(), A = avvisi(L), cls = {};
+    A.forEach(a => a.ids.forEach(id => { if (!cls[id] || a.k === 'r') cls[id] = a.k; }));
+    const GG = giorni(), d1 = dataDi(GG[0]), dU = dataDi(GG[GG.length - 1]);
+    let h = `<div class="gr-barra"><div class="gr-sett"><button type="button" data-gr="prev" aria-label="Settimana prima">‹</button><b>${d1.getDate()} ${d1.toLocaleDateString('it-IT', { month: 'short' })} – ${dU.getDate()} ${dU.toLocaleDateString('it-IT', { month: 'short' })}</b><button type="button" data-gr="next" aria-label="Settimana dopo">›</button></div>
+      <span style="color:var(--muted);font-size:13px">Settimana tipo: le sigle «1-3» sono la 1ª e 3ª volta del giorno nel mese (5 = 4 bis).</span></div>`;
+    if (!SEDI.length) return box.innerHTML = h + '<div class="alert">Non ci sono sedi: aggiungile in Gestione accessi (con il numero di riuniti).</div>';
+    h += guida(L);
+    const n = k => A.filter(a => a.k === k).length;
+    h += `<div class="gr-avv">${[['r', 'sovrapposizioni'], ['o', 'monte ore'], ['y', 'senza turno']].map(([k, t]) => `<button type="button" class="${k}" data-avv="${k}" aria-pressed="${filtroAvv === k}"><b>${n(k)}</b><span>${t}</span></button>`).join('')}</div>`;
+    if (filtroAvv) { const F = A.filter(a => a.k === filtroAvv); h += `<div class="gr-box gr-lista">${F.length ? F.map(a => `<div>${E(a.txt)}</div>`).join('') : '<div>Nessun avviso.</div>'}</div>`; }
+    h += `<div class="gr-chips">${[['tutte', 'Tutte'], ...SEDI.map(s => [s.id, s.nome])].map(([id, t]) => `<button type="button" data-sede="${E(id)}" aria-pressed="${sedeSel === id}">${E(t)}</button>`).join('')}</div>`;
+    SEDI.forEach((S, i) => { if (sedeSel === 'tutte' || sedeSel === S.id) h += tabSede(S, i, L, cls, GG); });
+    h += daSistemare(L, A);
+    box.innerHTML = h;
+  }
+  function cella(t, cls, slot) {
+    if (!t) return `<button type="button" class="gr-c vuota" data-slot="${E(slot)}" aria-label="Aggiungi turno"></button>`;
+    const F = fasce(), lungo = t.fascia === 'X' || t.da !== (F[t.fascia] || [])[0] || t.a !== (F[t.fascia] || [])[1];
+    const e = persona(t.chi), gr = gruppo(e?.tipo);
+    return `<button type="button" class="gr-c ${gr === 'ASO' ? 'aso' : ''} ${cls[t.id] || ''} ${t.sostDi ? 'sost' : ''} ${t.off ? 'off' : ''}" data-id="${E(t.id)}" title="${E(nomeIntero(t.chi))} ${t.da}–${t.a}">
+      <span class="n">${E(nome(t.chi))}</span>${(t.ws || []).length ? ` <small style="display:inline">${wsTxt(t.ws)}</small>` : ''}${gr === 'ALTRO' && t.fascia === 'X' ? `<small>${E(e?.tipo || '')}</small>` : ''}
+      ${lungo ? `<small>${t.da}–${t.a}</small>` : ''}${t.sostDi ? `<small>al posto di ${E(nome(t.sostDi))}</small>` : ''}</button>`;
+  }
+  function tabSede(S, si, L, cls, GG) {
+    const R = Math.max(1, S.riuniti || 1), F = fasce(), eff = new Map(L.map(t => [t.id, t]));
+    const vedi = t => attivo(t) ? eff.get(t.id) : { ...t, off: true };
+    const clin = (g, r, fascia, gr) => G.turni.filter(t => t.sede === S.id && t.g === g && t.r === r && t.fascia !== 'X' && gruppo(persona(t.chi)?.tipo) === gr
+      && (t.fascia === fascia || (fascia === 'P' && t.fascia === 'M' && hm(t.a) > hm(F.P[0])))).map(vedi);
+    let h = `<section class="gr-sede"><h3 style="background:${COL[si % COL.length]}">${E(S.nome)} <small>${R} ${R === 1 ? 'riunito' : 'riuniti'}</small></h3><div class="gr-scroll"><table class="gr"><thead><tr><th class="fx"></th>`
+      + GG.map(g => `<th class="gs" colspan="${R}">${GN[g]} ${dataDi(g).getDate()}</th>`).join('') + '</tr><tr><th class="fx"></th>'
+      + GG.map(() => Array.from({ length: R }, (_, r) => `<th class="${r === 0 ? 'gs' : ''}">Riunito ${r + 1}</th>`).join('')).join('') + '</tr></thead><tbody>';
+    for (const [fascia, gr, lab] of [['M', 'MED', 'Mattina'], ['M', 'ASO', 'ASO'], ['P', 'MED', 'Pomeriggio'], ['P', 'ASO', 'ASO']]) {
+      h += `<tr class="${gr === 'MED' && fascia === 'P' ? 'rr' : ''}"><td class="fx">${lab}<small>${gr === 'MED' ? F[fascia].join('–') : ''}</small></td>`;
+      for (const g of GG) for (let r = 0; r < R; r++) { const T = clin(g, r, fascia, gr); h += `<td class="${r === 0 ? 'gs' : ''}">${T.length ? T.map(t => cella(t, cls)).join('') : cella(null, cls, [S.id, g, r, fascia, gr].join('|'))}</td>`; }
+      h += '</tr>';
+    }
+    for (const [gr, lab] of [['REC', 'REC'], ['RAP', 'RAP'], ['RUL', 'RUL'], ['ALTRO', 'Altro']]) {
+      h += `<tr class="${gr === 'REC' ? 'rr' : ''}"><td class="fx">${lab}</td>`;
+      for (const g of GG) {
+        const T = G.turni.filter(t => t.sede === S.id && t.g === g && t.fascia === 'X' && gruppo(persona(t.chi)?.tipo) === gr).map(vedi);
+        h += `<td class="gs" colspan="${R}"><div class="gr-ex">${T.map(t => cella(t, cls)).join('')}${cella(null, cls, [S.id, g, 0, 'X', gr].join('|'))}</div></td>`;
+      }
+      h += '</tr>';
+    }
+    return h + '</tbody></table></div></section>';
+  }
+  function statoPers(id, ore) { const h = ore[id] || 0, m = monte(id); if (!h) return ['y', 'da inserire']; if (m && h < m - 0.4) return ['o', `${fmtH(h)} su ${m} h`]; return ['ok', fmtH(h) + (m ? ` su ${m} h` : '')]; }
+  function guida(L) {
+    const ore = oreSett(L), conta = k => STAFF.filter(e => gruppo(e.tipo) === k && statoPers(e.id, ore)[0] !== 'ok').length;
+    const [k, l] = PASSI[passo];
+    const P = STAFF.filter(e => gruppo(e.tipo) === k).map(e => ({ e, st: statoPers(e.id, ore) })).sort((a, b) => (a.st[0] === 'ok') - (b.st[0] === 'ok') || nomeIntero(a.e.id).localeCompare(nomeIntero(b.e.id), 'it'));
+    const da = P.filter(x => x.st[0] !== 'ok'), vis = mostraOk ? P : da;
+    return `<div class="gr-box"><h3>Inserimento guidato <small>prima i medici, poi ASO, REC, RAP, RUL e le altre figure</small></h3>
+      <div class="gr-passi">${PASSI.map(([kk, ll], i) => { const c = conta(kk); return `<button type="button" data-passo="${i}" aria-pressed="${i === passo}" class="${c ? '' : 'fatto'}"><i>${c ? i + 1 : '✓'}</i><b>${ll}</b>${c ? `<em>${c} da fare</em>` : ''}</button>`; }).join('')}</div>
+      ${vis.map(x => `<div class="gr-p"><span>${E(nomeIntero(x.e.id))} <small>· ${E(x.e.tipo || '')}</small></span><span class="st ${x.st[0]}">${x.st[1]}</span><button type="button" class="${x.st[0] === 'ok' ? 'sec' : ''}" data-ins="${E(x.e.id)}">${x.st[0] === 'ok' ? 'Aggiungi' : 'Inserisci'}</button></div>`).join('')}
+      <div class="gr-fine"><span>${da.length ? `${l}: mancano ancora <b>${da.length}</b>` : `${l}: tutti inseriti ✓`}</span>
+      <span style="display:flex;gap:8px;flex-wrap:wrap">${P.length - da.length ? `<button type="button" class="sec" data-gr="ok">${mostraOk ? 'Nascondi' : 'Mostra'} i già inseriti (${P.length - da.length})</button>` : ''}${passo < PASSI.length - 1 ? `<button type="button" data-gr="avanti">Avanti: ${PASSI[passo + 1][1]} →</button>` : ''}</span></div></div>`;
+  }
+  function daSistemare(L, A) {
+    const ore = oreSett(L), chi = [...new Set(A.map(a => a.chi))];
+    if (!chi.length) return '<div class="gr-box"><h3>Da sistemare questa settimana</h3><p style="padding:0 12px 10px;margin:0">Tutti a posto ✓</p></div>';
+    return `<div class="gr-box"><h3>Da sistemare questa settimana</h3><div class="gr-scroll"><table class="gr-tab"><thead><tr><th>Persona</th><th>Figura</th><th>Ore</th><th>Monte ore</th><th>Cosa</th></tr></thead><tbody>`
+      + chi.sort((a, b) => nomeIntero(a).localeCompare(nomeIntero(b), 'it')).map(id => { const a = A.find(x => x.chi === id && x.k === 'r') || A.find(x => x.chi === id), m = monte(id);
+        return `<tr><td>${E(nomeIntero(id))}</td><td>${E(persona(id)?.tipo || '')}</td><td>${fmtH(ore[id] || 0)}</td><td>${m ? m + ' h' : '—'}</td><td style="color:var(--${a.k === 'r' ? 'bad' : 'warn'});font-weight:700">${a.k === 'r' ? 'Sovrapposizione' : a.k === 'y' ? 'Senza turno' : (ore[id] || 0) < m ? 'Sotto monte ore' : 'Sopra monte ore'}</td></tr>`; }).join('')
+      + '</tbody></table></div><p class="gr-nota" style="padding:6px 12px 10px">Il monte ore è la somma delle ore per sede nella scheda Personale.</p></div>';
+  }
+
+  // ---------- finestre ----------
+  function dialog(html) {
+    let d = document.getElementById('grDlg');
+    if (!d) { d = document.createElement('dialog'); d.id = 'grDlg'; d.className = 'gr-dlg'; document.body.appendChild(d); }
+    d.innerHTML = `<form class="gr-f" method="dialog">${html}</form>`;
+    if (!d.open) d.showModal();
+    return d;
+  }
+  const banner = (d, t) => { const b = d.querySelector('.gr-ban'); b.textContent = t ? (t.startsWith('Non puoi') ? t : 'Non puoi salvare: ' + t) : ''; b.hidden = !t; };
+  function wsHtml(sel) { return `<div><span style="font-size:13px;color:var(--muted)">Settimane del mese (nessuna = tutte)</span><div class="gr-ws">${[1, 2, 3, 4, 5].map(w => `<button type="button" data-w="${w}" aria-pressed="${sel.includes(w)}">${wLab(w)}</button>`).join('')}</div></div>`; }
+  function oraHtml(da, a) { const F = fasce(); return `<div class="gr-fs">${[['Standard', STD], ['Mattina', F.M], ['Pomeriggio', F.P]].map(([l, v]) => `<button type="button" data-f="${v.join('|')}">${l} ${v[0]}–${v[1]}</button>`).join('')}</div>
+    <div class="gr-due"><label>Dalle<input name="da" type="time" step="900" value="${da}"></label><label>Alle<input name="a" type="time" step="900" value="${a}"></label></div>`; }
+  function legaComuni(d, ws) {
+    d.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { const w = +b.dataset.w; const i = ws.indexOf(w); i >= 0 ? ws.splice(i, 1) : ws.push(w); ws.sort(); b.setAttribute('aria-pressed', ws.includes(w)); });
+    d.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { const [x, y] = b.dataset.f.split('|'); d.querySelector('[name=da]').value = x; d.querySelector('[name=a]').value = y; });
+    d.querySelector('[data-x=ann]').onclick = () => d.close();
+  }
+  async function salva(corpo) { G = await api('POST', '/api/griglia/turno', corpo); presoIl = Date.now(); disegna(); }
+  function apriTurno(t, slot) {
+    const [sid, g0, r0, fascia0, gr0] = t ? [t.sede, t.g, t.r, t.fascia, gruppo(persona(t.chi)?.tipo)] : slot.split('|');
+    const g = +g0, r = +r0, fascia = fascia0, gr = gr0, ws = t ? [...(t.ws || [])] : [];
+    const S = SEDI.find(s => s.id === sid), P = STAFF.filter(e => gruppo(e.tipo) === gr).sort((a, b) => nomeIntero(a.id).localeCompare(nomeIntero(b.id), 'it'));
+    const data = dataDi(g), eff = t && effettivi().find(x => x.id === t.id);
+    let sos = '';
+    if (t && eff) {
+      const L = effettivi(), ore = oreSett(L), libero = id => !L.some(x => x.chi === id && x.g === g && hm(x.da) < hm(t.a) && hm(t.da) < hm(x.a));
+      const C = P.filter(e => e.id !== eff.chi && libero(e.id)).map(e => ({ e, res: monte(e.id) ? monte(e.id) - (ore[e.id] || 0) : null })).sort((a, b) => (b.res ?? -999) - (a.res ?? -999)).slice(0, 6);
+      sos = `<div class="gr-sos"><h4>Sostituisci solo ${GN[g].toLowerCase()} ${data.getDate()}</h4>${eff.sostDi ? `<p class="gr-nota">Oggi c'è ${E(nomeIntero(eff.chi))} al posto di ${E(nomeIntero(t.chi))}. <a href="#" data-x="nosost">Togli la sostituzione</a></p>` : ''}`
+        + (C.length ? C.map(c => `<button type="button" data-sos="${E(c.e.id)}"><span>${E(nomeIntero(c.e.id))}</span><small>${c.res != null ? (c.res > 0 ? 'ha ancora ' + fmtH(c.res) : 'già al monte ore') : 'libero'}</small></button>`).join('') : '<p class="gr-nota">Nessuno libero in quell\'orario.</p>')
+        + '<p class="gr-nota">La settimana tipo non cambia: vale solo per quel giorno.</p></div>';
+    }
+    const d = dialog(`<h3>${t ? 'Turno di ' + E(nomeIntero(t.chi)) : 'Nuovo turno'}</h3>
+      <p class="dove">${GN[g]} · ${E(S?.nome || '')}${fascia === 'X' ? '' : ' · riunito ' + (r + 1)} · ${E(PASSI.find(p => p[0] === gr)[1])}</p>
+      <label>Persona<select name="chi"><option value="">Scegli…</option>${P.map(e => `<option value="${E(e.id)}"${t && t.chi === e.id ? ' selected' : ''}>${E(nomeIntero(e.id))} · ${E(e.tipo || '')}</option>`).join('')}</select></label>
+      ${oraHtml(t ? t.da : STD[0], t ? t.a : STD[1])}${wsHtml(ws)}<p class="gr-ban" role="alert" hidden></p>${sos}
+      <div class="gr-btns">${t ? '<button type="button" class="ko" data-x="del">Togli</button>' : ''}<button type="button" data-x="ann">Annulla</button><button class="ok" type="submit">Salva</button></div>`);
+    legaComuni(d, ws);
+    const f = d.querySelector('form');
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      const chi = f.chi.value, da = f.da.value, a = f.a.value;
+      if (!chi) return banner(d, 'scegli la persona.');
+      if (!da || !a || hm(a) <= hm(da)) return banner(d, 'controlla l\'orario.');
+      const c = conflitto(chi, g, da, a, ws, t && t.id); if (c) return banner(d, c);
+      try { await salva({ id: t && t.id, sede: sid, g, r, fascia: fascia === 'X' ? 'X' : (hm(da) < hm(fasce().P[0]) ? 'M' : 'P'), chi, da, a, ws }); d.close(); toast('Turno salvato'); }
+      catch (e) { banner(d, e.message); }
+    };
+    const del = d.querySelector('[data-x=del]');
+    // «Togli» chiede conferma: al primo tocco diventa «Conferma: togli il turno»
+    if (del) del.onclick = async () => {
+      if (!del.dataset.ok) { del.dataset.ok = '1'; del.textContent = 'Conferma: togli il turno'; return; }
+      try { G = await api('DELETE', '/api/griglia/turno/' + encodeURIComponent(t.id)); disegna(); d.close(); toast('Turno tolto'); } catch (e) { banner(d, e.message); }
+    };
+    d.querySelectorAll('[data-sos]').forEach(b => b.onclick = async () => { try { G = await api('POST', '/api/griglia/sost', { turno: t.id, data: iso(data), chi: b.dataset.sos }); disegna(); d.close(); toast(`${nomeIntero(b.dataset.sos)} sostituisce ${nomeIntero(t.chi)} ${GN[g].toLowerCase()}`); } catch (e) { banner(d, e.message); } });
+    const ns = d.querySelector('[data-x=nosost]');
+    if (ns) ns.onclick = async ev => { ev.preventDefault(); try { G = await api('POST', '/api/griglia/sost', { turno: t.id, data: iso(data), chi: '' }); disegna(); d.close(); toast('Sostituzione tolta'); } catch (e) { banner(d, e.message); } };
+  }
+  function apriInserisci(id) {
+    const e = persona(id), gr = gruppo(e.tipo), cl = clinico(gr), gg = [], ws = [], GG = giorni();
+    const sedePref = (SEDI.find(s => (e.ore || {})[s.id] > 0) || SEDI[0]).id;
+    const d = dialog(`<h3>Inserisci ${E(nomeIntero(id))}</h3><p class="dove">${E(e.tipo || '')}${monte(id) ? ` · monte ore ${monte(id)} h` : ''}</p>
+      <div><span style="font-size:13px;color:var(--muted)">Giorni</span><div class="gr-ws">${GG.map(g => `<button type="button" data-g="${g}" aria-pressed="false">${GN[g].slice(0, 3)}</button>`).join('')}</div></div>
+      <div class="gr-due"><label>Sede<select name="sede">${SEDI.map(s => `<option value="${E(s.id)}"${s.id === sedePref ? ' selected' : ''}>${E(s.nome)}</option>`).join('')}</select></label>
+      ${cl ? '<label>Riunito<select name="r"></select></label>' : '<span></span>'}</div>
+      ${oraHtml(STD[0], STD[1])}${wsHtml(ws)}<p class="gr-nota" data-x="info"></p><p class="gr-ban" role="alert" hidden></p>
+      <div class="gr-btns"><button type="button" data-x="ann">Annulla</button><button class="ok" type="submit">Inserisci</button></div>`);
+    legaComuni(d, ws);
+    const f = d.querySelector('form');
+    const riun = () => { if (!cl) return; const S = SEDI.find(s => s.id === f.sede.value); f.r.innerHTML = Array.from({ length: Math.max(1, S?.riuniti || 1) }, (_, r) => `<option value="${r}">Riunito ${r + 1}</option>`).join(''); };
+    const info = () => { const da = f.da.value, a = f.a.value; if (!da || !a || hm(a) <= hm(da)) return; const h = gg.length * (hm(a) - hm(da)) / 60, m = monte(id), gia = oreSett(effettivi())[id] || 0;
+      d.querySelector('[data-x=info]').textContent = gg.length ? `${gg.length} giorni · ${fmtH(h)}` + (m ? ` → in tutto ${fmtH(gia + h)} su ${m} h` : '') : 'Scegli i giorni.'; };
+    riun(); info(); f.sede.onchange = riun; f.da.oninput = info; f.a.oninput = info;
+    d.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { const g = +b.dataset.g, i = gg.indexOf(g); i >= 0 ? gg.splice(i, 1) : gg.push(g); gg.sort(); b.setAttribute('aria-pressed', gg.includes(g)); info(); });
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      const da = f.da.value, a = f.a.value;
+      if (!gg.length) return banner(d, 'scegli almeno un giorno.');
+      if (!da || !a || hm(a) <= hm(da)) return banner(d, 'controlla l\'orario.');
+      for (const g of gg) { const c = conflitto(id, g, da, a, ws); if (c) return banner(d, c); }
+      try { for (const g of gg) await salva({ sede: f.sede.value, g, r: cl ? +f.r.value : 0, fascia: cl ? (hm(da) < hm(fasce().P[0]) ? 'M' : 'P') : 'X', chi: id, da, a, ws }); d.close(); toast(`${nomeIntero(id)}: inseriti ${gg.length} giorni`); }
+      catch (e) { banner(d, e.message); }
+    };
+  }
+
+  document.addEventListener('click', e => {
+    if (!box || !box.contains(e.target)) return;
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.gr === 'prev') { lun.setDate(lun.getDate() - 7); disegna(); }
+    else if (b.dataset.gr === 'next') { lun.setDate(lun.getDate() + 7); disegna(); }
+    else if (b.dataset.gr === 'avanti') { passo++; mostraOk = false; disegna(); }
+    else if (b.dataset.gr === 'ok') { mostraOk = !mostraOk; disegna(); }
+    else if (b.dataset.passo) { passo = +b.dataset.passo; mostraOk = false; disegna(); }
+    else if (b.dataset.avv) { filtroAvv = filtroAvv === b.dataset.avv ? '' : b.dataset.avv; disegna(); }
+    else if (b.dataset.sede) { sedeSel = b.dataset.sede; disegna(); }
+    else if (b.dataset.ins) apriInserisci(b.dataset.ins);
+    else if (b.dataset.id) { const t = G.turni.find(x => x.id === b.dataset.id); if (t) apriTurno(t); }
+    else if (b.dataset.slot) apriTurno(null, b.dataset.slot);
+  });
+
+  // ---------- dipendente: i miei turni della settimana ----------
+  let lunMia = lunedi(new Date()), boxMia = null, GM = null;
+  async function mia(el, vista) {
+    stile(); boxMia = el;
+    try { if (!GM) GM = await api('GET', '/api/griglia' + (vista ? '?vista=dipendente' : '')); } catch { el.innerHTML = ''; return; }
+    disegnaMia();
+  }
+  function disegnaMia() {
+    if (!boxMia || !document.body.contains(boxMia) || !GM) return;
+    if (!GM.turni.length) { boxMia.innerHTML = ''; return; }
+    const io = GM.io, sn = id => (GM.sedi.find(s => s.id === id) || {}).nome || '';
+    const gD = g => { const d = new Date(lunMia); d.setDate(d.getDate() + g - 1); return d; };
+    const L = GM.turni.filter(t => !(t.ws || []).length || t.ws.includes(occ(gD(t.g)))).map(t => { const s = GM.sost[iso(gD(t.g)) + '|' + t.id]; return s ? { ...t, chi: s, sostDi: t.chi } : t; }).filter(t => t.chi === io);
+    const ore = L.reduce((a, t) => a + (hm(t.a) - hm(t.da)) / 60, 0);
+    boxMia.innerHTML = `<div class="gr-box gr-mia"><div class="gr-barra" style="padding:10px 12px 0;justify-content:space-between"><h3 style="padding:0">La mia settimana</h3>
+      <div class="gr-sett"><button type="button" data-m="prev" aria-label="Settimana prima">‹</button><b>${gD(1).getDate()}–${gD(6).getDate()} ${gD(6).toLocaleDateString('it-IT', { month: 'short' })}</b><button type="button" data-m="next" aria-label="Settimana dopo">›</button></div></div>`
+      + [1, 2, 3, 4, 5, 6].map(g => { const T = L.filter(t => t.g === g).sort((a, b) => hm(a.da) - hm(b.da)); if (!T.length && g === 6) return '';
+        return `<div class="gg"><b>${GN[g].slice(0, 3)} ${gD(g).getDate()}</b><div>${T.length ? T.map(t => `<div>${t.da}–${t.a} · ${E(sn(t.sede))}${t.fascia !== 'X' ? ` <small>riunito ${t.r + 1}</small>` : ''}${t.sostDi ? ' <small>(sostituzione)</small>' : ''}</div>`).join('') : '<small>Libero</small>'}</div></div>`; }).join('')
+      + `<p class="gr-nota" style="padding:8px 12px 10px">Questa settimana: <b>${fmtH(ore)}</b>.</p></div>`;
+    boxMia.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { lunMia.setDate(lunMia.getDate() + (b.dataset.m === 'next' ? 7 : -7)); disegnaMia(); });
+  }
+  window.Griglia = { admin, mia };
+})();

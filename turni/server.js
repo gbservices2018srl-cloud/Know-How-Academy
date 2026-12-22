@@ -754,6 +754,99 @@ function inviaPdf(res, buf, nomeFile, scarica) {
 }
 
 /* ---------- notifiche sul dispositivo ---------- */
+/* ---------- Turni a griglia (settimana tipo per sede) ----------
+   Un turno: {id, sede, g (1=lun … 6=sab), r (riunito, da 0; per REC/RAP/RUL/altro = 0), fascia (M, P, X = figure non cliniche),
+   chi (id del collaboratore in Personale), da, a (HH:MM), ws (settimane del mese 1–5, 5 = «4 bis»; vuoto = tutte)}.
+   sost: { "AAAA-MM-GG|idTurno": idCollaboratore } = sostituzione solo in quel giorno.
+   Non si possono salvare turni sovrapposti della stessa persona (in qualsiasi sede). */
+const hmG = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + (m || 0); };
+const okOra = s => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(s));
+const occ = d => Math.ceil(new Date(d + 'T12:00:00Z').getUTCDate() / 7); // 1ª…5ª volta di quel giorno nel mese (5 = 4 bis)
+const stesseSett = (a, b) => !a.length || !b.length || a.some(w => b.includes(w));
+const wsTxtG = ws => ws.map(w => w === 5 ? '4 bis' : w).join('-');
+const GIORNI_G = ['', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
+async function caricaGriglia(qq = db.q, lock = false) {
+  let { rows } = await qq(`select data, version from griglia where id = 1${lock ? ' for update' : ''}`);
+  if (!rows[0]) { await qq(`insert into griglia (id) values (1) on conflict do nothing`); ({ rows } = await qq(`select data, version from griglia where id = 1${lock ? ' for update' : ''}`)); }
+  const d = rows[0].data || {}; d.turni ||= []; d.sost ||= {};
+  return { d, version: rows[0].version };
+}
+const nomeStaff = (cfg, id) => { const e = (cfg.staff || []).find(x => x.id === id); return e ? `${e.cognome || ''} ${e.nome || ''}`.trim() : 'collaboratore'; };
+function conflittoG(cfg, G, chi, g, da, a, ws, senzaId) {
+  const t = G.turni.find(x => x.chi === chi && x.id !== senzaId && x.g === g && hmG(x.da) < hmG(a) && hmG(da) < hmG(x.a) && stesseSett(x.ws || [], ws));
+  if (!t) return '';
+  const s = (cfg.sedi || []).find(x => x.id === t.sede);
+  return `${nomeStaff(cfg, chi)} è già in turno ${GIORNI_G[g]} a ${s ? s.nome : 'un\'altra sede'}${t.fascia === 'X' ? '' : ' (riunito ' + (t.r + 1) + ')'} dalle ${t.da} alle ${t.a}${(t.ws || []).length ? ', settimane ' + wsTxtG(t.ws) : ''}.`;
+}
+async function salvaGriglia(qq, d, req) {
+  await qq(`update griglia set data = $1, version = version + 1, aggiornata_il = now(), aggiornata_da = $2 where id = 1`, [JSON.stringify(d), req.user.name || req.user.email || '']);
+}
+app.get('/api/griglia', needUser, wrap(async (req, res) => {
+  const { d, version } = await caricaGriglia();
+  if (req.user.role === 'admin' && req.query.vista !== 'dipendente') return res.json({ ...d, version });
+  // il dipendente vede solo i suoi turni (e le sostituzioni che lo riguardano)
+  const { cfg, e } = await staffDi(req.user);
+  if (!e) return res.json({ turni: [], sost: {}, sedi: [] });
+  const miei = new Set(d.turni.filter(t => t.chi === e.id).map(t => t.id));
+  const sost = Object.fromEntries(Object.entries(d.sost).filter(([k, v]) => v === e.id || miei.has(k.split('|')[1])));
+  const ids = new Set([...miei, ...Object.keys(sost).map(k => k.split('|')[1])]);
+  res.json({ io: e.id, turni: d.turni.filter(t => ids.has(t.id)), sost, sedi: (cfg.data.sedi || []).map(s => ({ id: s.id, nome: s.nome })) });
+}));
+app.post('/api/griglia/turno', needAdmin, wrap(async (req, res) => {
+  const b = req.body || {}, cfg = (await caricaConfig()).data;
+  const sede = (cfg.sedi || []).find(s => s.id === b.sede); if (!sede) return bad(res, 400, 'Sede non valida.');
+  if (!(cfg.staff || []).some(e => e.id === b.chi)) return bad(res, 400, 'Scegli la persona dall\'elenco.');
+  const g = parseInt(b.g, 10), fascia = ['M', 'P', 'X'].includes(b.fascia) ? b.fascia : null, r = fascia === 'X' ? 0 : parseInt(b.r, 10);
+  if (!(g >= 1 && g <= 6) || !fascia) return bad(res, 400, 'Giorno o fascia non validi.');
+  if (fascia !== 'X' && !(r >= 0 && r < Math.max(1, sede.riuniti || 1))) return bad(res, 400, 'Riunito non valido.');
+  if (!okOra(b.da) || !okOra(b.a) || hmG(b.a) <= hmG(b.da)) return bad(res, 400, 'Orario non valido.');
+  const ws = [...new Set((Array.isArray(b.ws) ? b.ws : []).map(Number).filter(w => w >= 1 && w <= 5))].sort();
+  const out = await db.tx(async qq => {
+    const { d } = await caricaGriglia(qq, true);
+    const c = conflittoG(cfg, d, b.chi, g, b.da, b.a, ws, b.id || null);
+    if (c) throw fail(409, 'Non puoi salvare: ' + c);
+    let t = b.id && d.turni.find(x => x.id === b.id);
+    if (b.id && !t) throw fail(404, 'Turno non trovato: ricarica la pagina.');
+    if (!t) { t = { id: 'g' + crypto.randomBytes(5).toString('hex') }; d.turni.push(t); }
+    Object.assign(t, { sede: sede.id, g, r, fascia, chi: b.chi, da: b.da, a: b.a, ws });
+    await salvaGriglia(qq, d, req);
+    return d;
+  });
+  res.json(out);
+}));
+app.delete('/api/griglia/turno/:id', needAdmin, wrap(async (req, res) => {
+  const out = await db.tx(async qq => {
+    const { d } = await caricaGriglia(qq, true);
+    const n = d.turni.length; d.turni = d.turni.filter(t => t.id !== req.params.id);
+    if (d.turni.length === n) throw fail(404, 'Turno non trovato: ricarica la pagina.');
+    for (const k of Object.keys(d.sost)) if (k.split('|')[1] === req.params.id) delete d.sost[k];
+    await salvaGriglia(qq, d, req);
+    return d;
+  });
+  res.json(out);
+}));
+// sostituzione solo in un giorno: chi = collaboratore (o vuoto per togliere la sostituzione)
+app.post('/api/griglia/sost', needAdmin, wrap(async (req, res) => {
+  const b = req.body || {}, cfg = (await caricaConfig()).data;
+  if (!isDate(b.data)) return bad(res, 400, 'Data non valida.');
+  const out = await db.tx(async qq => {
+    const { d } = await caricaGriglia(qq, true);
+    const t = d.turni.find(x => x.id === b.turno); if (!t) throw fail(404, 'Turno non trovato: ricarica la pagina.');
+    const k = b.data + '|' + t.id;
+    if (!b.chi) delete d.sost[k];
+    else {
+      if (!(cfg.staff || []).some(e => e.id === b.chi)) throw fail(400, 'Scegli la persona dall\'elenco.');
+      const w = occ(b.data), dg = new Date(b.data + 'T12:00:00Z').getUTCDay();
+      const occupato = d.turni.some(x => x.id !== t.id && x.g === dg && hmG(x.da) < hmG(t.a) && hmG(t.da) < hmG(x.a) && (!(x.ws || []).length || x.ws.includes(w))
+        && ((d.sost[b.data + '|' + x.id] || x.chi) === b.chi));
+      if (occupato) throw fail(409, `Non puoi salvare: ${nomeStaff(cfg, b.chi)} è già in turno quel giorno a quell'ora.`);
+      d.sost[k] = b.chi;
+    }
+    await salvaGriglia(qq, d, req);
+    return d;
+  });
+  res.json(out);
+}));
 app.get('/api/push/key', needUser, wrap(async (req, res) => res.json({ key: await push.publicKey() })));
 app.post('/api/push/subscribe', needUser, wrap(async (req, res) => {
   const s = req.body.subscription || {};
@@ -781,6 +874,7 @@ const sp = require('./sp')(app, { db, needUser, needAdmin, wrap, bad, upload, pu
 // La vecchia app Turni (planning automatico) è stata sostituita dalla Scheda personale: i suoi dati restano nel database.
 app.get(['/admin', '/login'], (req, res) => res.redirect('/'));
 app.get('/motore.js', (req, res) => { res.set('Cache-Control', 'no-cache'); res.sendFile(path.join(PUB, 'motore.js')); });
+app.get('/griglia.js', (req, res) => { res.set('Cache-Control', 'no-cache'); res.sendFile(path.join(PUB, 'griglia.js')); });
 app.get('/sw.js', (req, res) => { res.set({ 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' }); res.sendFile(path.join(PUB, 'sw.js')); });
 for (const f of ['manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'logo-tosmile.png']) {
   app.get('/' + f, (req, res) => res.sendFile(path.join(PUB, f), { maxAge: '7d' }));

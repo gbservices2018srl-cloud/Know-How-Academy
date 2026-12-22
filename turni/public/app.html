@@ -380,6 +380,7 @@ let SEDI=[], STAFF=[], REMOVED=[], REG=null, FESTIVI={}, DEROGHE=[], CAD=[], UNA
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 </script>
 <script src="/motore.js"></script>
+<script src="/griglia.js?v=1"></script>
 <script>
 /* Turnario — interfaccia (amministratore e dipendente). I calcoli dei turni sono in /motore.js, lo stesso file usato dal server. */
 let STATE = {}, role = "admin", tab = "", month = "", sedeFilter = "all", empMonth = "", modal = null, version = 0;
@@ -435,11 +436,12 @@ async function load(vista){
   } else if (!MONTHS.includes(empMonth)) empMonth = MONTHS[1];
 }
 
-const SHORT = {bpAdmin:"Buste", bpEmp:"Buste", stato:"Turni", conferme:"Cambi"};
+const SHORT = {planning:"Vecchio", bpAdmin:"Buste", bpEmp:"Buste", stato:"Turni", conferme:"Cambi"};
 const PREAVVISO = {FE:7, CP:5, ROL:2, ALT:2};
 const PREAVVISO_TXT = {FE:"Preavviso minimo 7 giorni.", ROL:"Preavviso minimo 2 giorni.", CP:"Preavviso minimo 5 giorni.",
   ALT:"Scrivi la motivazione: è obbligatoria. Preavviso minimo 2 giorni.", MAL:"Il sostituto è facoltativo: se lo indichi prende subito i tuoi turni."};
 const ICON = {
+  turni:'<rect x="3" y="4" width="18" height="17" rx="1"/><path d="M3 9h18M9 9v12M15 9v12M3 15h18"/>',
   planning:'<path d="M3 5h18M3 12h18M3 19h18M9 3v18M15 3v18"/>',
   richieste:'<path d="M4 13l2-8h12l2 8M4 13v6h16v-6M4 13h5l1 2h4l1-2h5"/>',
   personale:'<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 4.5a3 3 0 010 7M18 14.5c1.8.9 3 2.9 3 5.5"/>',
@@ -668,7 +670,7 @@ function render(){
   let tabs;
   if (role === "admin"){
     const pendAdmin = reqs.filter(r=>r.stato==="attesa_admin").length;
-    tabs = [["planning","Planning"],["richieste","Richieste"+badge(pendAdmin)],["personale","Personale"],["regole","Regole"],["sedi","Sedi"],["bpAdmin","Buste paga"],["cudAdmin","CUD"]];
+    tabs = [["turni","Turni"],["richieste","Richieste"+badge(pendAdmin)],["personale","Personale"],["regole","Regole"],["sedi","Sedi"],["bpAdmin","Buste paga"],["cudAdmin","CUD"],["planning","Vecchio planning"]];
   } else {
     const daConf = STATE.sostituzioni.filter(r=>r.stato==="attesa_sost").length;
     const bp = STATE.buste.filter(b=>b.tipo!=="cud"), cud = STATE.buste.filter(b=>b.tipo==="cud"), daFirm = l => l.filter(b=>!b.firmata && !b.confermata).length;
@@ -677,10 +679,12 @@ function render(){
   }
   if (!tabs.some(t=>t[0]===tab)) tab = tabs[0][0];
   $("#tabs").innerHTML = tabs.map(([k,l])=>{ const [txt,b=""]=l.split(" <span"); return `<button role="tab" aria-selected="${k===tab}" data-tab="${k}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg><span class="lbl">${SHORT[k]?`<span class="lf">${txt}</span><span class="ls">${SHORT[k]}</span>`:txt}</span>${b?"<span"+b:""}</button>`; }).join("");
-  const V = {planning:vPlanning, richieste:vRichieste, personale:vPersonale, regole:vRegole, sedi:vSedi, bpAdmin:vBusteAdmin, cudAdmin:vBusteAdmin,
+  const V = {turni:()=>'<div id="grigliaAdmin"></div>', planning:vPlanning, richieste:vRichieste, personale:vPersonale, regole:vRegole, sedi:vSedi, bpAdmin:vBusteAdmin, cudAdmin:vBusteAdmin,
     stato:vStato, nuova:vNuova, conferme:vConferme, bpEmp:vBusteEmp, cudEmp:vBusteEmp}[tab];
   $("#view").innerHTML = (role === "admin" || tab === "stato" ? pushBanner() : "") + V() + (modal ? vModal() : "");
   bind();
+  if (window.Griglia) { const ga = $("#grigliaAdmin"), gm = $("#grigliaMia");
+    if (ga) Griglia.admin(ga); if (gm) Griglia.mia(gm, STATE.isAdmin); }
 }
 
 // ================= dipendente =================
@@ -732,6 +736,7 @@ function vStato(){
   const ag = pianoMese(empMonth).map(agRow).join("");
   return `<h2>Ciao ${esc(s.nome)}</h2>
   <p class="lede">${esc(s.tipo)}${s.descr?` · ${esc(s.descr)}`:""}</p>
+  <div id="grigliaMia"></div>
   ${STATE.myAI.length?`<div class="alert"><b>${STATE.myAI.length} ${STATE.myAI.length===1?"assenza":"assenze"} senza richiesta</b><br>${STATE.myAI.map(fmt).join(", ")}: non coperte da ferie o permessi, risultano in giornaliera e sono segnalate all'ufficio personale.</div>`:""}
   <div class="grid2">
     <div class="panel"><h3>Prossimo turno</h3>${np?`<div class="nextwhen">${np.d===TODAY?"Oggi":DOWL[dow(np.d)]+" "+fmt(np.d)}</div>

@@ -151,6 +151,14 @@ async function migrate() {
       dispositivo text not null default ''
     );
     create index if not exists richieste_eventi_idx on richieste_eventi(richiesta_id, il);
+    -- Turni a griglia (dicembre 2026): settimana tipo per sede, come il foglio Excel; sostituzioni per data
+    create table if not exists griglia (
+      id int primary key check (id = 1),
+      data jsonb not null default '{"turni":[],"sost":{}}',
+      version int not null default 1,
+      aggiornata_il timestamptz not null default now(),
+      aggiornata_da text
+    );
   `);
 }
 
