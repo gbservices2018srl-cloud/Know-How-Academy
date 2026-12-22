@@ -1585,6 +1585,22 @@ module.exports = function sp(app, ctx) {
   let grigliaTimer = null;
   function grigliaPresto() { clearTimeout(grigliaTimer); grigliaTimer = setTimeout(grigliaSincronizza, 4000); grigliaTimer.unref?.(); }
   setTimeout(grigliaSincronizza, 90000).unref();
+  // una volta sola (22/12/2026, chiesto da Giancarlo: «il sabato siamo chiusi»): i turni messi per sbaglio al sabato passano al venerdì
+  // (stessa sede, riunito, orario e settimane; se al venerdì la persona è già in turno a quell'ora, resta al sabato e lo scrive nel log)
+  setTimeout(async () => { try {
+    await db.tx(async tq => {
+      const { d } = await grigliaCarica(tq, true);
+      if ((d.fatto || []).includes('sabato-venerdi-2212')) return;
+      const sab = d.turni.filter(t => t.g === 6); let n = 0; const restano = [];
+      for (const t of sab) {
+        const c = d.turni.find(x => x !== t && x.chi === t.chi && x.g === 5 && min(x.da) < min(t.a) && min(t.da) < min(x.a) && stesseSettG(x.ws || [], t.ws || []));
+        if (c) restano.push(t.id); else { t.g = 5; n++; }
+      }
+      d.fatto = [...(d.fatto || []), 'sabato-venerdi-2212'];
+      await grigliaSalva(tq, d, { user: { email: 'spostamento sabato→venerdì' } });
+      console.log(`Settimana tipo: ${n} turni spostati dal sabato al venerdì` + (restano.length ? `, ${restano.length} restano al sabato (al venerdì la persona è già in turno)` : ''));
+    });
+  } catch (e) { console.warn('Settimana tipo, spostamento sabato→venerdì:', e.message); } }, 20000).unref();
   setInterval(grigliaSincronizza, 6 * 3600 * 1000).unref();
 
   app.get('/api/sp/admin/griglia', needAd, wrap(async (req, res) => {
