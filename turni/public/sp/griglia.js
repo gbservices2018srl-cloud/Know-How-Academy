@@ -191,7 +191,7 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
     box.innerHTML = h;
   }
   function cella(t, cls, slot, piccola) {
-    if (!t) return `<button type="button" class="gr-c vuota${piccola ? ' piccola' : ''}" data-slot="${E(slot)}" aria-label="Aggiungi turno"${piccola ? ' title="Aggiungi qualcuno nelle altre settimane"' : ''}></button>`;
+    if (!t) return `<button type="button" class="gr-c vuota${piccola ? ' piccola' : ''}" data-slot="${E(slot)}" aria-label="Aggiungi turno"${piccola ? ' title="Aggiungi un\'altra persona"' : ''}></button>`;
     const e = persona(t.chi), gr = rigaDi(t);
     return `<button type="button" class="gr-c ${gr === 'ASO' ? 'aso' : ''} ${cls[t.id] || ''} ${t.sostDi ? 'sost' : ''} ${t.off ? 'off' : ''}" data-id="${E(t.id)}" title="${E(nomeIntero(t.chi))} ${t.da}–${t.a}">
       <span class="n">${E(nome(t.chi))}</span>${esterno(t.chi) ? ' <i class="gr-i" title="Non presente in app">i</i>' : ''}${(t.ws || []).length ? ` <small style="display:inline">${wsTxt(t.ws)}</small>` : ''}${gr === 'ALTRO' && t.fascia === 'X' && e?.figura ? `<small>${E(etichetta(e.figura))}</small>` : ''}
@@ -207,8 +207,7 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
       + GG.map(() => Array.from({ length: R }, (_, r) => `<th class="${r === 0 ? 'gs' : ''}">${E((S.riunitiNomi || [])[r] || 'Riunito ' + (r + 1))}</th>`).join('')).join('') + '</tr></thead><tbody>';
     for (const [fascia, gr, lab] of [['M', 'MED', 'Mattina'], ['M', 'ASO', 'ASO'], ['P', 'MED', 'Pomeriggio'], ['P', 'ASO', 'ASO']]) {
       h += `<tr class="${gr === 'MED' && fascia === 'P' ? 'rr' : ''}"><td class="fx">${lab}<small>${gr === 'MED' ? F[fascia].join('–') : ''}</small></td>`;
-      for (const g of GG) for (let r = 0; r < R; r++) { const T = clin(g, r, fascia, gr); const pieno = T.some(t => !(t.ws || []).length) || [1, 2, 3, 4, 5].every(w => T.some(t => t.ws.includes(w)));
-        h += `<td class="${r === 0 ? 'gs' : ''}">${T.map(t => cella(t, cls)).join('')}${pieno ? '' : cella(null, cls, [S.id, g, r, fascia, gr].join('|'), T.length > 0)}</td>`; }
+      for (const g of GG) for (let r = 0; r < R; r++) { const T = clin(g, r, fascia, gr); h += `<td class="${r === 0 ? 'gs' : ''}">${T.map(t => cella(t, cls)).join('')}${cella(null, cls, [S.id, g, r, fascia, gr].join('|'), T.length > 0)}</td>`; }
       h += '</tr>';
     }
     for (const [gr, lab] of [['REC', 'REC'], ['RAP', 'RAP'], ['RUL', 'RUL'], ['ALTRO', 'Altro']]) {
