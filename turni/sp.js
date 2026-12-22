@@ -1500,7 +1500,7 @@ module.exports = function sp(app, ctx) {
      chi (persona), da, a, ws (numeri di settimana del Calendario eventi 1–5, 5 = «4 bis»; vuoto = sempre)}. sost: {"AAAA-MM-GG|idTurno": persona} = solo quel giorno.
      Dal GRIGLIA_DAL in poi (e mai prima di domani) i turni dei giorni li scrive la griglia: per le prossime settimane si cancellano e si riscrivono
      a ogni modifica e ogni 6 ore. I giorni già passati e quello di oggi non si toccano mai (timbrature, presenze e ore restano com'erano). */
-  const GRIGLIA_DAL = '2026-12-23', GRIGLIA_SETT = 26;
+  const GRIGLIA_DAL = '2026-12-23', GRIGLIA_SETT = 53; // un anno avanti
   const okOraG = x => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(x));
   // numero della settimana (1, 2, 3, 4, 4 bis = 5): quello messo nel Calendario eventi per quella settimana;
   // se lì manca, si conta la volta del giorno nel mese (come prima)
