@@ -19,7 +19,7 @@
   const wsTxt = ws => ws.map(w => w === 5 ? '4bis' : w).join('-');
   const fmtH = h => (Math.round(h * 2) / 2).toLocaleString('it-IT') + ' h';
   const E = s => (typeof esc === 'function' ? esc(s) : String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
-  let SEDI = [], STAFF = [], FASCE = null, DAL = '', SETT = {};
+  let SEDI = [], STAFF = [], TUTTI = [], FASCE = null, DAL = '', SETT = {};
   const etichetta = f => (typeof eti === 'function' ? eti(f) : f) || '';
   let G = null, presoIl = 0, carico = null, lun = lunedi(new Date()), sedeSel = 'tutte', filtroAvv = '', passo = 0, mostraOk = false, box = null;
   function lunedi(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
@@ -27,8 +27,10 @@
   const giorniSede = S => giorni().filter(g => S && Array.isArray(S.aperto) && S.aperto.length ? !!S.aperto[g - 1] : g <= 5);
   const giorni = () => [1, 2, 3, 4, 5, 6].filter(g => g <= 5 || SEDI.some(s => (s.aperto || [])[g - 1]));
   const dataDi = g => { const d = new Date(lun); d.setDate(d.getDate() + g - 1); return d; };
-  const persona = id => STAFF.find(e => e.id === id);
-  const nome = id => { const e = persona(id); if (!e) return '—'; const omonimi = STAFF.filter(x => (x.cognome || '').toLowerCase() === (e.cognome || '').toLowerCase()).length > 1; return (e.cognome || e.nome || '') + (omonimi && e.nome ? ' ' + e.nome : ''); };
+  const persona = id => TUTTI.find(e => e.id === id);
+  // riga di un turno: nella riga «Altro» può stare chiunque (anche tutor aziendali o persone di altre figure)
+  const rigaDi = t => t.fascia === 'X' && t.riga === 'ALTRO' ? 'ALTRO' : gruppo(persona(t.chi)?.figura);
+  const nome = id => { const e = persona(id); if (!e) return '—'; const omonimi = TUTTI.filter(x => (x.cognome || '').toLowerCase() === (e.cognome || '').toLowerCase()).length > 1; return (e.cognome || e.nome || '') + (omonimi && e.nome ? ' ' + e.nome : ''); };
   const nomeIntero = id => { const e = persona(id); return e ? `${e.cognome || ''} ${e.nome || ''}`.trim() : '—'; };
   const monte = id => { const e = persona(id); return e && e.ore > 0 ? +e.ore : null; };
   const fasce = () => FASCE;
@@ -127,6 +129,9 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
 .gr-f input,.gr-f select{font-size:16px;min-height:42px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--bg);color:var(--fg)}
 .gr-due{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .gr-ws{display:flex;gap:6px;flex-wrap:wrap}
+.gr-multi{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px 8px}
+.gr-multi label{display:flex;align-items:center;gap:8px;padding:6px 0;font-size:14px;border-bottom:1px solid var(--line)}
+.gr-multi label:last-child{border-bottom:0}.gr-multi label[hidden]{display:none}.gr-multi small{color:var(--muted)}
 .gr-ws button{min-width:46px;min-height:38px;border:1px solid var(--line);border-radius:10px;background:none;cursor:pointer;font-weight:700;color:var(--fg)}
 .gr-ws button[aria-pressed=true]{background:var(--fg);color:var(--surface)}
 .gr-fs{display:flex;gap:6px;flex-wrap:wrap}
@@ -148,7 +153,7 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
 
   async function carica() {
     const d = await api('GET', '/api/sp/admin/griglia');
-    SEDI = d.sedi; STAFF = d.persone.filter(p => p.figura); FASCE = d.fasce; DAL = d.dal; SETT = d.settimane || {}; G = { turni: d.turni, sost: d.sost }; presoIl = Date.now();
+    SEDI = d.sedi; TUTTI = d.persone; STAFF = TUTTI.filter(p => p.figura); FASCE = d.fasce; DAL = d.dal; SETT = d.settimane || {}; G = { turni: d.turni, sost: d.sost }; presoIl = Date.now();
     return G;
   }
 
@@ -179,9 +184,9 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
   }
   function cella(t, cls, slot) {
     if (!t) return `<button type="button" class="gr-c vuota" data-slot="${E(slot)}" aria-label="Aggiungi turno"></button>`;
-    const e = persona(t.chi), gr = gruppo(e?.figura);
+    const e = persona(t.chi), gr = rigaDi(t);
     return `<button type="button" class="gr-c ${gr === 'ASO' ? 'aso' : ''} ${cls[t.id] || ''} ${t.sostDi ? 'sost' : ''} ${t.off ? 'off' : ''}" data-id="${E(t.id)}" title="${E(nomeIntero(t.chi))} ${t.da}–${t.a}">
-      <span class="n">${E(nome(t.chi))}</span>${(t.ws || []).length ? ` <small style="display:inline">${wsTxt(t.ws)}</small>` : ''}${gr === 'ALTRO' && t.fascia === 'X' ? `<small>${E(etichetta(e?.figura))}</small>` : ''}
+      <span class="n">${E(nome(t.chi))}</span>${(t.ws || []).length ? ` <small style="display:inline">${wsTxt(t.ws)}</small>` : ''}${gr === 'ALTRO' && t.fascia === 'X' && e?.figura ? `<small>${E(etichetta(e.figura))}</small>` : ''}
       <small>${t.da}–${t.a}</small>${t.sostDi ? `<small>al posto di ${E(nome(t.sostDi))}</small>` : ''}</button>`;
   }
   function tabSede(S, si, L, cls, GG) {
@@ -200,7 +205,7 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
     for (const [gr, lab] of [['REC', 'REC'], ['RAP', 'RAP'], ['RUL', 'RUL'], ['ALTRO', 'Altro']]) {
       h += `<tr class="${gr === 'REC' ? 'rr' : ''}"><td class="fx">${lab}</td>`;
       for (const g of GG) {
-        const T = G.turni.filter(t => t.sede === S.id && t.g === g && t.fascia === 'X' && gruppo(persona(t.chi)?.figura) === gr).map(vedi);
+        const T = G.turni.filter(t => t.sede === S.id && t.g === g && t.fascia === 'X' && rigaDi(t) === gr).map(vedi);
         h += `<td class="gs" colspan="${R}"><div class="gr-ex">${T.map(t => cella(t, cls)).join('')}${cella(null, cls, [S.id, g, 0, 'X', gr].join('|'))}</div></td>`;
       }
       h += '</tr>';
@@ -247,13 +252,14 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
   }
   async function salva(corpo) { G = await api('POST', '/api/sp/admin/griglia/turno', corpo); disegna(); }
   function apriTurno(t, slot) {
-    const [sid, g0, r0, fascia0, gr0] = t ? [t.sede, t.g, t.r, t.fascia, gruppo(persona(t.chi)?.figura)] : slot.split('|');
+    const [sid, g0, r0, fascia0, gr0] = t ? [t.sede, t.g, t.r, t.fascia, rigaDi(t)] : slot.split('|');
     const g = +g0, r = +r0, fascia = fascia0, gr = gr0, ws = t ? [...(t.ws || [])] : [];
-    const S = SEDI.find(s => s.id === sid), P = STAFF.filter(e => gruppo(e.figura) === gr).sort((a, b) => nomeIntero(a.id).localeCompare(nomeIntero(b.id), 'it'));
+    const S = SEDI.find(s => s.id === sid), P = (gr === 'ALTRO' ? TUTTI : STAFF.filter(e => gruppo(e.figura) === gr)).sort((a, b) => nomeIntero(a.id).localeCompare(nomeIntero(b.id), 'it'));
     const data = dataDi(g), eff = t && effettivi().find(x => x.id === t.id);
     // REC, RAP, RUL e Altro girano poco: un nuovo turno vale per tutti i giorni della settimana (si possono togliere);
     // cambiando o togliendo un turno, di partenza vale anche per gli stessi turni degli altri giorni
-    const X = fascia === 'X', uguali = t ? G.turni.filter(x => x.fascia === 'X' && x.sede === t.sede && x.chi === t.chi && x.da === t.da && x.a === t.a && wsTxt(x.ws || []) === wsTxt(t.ws || [])) : [];
+    const X = fascia === 'X', uguali = t ? G.turni.filter(x => x.fascia === 'X' && rigaDi(x) === rigaDi(t) && x.sede === t.sede && x.chi === t.chi && x.da === t.da && x.a === t.a && wsTxt(x.ws || []) === wsTxt(t.ws || [])) : [];
+    const multi = !t && gr === 'ALTRO';
     const gg = X ? (t ? uguali.map(x => x.g) : giorniSede(S).length ? giorniSede(S) : [g]).sort() : [g];
     let sos = '';
     if (t && eff && iso(data) > iso(new Date())) {
@@ -265,17 +271,22 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
     }
     const d = dialog(`<h3>${t ? 'Turno di ' + E(nomeIntero(t.chi)) : 'Nuovo turno'}</h3>
       <p class="dove">${GN[g]} · ${E(S?.nome || '')}${fascia === 'X' ? '' : ' · riunito ' + (r + 1)} · ${E(PASSI.find(p => p[0] === gr)[1])}</p>
-      <label>Persona<select name="chi"><option value="">Scegli…</option>${P.map(e => `<option value="${E(e.id)}"${t && t.chi === e.id ? ' selected' : ''}>${E(nomeIntero(e.id))} · ${E(etichetta(e.figura))}</option>`).join('')}</select></label>
+      ${multi ? `<div><span style="font-size:13px;color:var(--muted)">Persone (anche più di una)</span><input type="search" data-x="cerca" placeholder="Cerca…" style="width:100%;margin:4px 0">
+        <div class="gr-multi">${P.map(e => `<label><input type="checkbox" value="${E(e.id)}"> ${E(nomeIntero(e.id))} <small>${E(etichetta(e.figura))}</small></label>`).join('')}</div></div>`
+      : `<label>Persona<select name="chi"><option value="">Scegli…</option>${P.map(e => `<option value="${E(e.id)}"${t && t.chi === e.id ? ' selected' : ''}>${E(nomeIntero(e.id))}${e.figura ? ' · ' + E(etichetta(e.figura)) : ''}</option>`).join('')}</select></label>`}
       ${X ? `<div><span style="font-size:13px;color:var(--muted)">Giorni</span><div class="gr-ws">${[...new Set([...giorniSede(S), ...gg])].sort().map(x => `<button type="button" data-g="${x}" aria-pressed="${gg.includes(x)}">${GN[x].slice(0, 3)}</button>`).join('')}</div></div>` : ''}
       ${oraHtml(t ? t.da : STD[0], t ? t.a : STD[1])}${wsHtml(ws)}<p class="gr-ban" role="alert" hidden></p>${sos}
       <div class="gr-btns">${t ? '<button type="button" class="ko" data-x="del">Togli</button>' : ''}<button type="button" data-x="ann">Annulla</button><button class="ok" type="submit">Salva</button></div>`);
     legaComuni(d, ws);
     const f = d.querySelector('form');
     d.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { const x = +b.dataset.g, i = gg.indexOf(x); i >= 0 ? gg.splice(i, 1) : gg.push(x); gg.sort(); b.setAttribute('aria-pressed', gg.includes(x)); });
+    const cerca = d.querySelector('[data-x=cerca]');
+    if (cerca) cerca.oninput = () => { const q = cerca.value.trim().toLowerCase(); d.querySelectorAll('.gr-multi label').forEach(l => { l.hidden = !!q && !l.textContent.toLowerCase().includes(q); }); };
     f.onsubmit = async ev => {
       ev.preventDefault();
-      const chi = f.chi.value, da = f.da.value, a = f.a.value;
-      if (!chi) return banner(d, 'scegli la persona.');
+      const chi = multi ? '' : f.chi.value, da = f.da.value, a = f.a.value;
+      const tanti = multi ? [...d.querySelectorAll('.gr-multi input:checked')].map(i => i.value) : [chi];
+      if (!tanti[0]) return banner(d, multi ? 'scegli almeno una persona.' : 'scegli la persona.');
       if (!gg.length) return banner(d, 'scegli almeno un giorno.');
       if (!da || !a || hm(a) <= hm(da)) return banner(d, 'controlla l\'orario.');
       if (!X) {
@@ -285,12 +296,12 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
         return;
       }
       // REC, RAP, RUL e Altro: lo stesso turno in tutti i giorni scelti
-      const vecchi = new Map(uguali.map(x => [x.g, x.id]));
-      for (const x of gg) { const c = conflitto(chi, x, da, a, ws, vecchi.get(x)); if (c) return banner(d, c); }
+      const vecchi = new Map(uguali.map(x => [x.g, x.id])), riga = gr === 'ALTRO' ? 'ALTRO' : undefined;
+      for (const p of tanti) for (const x of gg) { const c = conflitto(p, x, da, a, ws, vecchi.get(x)); if (c) return banner(d, c); }
       try {
-        for (const x of gg) await salva({ id: vecchi.get(x), sede: sid, g: x, r: 0, fascia: 'X', chi, da, a, ws });
+        for (const p of tanti) for (const x of gg) await salva({ id: vecchi.get(x), sede: sid, g: x, r: 0, fascia: 'X', riga, chi: p, da, a, ws });
         for (const [x, id] of vecchi) if (!gg.includes(x)) { G = await api('DELETE', '/api/sp/admin/griglia/turno/' + encodeURIComponent(id)); disegna(); }
-        d.close(); toast(gg.length > 1 ? `Turno salvato per ${gg.length} giorni` : 'Turno salvato');
+        d.close(); toast((tanti.length > 1 ? `${tanti.length} persone, ` : '') + (gg.length > 1 ? `turno salvato per ${gg.length} giorni` : 'turno salvato'));
       } catch (e) { banner(d, e.message); }
     };
     const del = d.querySelector('[data-x=del]');

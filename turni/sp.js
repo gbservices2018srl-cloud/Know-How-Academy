@@ -1608,6 +1608,7 @@ module.exports = function sp(app, ctx) {
       if (b.id && !t) throw Object.assign(new Error('Turno non trovato: ricarica la pagina.'), { status: 404 });
       if (!t) { t = { id: 'g' + db.newId().slice(0, 12) }; d.turni.push(t); }
       Object.assign(t, { sede: sede.id, g, r, fascia, chi: b.chi, da: b.da, a: b.a, ws });
+      if (fascia === 'X' && b.riga === 'ALTRO') t.riga = 'ALTRO'; else delete t.riga; // riga «Altro»: chiunque, anche di altre figure
       await grigliaSalva(tq, d, req);
       return d;
     });
