@@ -292,7 +292,7 @@ async function aPersone(m){
 }
 
 /* ---------- turni di lavoro: calendario del mese a riquadri ---------- */
-let TM = { mese: null, sede: '', pennello: null };
+let TM = { mese: null, sede: undefined, pennello: null };
 async function aTurni(m){
   // due viste: la settimana tipo (griglia, da cui l'app scrive i turni dei giorni) e il calendario del mese (turni dei singoli giorni)
   const schede = `<div class="chips" style="margin-bottom:12px"><button class="chip" data-tv="griglia" aria-pressed="${TM.vista !== 'mese'}">Settimana tipo</button><button class="chip" data-tv="mese" aria-pressed="${TM.vista === 'mese'}">Calendario del mese</button></div>`;
@@ -308,7 +308,7 @@ async function aTurni(m){
   const r = await api('GET', `/api/sp/turni?mese=${TM.mese}&tutti=1`);
   const sedi = (AD.persone || await api('GET', '/api/sp/admin/persone')).sedi;
   if (!AD.persone) AD.persone = await api('GET', '/api/sp/admin/persone');
-  if (!TM.sede && sedi[0]) TM.sede = sedi[0].id;
+  if (TM.sede === undefined && sedi[0]) TM.sede = sedi[0].id; // '' = tutte le sedi (scelto apposta: non si torna alla prima)
   const sn = new Map(sedi.map(s => [s.id, s.nome]));
   const g = giorniMese(TM.mese), oggi = oggiG();
   const pp = r.persone.filter(p => !TM.sede || p.sedi.includes(TM.sede) || r.turni.some(t => t.user === p.id && t.sede === TM.sede));
