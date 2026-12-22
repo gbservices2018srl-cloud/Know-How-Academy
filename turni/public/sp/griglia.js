@@ -38,6 +38,10 @@
     return G.turni.filter(attivo).map(t => { const s = G.sost[iso(dataDi(t.g)) + '|' + t.id]; return s ? { ...t, chi: s, sostDi: t.chi } : t; });
   }
   const oreSett = L => { const o = {}; L.forEach(t => { o[t.chi] = (o[t.chi] || 0) + durata(t); }); return o; };
+  // monte ore: media delle settimane 1, 2, 3 e 4 della settimana tipo, così le settimane in cui fa di più compensano quelle in cui fa di meno
+  // (un turno «1-3» conta metà; la 4 bis non entra nella media)
+  const quota = ws => !(ws || []).length ? 1 : ws.filter(w => w <= 4).length / 4;
+  const oreMedie = () => { const o = {}; G.turni.forEach(t => { o[t.chi] = (o[t.chi] || 0) + durata(t) * quota(t.ws); }); return o; };
   function avvisi(L) {
     const A = [], per = {};
     L.forEach(t => (per[t.chi] = per[t.chi] || []).push(t));
@@ -45,11 +49,11 @@
       const x = T[i], y = T[j];
       if (x.g === y.g && hm(x.da) < hm(y.a) && hm(y.da) < hm(x.a)) A.push({ k: 'r', chi, ids: [x.id, y.id], txt: `${nomeIntero(chi)}: ${GN[x.g]} ${sedeNome(x.sede)} ${x.da}–${x.a} e ${sedeNome(y.sede)} ${y.da}–${y.a}` });
     }
-    const ore = oreSett(L);
+    const ore = oreMedie();
     for (const e of STAFF) {
       const m = monte(e.id), h = ore[e.id] || 0;
-      if (!h) A.push({ k: 'y', chi: e.id, ids: [], txt: `${nomeIntero(e.id)} (${etichetta(e.figura)}): nessun turno questa settimana` });
-      else if (m && Math.abs(h - m) >= 0.5) A.push({ k: 'o', chi: e.id, ids: L.filter(t => t.chi === e.id).map(t => t.id), txt: `${nomeIntero(e.id)}: ${fmtH(h)} su ${m} h (${h < m ? 'mancano ' + fmtH(m - h) : 'in più ' + fmtH(h - m)})` });
+      if (!h) A.push({ k: 'y', chi: e.id, ids: [], txt: `${nomeIntero(e.id)} (${etichetta(e.figura)}): nessun turno nella settimana tipo` });
+      else if (m && Math.abs(h - m) >= 0.5) A.push({ k: 'o', chi: e.id, ids: L.filter(t => t.chi === e.id).map(t => t.id), txt: `${nomeIntero(e.id)}: in media ${fmtH(h)} a settimana su ${m} h (${h < m ? 'mancano ' + fmtH(m - h) : 'in più ' + fmtH(h - m)})` });
     }
     return A;
   }
@@ -205,7 +209,7 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
   }
   function statoPers(id, ore) { const h = ore[id] || 0, m = monte(id); if (!h) return ['y', 'da inserire']; if (m && h < m - 0.4) return ['o', `${fmtH(h)} su ${m} h`]; return ['ok', fmtH(h) + (m ? ` su ${m} h` : '')]; }
   function guida(L) {
-    const ore = oreSett(L), conta = k => STAFF.filter(e => gruppo(e.figura) === k && statoPers(e.id, ore)[0] !== 'ok').length;
+    const ore = oreMedie(), conta = k => STAFF.filter(e => gruppo(e.figura) === k && statoPers(e.id, ore)[0] !== 'ok').length;
     const [k, l] = PASSI[passo];
     const P = STAFF.filter(e => gruppo(e.figura) === k).map(e => ({ e, st: statoPers(e.id, ore) })).sort((a, b) => (a.st[0] === 'ok') - (b.st[0] === 'ok') || nomeIntero(a.e.id).localeCompare(nomeIntero(b.e.id), 'it'));
     const da = P.filter(x => x.st[0] !== 'ok'), vis = mostraOk ? P : da;
@@ -216,12 +220,12 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
       <span style="display:flex;gap:8px;flex-wrap:wrap">${P.length - da.length ? `<button type="button" class="sec" data-gr="ok">${mostraOk ? 'Nascondi' : 'Mostra'} i già inseriti (${P.length - da.length})</button>` : ''}${passo < PASSI.length - 1 ? `<button type="button" data-gr="avanti">Avanti: ${PASSI[passo + 1][1]} →</button>` : ''}</span></div></div>`;
   }
   function daSistemare(L, A) {
-    const ore = oreSett(L), chi = [...new Set(A.map(a => a.chi))];
+    const ore = oreMedie(), chi = [...new Set(A.map(a => a.chi))];
     if (!chi.length) return '<div class="gr-box"><h3>Da sistemare questa settimana</h3><p style="padding:0 12px 10px;margin:0">Tutti a posto ✓</p></div>';
-    return `<div class="gr-box"><h3>Da sistemare questa settimana</h3><div class="gr-scroll"><table class="gr-tab"><thead><tr><th>Persona</th><th>Figura</th><th>Ore</th><th>Monte ore</th><th>Cosa</th></tr></thead><tbody>`
+    return `<div class="gr-box"><h3>Da sistemare questa settimana</h3><div class="gr-scroll"><table class="gr-tab"><thead><tr><th>Persona</th><th>Figura</th><th>Ore (media)</th><th>Monte ore</th><th>Cosa</th></tr></thead><tbody>`
       + chi.sort((a, b) => nomeIntero(a).localeCompare(nomeIntero(b), 'it')).map(id => { const a = A.find(x => x.chi === id && x.k === 'r') || A.find(x => x.chi === id), m = monte(id);
         return `<tr><td>${E(nomeIntero(id))}</td><td>${E(etichetta(persona(id)?.figura))}</td><td>${fmtH(ore[id] || 0)}</td><td>${m ? m + ' h' : '—'}</td><td style="color:var(--${a.k === 'r' ? 'bad' : 'warn'});font-weight:700">${a.k === 'r' ? 'Sovrapposizione' : a.k === 'y' ? 'Senza turno' : (ore[id] || 0) < m ? 'Sotto monte ore' : 'Sopra monte ore'}</td></tr>`; }).join('')
-      + '</tbody></table></div><p class="gr-nota" style="padding:6px 12px 10px">Monte ore = ore settimanali del contratto (Persone e contratti). Le giornate oltre 6 ore contano un\'ora di pausa.</p></div>';
+      + '</tbody></table></div><p class="gr-nota" style="padding:6px 12px 10px">Monte ore = ore settimanali del contratto (Persone e contratti), confrontate con la media delle settimane 1–4: le settimane in cui si fa di più compensano quelle in cui si fa di meno. Le giornate oltre 6 ore contano un\'ora di pausa.</p></div>';
   }
 
   // ---------- finestre ----------
@@ -316,10 +320,11 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
     legaComuni(d, ws);
     const f = d.querySelector('form');
     const riun = () => { if (!cl) return; const S = SEDI.find(s => s.id === f.sede.value); f.r.innerHTML = Array.from({ length: Math.max(1, S?.riuniti || 1) }, (_, r) => `<option value="${r}">Riunito ${r + 1}</option>`).join(''); };
-    const info = () => { const da = f.da.value, a = f.a.value; if (!da || !a || hm(a) <= hm(da)) return; const h = gg.length * durata({ da, a }), m = monte(id), gia = oreSett(effettivi())[id] || 0;
-      d.querySelector('[data-x=info]').textContent = gg.length ? `${gg.length} giorni · ${fmtH(h)}` + (m ? ` → in tutto ${fmtH(gia + h)} su ${m} h` : '') : 'Scegli i giorni.'; };
+    const info = () => { const da = f.da.value, a = f.a.value; if (!da || !a || hm(a) <= hm(da)) return; const h = gg.length * durata({ da, a }), m = monte(id), gia = oreMedie()[id] || 0;
+      d.querySelector('[data-x=info]').textContent = gg.length ? `${gg.length} giorni · ${fmtH(h)}` + (m ? ` → in media ${fmtH(gia + h * quota(ws))} a settimana su ${m} h` : '') : 'Scegli i giorni.'; };
     riun(); info();
     f.sede.onchange = () => { riun(); if (cl) return; gg.splice(0, gg.length, ...giorniSede(SEDI.find(s => s.id === f.sede.value))); d.querySelectorAll('[data-g]').forEach(b => b.setAttribute('aria-pressed', gg.includes(+b.dataset.g))); info(); }; f.da.oninput = info; f.a.oninput = info;
+    d.querySelectorAll('[data-w],[data-f]').forEach(b => b.addEventListener('click', () => setTimeout(info)));
     d.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { const g = +b.dataset.g, i = gg.indexOf(g); i >= 0 ? gg.splice(i, 1) : gg.push(g); gg.sort(); b.setAttribute('aria-pressed', gg.includes(g)); info(); });
     f.onsubmit = async ev => {
       ev.preventDefault();
