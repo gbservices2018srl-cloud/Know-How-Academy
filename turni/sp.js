@@ -1551,10 +1551,10 @@ module.exports = function sp(app, ctx) {
         const oggiT = d.turni.filter(t => t.g === wd && (!(t.ws || []).length || t.ws.includes(w))).map(t => ({ ...t, di: t.chi, chi: d.sost[g + '|' + t.id] || t.chi }));
         for (const t of oggiT) {
           if (!nomi.has(t.chi)) continue; // persona non più attiva
-          let nota = t.chi !== t.di ? `Sostituisce ${nomi.get(t.di) || ''}` : '';
+          let nota = t.chi !== t.di ? `Sostituisce ${nomi.get(t.di) || String(t.di).replace(/^ext:/, '')}` : '';
           if (fig.get(t.chi) === 'ASO' && t.fascia !== 'X') { // l'ASO accanto al medico dello stesso riunito
-            const med = oggiT.find(x => x !== t && x.sede === t.sede && x.r === t.r && x.fascia !== 'X' && ['Medico', 'Igienista'].includes(fig.get(x.chi)) && min(x.da) < min(t.a) && min(t.da) < min(x.a));
-            if (med) nota = `Con ${nomi.get(med.chi)} · riunito ${t.r + 1}` + (nota ? ' · ' + nota : '');
+            const med = oggiT.find(x => x !== t && x.sede === t.sede && x.r === t.r && x.fascia !== 'X' && (['Medico', 'Igienista'].includes(fig.get(x.chi)) || x.riga === 'MED') && min(x.da) < min(t.a) && min(t.da) < min(x.a));
+            if (med) nota = `Con ${nomi.get(med.chi) || String(med.chi).replace(/^ext:/, '')} · riunito ${t.r + 1}` + (nota ? ' · ' + nota : '');
           }
           righe.push([db.newId(), t.chi, g, t.sede, t.da, t.a, pausaG(t.da, t.a), nota.slice(0, 120)]);
         }
@@ -1593,7 +1593,9 @@ module.exports = function sp(app, ctx) {
   app.post('/api/sp/admin/griglia/turno', needAd, wrap(async (req, res) => {
     const b = req.body || {}, [ss, pp] = await Promise.all([store.listSedi(), persone()]);
     const sede = ss.find(x => x.id === b.sede && x.attiva); if (!sede) return bad(res, 400, 'Sede non valida.');
-    if (!pp.some(p => p.id === b.chi)) return bad(res, 400, 'Scegli la persona dall\'elenco.');
+    // persona non presente in app: «ext:Nome» (solo nella griglia: niente timbrature, presenze o monte ore)
+    if (String(b.chi || '').startsWith('ext:')) { b.chi = 'ext:' + String(b.chi).slice(4).replace(/[<>\n\r\t]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60); if (b.chi.length < 6) return bad(res, 400, 'Scrivi il nome.'); }
+    else if (!pp.some(p => p.id === b.chi)) return bad(res, 400, 'Scegli la persona dall\'elenco.');
     const g = parseInt(b.g, 10), fascia = ['M', 'P', 'X'].includes(b.fascia) ? b.fascia : null, r = fascia === 'X' ? 0 : parseInt(b.r, 10);
     if (!(g >= 1 && g <= 6) || !fascia) return bad(res, 400, 'Giorno o fascia non validi.');
     if (fascia !== 'X' && !(r >= 0 && r < Math.max(1, sede.riuniti || 1))) return bad(res, 400, 'Riunito non valido.');
@@ -1608,7 +1610,8 @@ module.exports = function sp(app, ctx) {
       if (b.id && !t) throw Object.assign(new Error('Turno non trovato: ricarica la pagina.'), { status: 404 });
       if (!t) { t = { id: 'g' + db.newId().slice(0, 12) }; d.turni.push(t); }
       Object.assign(t, { sede: sede.id, g, r, fascia, chi: b.chi, da: b.da, a: b.a, ws });
-      if (fascia === 'X' && b.riga === 'ALTRO') t.riga = 'ALTRO'; else delete t.riga; // riga «Altro»: chiunque, anche di altre figure
+      // riga scelta: «Altro» (chiunque, anche di altre figure) e persone non presenti in app
+      if (['MED', 'ASO', 'REC', 'RAP', 'RUL', 'ALTRO'].includes(b.riga) && (b.riga === 'ALTRO' ? fascia === 'X' : true) && (b.riga === 'ALTRO' || b.chi.startsWith('ext:'))) t.riga = b.riga; else delete t.riga;
       await grigliaSalva(tq, d, req);
       return d;
     });
