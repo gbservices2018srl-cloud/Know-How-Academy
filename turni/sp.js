@@ -1517,6 +1517,14 @@ module.exports = function sp(app, ctx) {
   const wsTxtG = ws => ws.map(w => w === 5 ? '4 bis' : w).join('-');
   const GIORNI_G = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
   const pausaG = (da, a) => (min(a) - min(da) > 6 * 60 ? 60 : 0); // giornata intera: un'ora di pausa
+  // persone che si possono mettere nella griglia: tutti gli utenti attivi (anche chi non ha la Scheda personale, es. medici);
+  // i turni dei giorni (timbrature, presenze) si scrivono solo per chi ha la Scheda personale
+  async function personeGriglia() {
+    const pp = await persone(), ids = new Set(pp.map(p => p.id));
+    const { rows } = await store.q(`select id, first_name, last_name, figura, email, owner from users where status = 'active' order by last_name, first_name`);
+    for (const r of rows) if (!ids.has(r.id)) pp.push({ id: r.id, nome: nomeDi(r) || r.email, figura: r.figura || '', owner: !!r.owner, medico: r.figura === MEDICO, ore: null, sedi: [], fuoriScheda: true });
+    return pp;
+  }
   async function grigliaCarica(qq = q, lock = false) {
     let { rows } = await qq(`select data, version from sp_griglia where id = 1${lock ? ' for update' : ''}`);
     if (!rows[0]) { await qq(`insert into sp_griglia (id) values (1) on conflict do nothing`); ({ rows } = await qq(`select data, version from sp_griglia where id = 1${lock ? ' for update' : ''}`)); }
@@ -1543,14 +1551,15 @@ module.exports = function sp(app, ctx) {
       const dal = [GRIGLIA_DAL, addG(oggi(), 1)].sort()[1], al = addG(oggi(), 7 * GRIGLIA_SETT);
       const { d } = await grigliaCarica();
       if (!d.turni.length) return; // griglia ancora vuota: non si tocca niente
-      const pp = await persone(), nomi = new Map(pp.map(p => [p.id, p.nome])), fig = new Map(pp.map(p => [p.id, p.figura]));
+      const pp = await personeGriglia(), nomi = new Map(pp.map(p => [p.id, p.nome])), fig = new Map(pp.map(p => [p.id, p.figura]));
+      const conScheda = new Set(pp.filter(p => !p.fuoriScheda).map(p => p.id));
       const sett = await settimaneCal(dal, al);
       const righe = [];
       for (let g = dal; g <= al; g = addG(g, 1)) {
         const wd = dow(g), w = occG(g, sett);
         const oggiT = d.turni.filter(t => t.g === wd && (!(t.ws || []).length || t.ws.includes(w))).map(t => ({ ...t, di: t.chi, chi: d.sost[g + '|' + t.id] || t.chi }));
         for (const t of oggiT) {
-          if (!nomi.has(t.chi)) continue; // persona non più attiva
+          if (!conScheda.has(t.chi)) continue; // persona non più attiva, senza Scheda personale o non presente in app
           let nota = t.chi !== t.di ? `Sostituisce ${nomi.get(t.di) || String(t.di).replace(/^ext:/, '')}` : '';
           if (fig.get(t.chi) === 'ASO' && t.fascia !== 'X') { // l'ASO accanto al medico dello stesso riunito
             const med = oggiT.find(x => x !== t && x.sede === t.sede && x.r === t.r && x.fascia !== 'X' && (['Medico', 'Igienista'].includes(fig.get(x.chi)) || x.riga === 'MED') && min(x.da) < min(t.a) && min(t.da) < min(x.a));
@@ -1579,7 +1588,7 @@ module.exports = function sp(app, ctx) {
   setInterval(grigliaSincronizza, 6 * 3600 * 1000).unref();
 
   app.get('/api/sp/admin/griglia', needAd, wrap(async (req, res) => {
-    const [{ d, version }, pp, ss, ors, { rows: pr }] = await Promise.all([grigliaCarica(), persone(), store.listSedi(), sch.orari(), q(`select id, da, a from sp_preset where id in ('mattina','pomeriggio')`)]);
+    const [{ d, version }, pp, ss, ors, { rows: pr }] = await Promise.all([grigliaCarica(), personeGriglia(), store.listSedi(), sch.orari(), q(`select id, da, a from sp_preset where id in ('mattina','pomeriggio')`)]);
     const { rows: nn } = await store.q('select id, first_name, last_name from users where id = any($1)', [pp.map(p => p.id)]);
     const nm = new Map(nn.map(r => [r.id, r]));
     const om = new Map(ors.map(o => [o.id, o.orari]));
@@ -1588,10 +1597,10 @@ module.exports = function sp(app, ctx) {
     res.json({ ...d, version, dal: GRIGLIA_DAL, settimane,
       fasce: { M: fp.mattina || ['09:30', '13:30'], P: fp.pomeriggio || ['14:30', '18:30'] },
       sedi: ss.filter(x => x.attiva).map(x => ({ id: x.id, nome: x.nome, riuniti: x.riuniti || 1, riunitiNomi: x.riunitiNomi || [], aperto: (om.get(x.id) || []).map(o => !!o?.aperto) })),
-      persone: pp.filter(p => !p.owner || p.figura).map(p => ({ id: p.id, nome: nm.get(p.id)?.first_name || '', cognome: nm.get(p.id)?.last_name || p.nome, figura: p.figura || '', ore: p.medico ? null : p.ore, sedi: p.sedi })) });
+      persone: pp.filter(p => !p.owner || p.figura).map(p => ({ id: p.id, nome: nm.get(p.id)?.first_name || '', cognome: nm.get(p.id)?.last_name || p.nome, figura: p.figura || '', ore: p.medico ? null : p.ore, sedi: p.sedi, ...(p.fuoriScheda ? { fuori: true } : {}) })) });
   }));
   app.post('/api/sp/admin/griglia/turno', needAd, wrap(async (req, res) => {
-    const b = req.body || {}, [ss, pp] = await Promise.all([store.listSedi(), persone()]);
+    const b = req.body || {}, [ss, pp] = await Promise.all([store.listSedi(), personeGriglia()]);
     const sede = ss.find(x => x.id === b.sede && x.attiva); if (!sede) return bad(res, 400, 'Sede non valida.');
     // persona non presente in app: «ext:Nome» (solo nella griglia: niente timbrature, presenze o monte ore)
     if (String(b.chi || '').startsWith('ext:')) { b.chi = 'ext:' + String(b.chi).slice(4).replace(/[<>\n\r\t]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60); if (b.chi.length < 6) return bad(res, 400, 'Scrivi il nome.'); }
@@ -1631,7 +1640,7 @@ module.exports = function sp(app, ctx) {
   app.post('/api/sp/admin/griglia/sost', needAd, wrap(async (req, res) => {
     const b = req.body || {};
     if (!isG(b.data) || b.data <= oggi()) return bad(res, 400, 'La sostituzione si segna per un giorno da domani in poi.');
-    const pp = await persone();
+    const pp = await personeGriglia();
     const d = await db.tx(async tq => {
       const { d } = await grigliaCarica(tq, true);
       const t = d.turni.find(x => x.id === b.turno); if (!t) throw Object.assign(new Error('Turno non trovato: ricarica la pagina.'), { status: 404 });

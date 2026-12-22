@@ -160,7 +160,7 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
 
   async function carica() {
     const d = await api('GET', '/api/sp/admin/griglia');
-    SEDI = d.sedi; TUTTI = d.persone; STAFF = TUTTI.filter(p => p.figura); FASCE = d.fasce; DAL = d.dal; SETT = d.settimane || {}; G = { turni: d.turni, sost: d.sost }; presoIl = Date.now();
+    SEDI = d.sedi; TUTTI = d.persone; STAFF = TUTTI.filter(p => p.figura && (!p.fuori || ['Medico', 'Igienista'].includes(p.figura))); // fuori = senza Scheda personale: nella guida e negli avvisi solo i medici FASCE = d.fasce; DAL = d.dal; SETT = d.settimane || {}; G = { turni: d.turni, sost: d.sost }; presoIl = Date.now();
     return G;
   }
 
