@@ -1590,6 +1590,11 @@ module.exports = function sp(app, ctx) {
     const { d } = await grigliaCarica(); const pg = {}; d.turni.forEach(t => { pg[t.g] = (pg[t.g] || 0) + 1; });
     const { rows } = await q(`select giorno::text g, count(*)::int n from sp_turni where giorno between '2027-02-01' and '2027-02-14' group by 1 order by 1`);
     console.log('DIAGNOSI griglia per giorno ' + JSON.stringify(pg) + ' · scritti ' + rows.map(r => r.g.slice(5) + ':' + r.n).join(' '));
+    const pp = await personeGriglia(), nm = new Map(pp.map(p => [p.id, p.nome])), ss = new Map((await store.listSedi()).map(x => [x.id, x.nome]));
+    const sab = [...new Set(d.turni.filter(t => t.g === 6).map(t => t.chi))];
+    for (const c of sab) console.log('DIAGNOSI sabato: ' + (nm.get(c) || c) + ' → ' + d.turni.filter(t => t.chi === c).sort((a, b) => a.g - b.g).map(t => `g${t.g} ${ss.get(t.sede) || '?'} ${t.fascia}${t.r} ${t.da}-${t.a}${(t.ws || []).length ? ' w' + t.ws.join('') : ''}`).join(' | '));
+    const { rows: w } = await q(`select giorno::text g, count(*)::int n from sp_turni where giorno between '2027-02-15' and '2027-03-31' group by 1 order by 1`);
+    console.log('DIAGNOSI dopo il 15/02: ' + w.map(r => r.g.slice(5) + ':' + r.n).join(' '));
   } catch (e) { console.warn('DIAGNOSI', e.message); } }, 30000).unref();
   setInterval(grigliaSincronizza, 6 * 3600 * 1000).unref();
 
