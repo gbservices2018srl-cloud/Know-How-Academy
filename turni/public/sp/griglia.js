@@ -174,7 +174,10 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
   }
   function disegna() {
     if (!box || !document.body.contains(box)) return;
-    const L = effettivi(), A = avvisi(L), cls = {};
+    // con una sola sede scelta: avvisi (sovrapposizioni, monte ore, senza turno) solo delle persone di quella sede
+    // (sede nell'anagrafica, per i medici dagli studi Nuovalab, oppure almeno un turno lì nella settimana tipo)
+    const diSede = id => sedeSel === 'tutte' || (persona(id)?.sedi || []).includes(sedeSel) || G.turni.some(t => t.chi === id && t.sede === sedeSel);
+    const L = effettivi(), A = avvisi(L).filter(a => a.k === 'r' ? a.ids.some(i => L.find(t => t.id === i)?.sede === sedeSel) || sedeSel === 'tutte' : diSede(a.chi)), cls = {};
     A.forEach(a => a.ids.forEach(id => { if (!cls[id] || a.k === 'r') cls[id] = a.k; }));
     const GG = giorni(), d1 = dataDi(GG[0]), dU = dataDi(GG[GG.length - 1]);
     let h = `<div class="gr-barra"><div class="gr-sett"><button type="button" data-gr="prev" aria-label="Settimana prima">‹</button><b>${d1.getDate()} ${d1.toLocaleDateString('it-IT', { month: 'short' })} – ${dU.getDate()} ${dU.toLocaleDateString('it-IT', { month: 'short' })}</b><button type="button" data-gr="next" aria-label="Settimana dopo">›</button></div>
