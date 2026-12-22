@@ -175,11 +175,10 @@ table.gr{border-collapse:collapse;width:100%;font-size:12.5px}
   }
   function cella(t, cls, slot) {
     if (!t) return `<button type="button" class="gr-c vuota" data-slot="${E(slot)}" aria-label="Aggiungi turno"></button>`;
-    const F = fasce(), lungo = t.fascia === 'X' || t.da !== (F[t.fascia] || [])[0] || t.a !== (F[t.fascia] || [])[1];
     const e = persona(t.chi), gr = gruppo(e?.figura);
     return `<button type="button" class="gr-c ${gr === 'ASO' ? 'aso' : ''} ${cls[t.id] || ''} ${t.sostDi ? 'sost' : ''} ${t.off ? 'off' : ''}" data-id="${E(t.id)}" title="${E(nomeIntero(t.chi))} ${t.da}–${t.a}">
       <span class="n">${E(nome(t.chi))}</span>${(t.ws || []).length ? ` <small style="display:inline">${wsTxt(t.ws)}</small>` : ''}${gr === 'ALTRO' && t.fascia === 'X' ? `<small>${E(etichetta(e?.figura))}</small>` : ''}
-      ${lungo ? `<small>${t.da}–${t.a}</small>` : ''}${t.sostDi ? `<small>al posto di ${E(nome(t.sostDi))}</small>` : ''}</button>`;
+      <small>${t.da}–${t.a}</small>${t.sostDi ? `<small>al posto di ${E(nome(t.sostDi))}</small>` : ''}</button>`;
   }
   function tabSede(S, si, L, cls, GG) {
     const R = Math.max(1, S.riuniti || 1), F = fasce(), eff = new Map(L.map(t => [t.id, t]));
