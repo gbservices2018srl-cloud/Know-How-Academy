@@ -314,7 +314,7 @@ async function aTurni(m){
   const pp = r.persone.filter(p => !TM.sede || p.sedi.includes(TM.sede) || r.turni.some(t => t.user === p.id && t.sede === TM.sede));
   const cella = (p, x) => {
     const ts = r.turni.filter(t => t.user === p.id && t.giorno === x), as = r.assenze.find(a => a.user === p.id && a.dal <= x && a.al >= x);
-    return `<td class="c ${[0, 6].includes(dowG(x)) ? 'we' : ''}" data-u="${p.id}" data-g="${x}">${ts.map(t => `<span class="s" title="${esc(sn.get(t.sede) || '')}${t.nota ? ' · ' + esc(t.nota) : ''}">${t.da.replace(/^0/, '')}–${t.a.replace(/^0/, '')}${t.sede && t.sede !== TM.sede ? '<br><span class="xs">' + esc((sn.get(t.sede) || '').slice(0, 10)) + '</span>' : ''}</span>`).join('')}${as ? `<span class="a">${as.tipo === 'permesso' ? 'perm.' : as.tipo.slice(0, 5)}</span>` : ''}</td>`;
+    return `<td class="c ${[0, 6].includes(dowG(x)) ? 'we' : ''}" data-u="${p.id}" data-g="${x}">${ts.map(t => `<span class="s" title="${esc(sn.get(t.sede) || '')}${t.nota ? ' · ' + esc(t.nota) : ''}">${t.da.replace(/^0/, '')}–${t.a.replace(/^0/, '')}${t.sede ? '<br><span class="xs">' + esc((sn.get(t.sede) || '').slice(0, 12)) + '</span>' : ''}</span>`).join('')}${as ? `<span class="a">${as.tipo === 'permesso' ? 'perm.' : as.tipo.slice(0, 5)}</span>` : ''}</td>`;
   };
   m.innerHTML = `<div class="row"><h1 class="grow">Turni di lavoro</h1><button class="btn" id="preset">Turni tipo</button><button class="btn primary" id="avvisa">Avvisa le persone</button></div>${schede}
     <p class="sub">I turni dei singoli giorni. Quelli da domani li scrive l'app dalla Settimana tipo: qui si correggono i giorni passati e oggi. Le persone vedono i loro turni nel calendario.</p>
